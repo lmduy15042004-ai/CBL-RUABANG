@@ -121,9 +121,10 @@ function authModal(tab=authTab){
     field('Email','email','','email',true)+
     field('Mật khẩu (tối thiểu 6 ký tự)','password','','password',true),
     async v=>{
+      const mapAuthErr=e=>{const m=String(e?.message||'');if(m.includes('Invalid login credentials'))return new Error('Sai email hoặc mật khẩu.');if(m.includes('User already registered'))return new Error('Email này đã được đăng ký, hãy chuyển sang tab Đăng nhập.');if(m.includes('Password should be at least'))return new Error('Mật khẩu phải có ít nhất 6 ký tự.');if(m.includes('Email not confirmed'))return new Error('Email chưa được xác nhận. Hãy tắt Confirm email trong Supabase Authentication.');return e};
       if(isReg){
         const {data,error}=await client.auth.signUp({email:v.email.trim(),password:v.password,options:{data:{full_name:v.fullName.trim()}}});
-        if(error)throw error;
+        if(error)throw mapAuthErr(error);
         if(data?.session){
           setUserFromSession(data.session);
           dlg.close();
@@ -136,14 +137,14 @@ function authModal(tab=authTab){
         }
       }else{
         const {data,error}=await client.auth.signInWithPassword({email:v.email.trim(),password:v.password});
-        if(error)throw error;
+        if(error)throw mapAuthErr(error);
         setUserFromSession(data.session);
         dlg.close();
         await syncSharedFiles(true);
         connectSharedStream();
         toast('Chào mừng '+getMemberName()+'!');
       }
-    });
+    },isReg?'Đăng ký':'Đăng nhập');
 }
 function editDisplayNameForm(){
   if(!currentUser)return authModal('login');
@@ -169,10 +170,10 @@ return {subjects,topics,notes,events,sessions,files:demoDocuments.map(f=>({...f,
 const tableKeys=['subjects','topics','notes','events','sessions','files','reviews'];
 async function init(){updateAvatar();db=await new Promise((ok,no)=>{let r=indexedDB.open('co-ba-la-workspace-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('workspace');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});S=await new Promise((ok,no)=>{let r=db.transaction('workspace').objectStore('workspace').get('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});if(!S)S=seed();const installed=installSyllabi(S);if(prepareNoteBodies(S)||installed)await persist();render();await initAuth();await syncSharedFiles(true);connectSharedStream();checkAppVersion()}
 let pending=Promise.resolve();function persist(){let data=structuredClone(S),revision=S.rev++;data.rev=S.rev;pending=pending.catch(()=>{}).then(()=>new Promise((ok,no)=>{let tx=db.transaction('workspace','readwrite'),st=tx.objectStore('workspace'),r=st.get('data');r.onsuccess=()=>{if(r.result&&r.result.rev!==revision){tx.abort();return}st.put(data,'data')};tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(Error('Không lưu được thay đổi. Hãy tải lại trang để đọc bản đã lưu.'))}));return pending}
-function toast(t){let el=$('#toast');el.textContent=t;el.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.display='none',3200)}
+function toast(t){let el=$('#toast');if(dlg?.open&&el.parentElement!==dlg)dlg.append(el);else if(!dlg?.open&&el.parentElement!==document.body)document.body.append(el);el.textContent=t;el.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.display='none',3500)}
 async function saved(t='Đã lưu'){await persist();dlg.close();render();toast(t)}
 function modal(title,html){dlg.innerHTML='<div class="spread"><h2>'+esc(title)+'</h2>'+btn('✕','close','','link')+'</div>'+html;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
-function form(title,html,save){modal(title,'<form>'+html+'<div class="actions">'+btn('Hủy','close')+'<button class="primary">Lưu</button></div></form>');dlg.querySelector('form').onsubmit=async e=>{e.preventDefault();let f=e.currentTarget,button=f.querySelector('button.primary');button.disabled=true;try{await save(Object.fromEntries(new FormData(f)),f)}catch(err){toast(err.message)}finally{button.disabled=false}}}
+function form(title,html,save,submitLabel='Lưu'){modal(title,'<form>'+html+'<p id="formError" class="form-error" hidden></p><div class="actions">'+btn('Hủy','close')+'<button class="primary">'+esc(submitLabel)+'</button></div></form>');dlg.querySelector('form').onsubmit=async e=>{e.preventDefault();let f=e.currentTarget,button=f.querySelector('button.primary'),errBox=f.querySelector('#formError');if(errBox){errBox.hidden=true;errBox.textContent=''}button.disabled=true;try{await save(Object.fromEntries(new FormData(f)),f)}catch(err){const msg=err?.message||'Có lỗi xảy ra, vui lòng thử lại.';if(errBox){errBox.textContent=msg;errBox.hidden=false}toast(msg)}finally{button.disabled=false}}}
 function go(p){if(location.hash==='#'+p)render();else location.hash=p}window.onhashchange=()=>{dlg.close();render();scrollTo(0,0)};
 function status(e){if(e.status==='Đã hoàn thành')return e.status;let now=Date.now();if(now>=new Date(e.date+'T'+e.start)&&now<new Date(e.date+'T'+e.end))return 'Đang diễn ra';return e.status}
 const due=()=>S.notes.filter(n=>n.due&&n.due<=today()),upcoming=()=>S.events.filter(e=>e.status!=='Đã hoàn thành'&&new Date(e.date+'T'+e.end)>Date.now()).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start)), minutes=(v)=>Math.round(v/60*10)/10, weekTime=()=>S.sessions.filter(s=>s.date>=monday(today())&&s.date<=today()).reduce((a,s)=>a+s.minutes,0);
