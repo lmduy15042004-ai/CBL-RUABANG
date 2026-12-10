@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 220" fill="none">
+<defs>
+<pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0v20" stroke="#c1e1ff" opacity=".26" stroke-width=".65"/></pattern>
+<pattern id="big" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0v100" stroke="#d7e9ff" opacity=".2" stroke-width=".9"/></pattern>
+<linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".28" stop-color="white" stop-opacity=".82"/><stop offset="1" stop-color="white"/></linearGradient><mask id="mask"><rect width="560" height="220" fill="url(#fade)"/></mask>
+<linearGradient id="ink"><stop stop-color="#c1deff" stop-opacity="0"/><stop offset=".23" stop-color="#93d9f2"/><stop offset=".63" stop-color="#e8f6ff"/><stop offset="1" stop-color="#a2e0ff" stop-opacity=".45"/></linearGradient>
+<path id="wave" d="M0 135h65c7 0 9-9 16-9s9 9 16 9h14l5 7 10-48 11 65 7-24h16c11 0 13-18 24-18s15 18 24 18h57c9 0 10-11 19-11s11 11 20 11h18l7 12 12-83 14 111 11-40h20c11 0 16-21 30-21s18 21 30 21h114"/>
+</defs>
+<g mask="url(#mask)"><rect width="560" height="220" fill="url(#grid)"/><rect width="560" height="220" fill="url(#big)"/></g>
+<use href="#wave" stroke="url(#ink)" stroke-width="7" opacity=".12"/>
+<use href="#wave" stroke="url(#ink)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<g fill="#bce8ff" opacity=".65"><circle cx="341" cy="64" r="3"/><circle cx="126" cy="94" r="2"/><circle cx="415" cy="114" r="2"/></g></svg>

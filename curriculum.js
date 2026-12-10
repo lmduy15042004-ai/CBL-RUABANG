@@ -1,0 +1,91 @@
+function installSyllabi(state) {
+  if (state.syllabusVersion === 1) return false;
+  for (const [index, book] of syllabi.entries()) {
+    const sid = 'bsnt26-' + book.key;
+    const fid = sid + '-pdf';
+    state.subjects.push({id:sid, name:book.name, color:palette[index], icon:'✧'});
+    const groups = new Map();
+    for (const [i, lesson] of book.lessons.entries()) {
+      if (!groups.has(lesson.group)) {
+        const id = sid + '-group-' + groups.size;
+        groups.set(lesson.group,id);
+        state.topics.push({id,sid,name:lesson.group});
+      }
+      const sourcePage = book.key==='san' && i===4 ? '1–2' : book.key==='dt' && i===5 ? '1–2' : lesson.page;
+      const body = '<p>Đề cương BSNT 2026 · '+esc(book.name)+' · Trang '+sourcePage+'</p><h3>Nội dung ôn tập</h3><ul>'+
+        (lesson.scope.length ? lesson.scope : [lesson.name]).map(item=>'<li>'+esc(item)+'</li>').join('')+'</ul>';
+      state.notes.push({id:sid+'-lesson-'+(i+1),sid,tid:groups.get(lesson.group),name:lesson.name,
+        tags:'Đề cương BSNT 2026',body,created:today(),updated:today(),due:'',step:0,mastery:0,
+        syllabusKey:book.key,sourceFile:fid,order:i+1});
+    }
+    state.files.push({id:fid,sid,tid:'',nid:'',kind:'PDF',ext:'pdf',name:'Đề cương BSNT 2026 – '+book.name+'.pdf',
+      tags:'Đề cương ôn thi BSNT 2026',updated:today(),data:book.pdf});
+  }
+  state.syllabusVersion = 1;
+  return true;
+}
+
+function curriculumPanel() {
+  return '<section class="card curriculum"><h2>Đề cương BSNT 2026</h2>'+
+    syllabi.map(book=>{
+      const lessons=S.notes.filter(n=>n.syllabusKey===book.key).sort((a,b)=>a.order-b.order);
+      const file=S.files.find(f=>f.id==='bsnt26-'+book.key+'-pdf');
+      if(!lessons.length&&!file)return '';
+      return '<details><summary><strong>'+esc(book.name)+'</strong><small> · '+lessons.length+' bài</small></summary>'+
+        (file?btn(ic('book')+' Mở đề cương PDF','file',file.id,'link'):'')+
+        lessons.map(n=>'<div class="syllabus-lesson">'+btn(n.order+'. '+esc(n.name),'note',n.id,'lesson-name')+
+          btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+'</div>').join('')+'</details>';
+    }).join('')+'</section>';
+}
+
+let notesBook = 'ngoai';
+let notesMode = 'syllabus';
+
+function writingHeadings(book, lesson) {
+  if (lesson.scope.length) return lesson.scope;
+  if (book.key === 'gp') return lesson.group === 'Module Tim mạch'
+    ? ['Vị trí và các thành phần cần nhận diện', 'Đường đi, liên quan và sơ đồ giải phẫu']
+    : ['Vị trí, hình thể và các phần', 'Liên quan giải phẫu trên hình hoặc lát cắt'];
+  if (book.key === 'hs') return ['Các chất và phản ứng chính', 'Sơ đồ quá trình và cơ chế điều hòa'];
+  if (book.key === 'sl') return ['Chức năng cần giải thích', 'Trình tự cơ chế và các yếu tố điều hòa'];
+  return ['Biểu hiện và dữ kiện nhận diện', 'Lập luận chẩn đoán', 'Nguyên tắc xử trí trong bài giảng'];
+}
+
+// Only upgrade an untouched outline. A learner’s edited text always takes precedence.
+function prepareNoteBodies(state) {
+  if (state.noteOutlineVersion === 1) return false;
+  for (const book of syllabi) {
+    for (const [index, lesson] of book.lessons.entries()) {
+      const n = state.notes.find(x => x.syllabusKey === book.key && x.order === index+1);
+      if (!n) continue;
+      const page = (book.key==='san' && index===4 || book.key==='dt' && index===5) ? '1–2' : lesson.page;
+      const title = '<p>Đề cương BSNT 2026 · '+esc(book.name)+' · Trang '+page+'</p>';
+      const items = lesson.scope.length ? lesson.scope : [lesson.name];
+      const original = title+'<h3>Nội dung ôn tập</h3><ul>'+items.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>';
+      if (n.body !== original) continue;
+      n.body = original + '<h3>Dàn ý tự soạn</h3>' +
+        writingHeadings(book, lesson).map(t=>'<p><strong>'+esc(t)+'</strong></p><p><br></p>').join('');
+    }
+  }
+  state.noteOutlineVersion = 1;
+  return true;
+}
+
+function outlineNotesPage() {
+  const book = syllabi.find(b=>b.key===notesBook) || syllabi[0];
+  const entries = S.notes.filter(n=>n.syllabusKey===book.key).sort((a,b)=>a.order-b.order);
+  let lastGroup;
+  const rows = entries.map(n=>{
+    const lesson=book.lessons[n.order-1];
+    const group = lesson?.group || '';
+    const title = lastGroup!==group && group!=='Danh mục ôn tập' ? '<h3 class="outline-group">'+esc(group)+'</h3>' : '';
+    lastGroup=group;
+    return title+'<div class="syllabus-lesson">'+btn(n.order+'. '+esc(n.name),'note',n.id,'lesson-name')+
+      '<div class="row">'+btn('Soạn bài','editNote',n.id,'link')+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+'</div></div>';
+  }).join('');
+  const pdf=S.files.find(f=>f.id==='bsnt26-'+book.key+'-pdf');
+  return '<div class="filters">'+syllabi.map(b=>btn(esc(b.name),'notesBook',b.key,'chip '+(book.key===b.key?'on':''))).join('')+
+    '</div><section class="card"><div class="spread row"><h2>'+esc(book.name)+'</h2>'+
+    (pdf?btn('Mở đề cương PDF','file',pdf.id,'link'):'')+'</div><small>'+entries.length+' bài theo thứ tự đề cương</small>'+
+    (rows||empty('Chưa có bài soạn trong môn này.'))+'</section>';
+}
