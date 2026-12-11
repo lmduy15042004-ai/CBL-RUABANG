@@ -159,16 +159,50 @@ function editDisplayNameForm(){
 }
 function sbConfigForm(){const cfg=getSbConfig();form('Kết nối Supabase (Chia sẻ nhóm)','<p>Dán <b>Project URL</b> và <b>Anon Public Key</b> từ Supabase Dashboard. Để áp dụng cho mọi thành viên, hãy lưu 2 giá trị này vào file <code>supabase-config.js</code> trên GitHub.</p>'+field('Project URL','url',cfg.url.includes('YOUR_PROJECT_ID')?'':cfg.url,'url',true)+field('Anon Public Key','anonKey',cfg.anonKey.includes('YOUR_SUPABASE_ANON_KEY')?'':cfg.anonKey,'text',true)+field('Tên Storage Bucket','bucket',cfg.bucket,'text',true),async v=>{try{localStorage.setItem('co_ba_la_sb_cfg',JSON.stringify({url:v.url.trim(),anonKey:v.anonKey.trim(),bucket:v.bucket.trim()||'cobala-files'}))}catch{}sbClient=null;dlg.close();await initAuth();await syncSharedFiles(false);connectSharedStream()})}
 function seed(){
-const subjects=["Ngoại tiêu hóa", "Sản khoa", "Ngoại nhi", "Phụ khoa", "Giải phẫu ứng dụng", "Gây mê hồi sức"].map((name,i)=>({id:'s'+i,name,color:palette[i],icon:['◇','♡','⬡','◎','✚','✧'][i],demo:true}));
-const sets=[["Ruột thừa", "Túi mật", "Tắc ruột", "Chấn thương bụng", "Kỹ năng khâu"], ["Ba tháng đầu", "Theo dõi thai", "Chuyển dạ", "Hậu sản", "Siêu âm sản khoa", "Sàng lọc trước sinh"], ["Đau bụng cấp", "Lồng ruột", "Thoát vị bẹn", "Dị tật tiêu hóa"], ["Phần phụ", "Xuất huyết tử cung", "Sàn chậu", "Nội soi phụ khoa"], ["Thành bụng", "Tiểu khung", "Đường mật", "Ống bẹn"], ["Đường thở", "Khám tiền mê", "Giảm đau", "Hồi tỉnh"]];
-const titles=["Khám bụng trong bệnh cảnh ruột thừa", "Đọc siêu âm túi mật", "Đọc X-quang bụng trong tắc ruột", "Trình bày bệnh án chấn thương bụng", "Kỹ thuật khâu da cơ bản", "Đọc siêu âm ba tháng đầu", "Lập hồ sơ theo dõi thai kỳ", "Đọc biểu đồ chuyển dạ", "Khám sản phụ trong thời kỳ hậu sản", "Mô tả các mặt cắt siêu âm thai", "Tóm tắt kết quả sàng lọc trước sinh", "Hỏi bệnh trẻ đau bụng cấp", "Mô tả hình ảnh lồng ruột", "Khám vùng bẹn ở trẻ", "Vẽ sơ đồ đường tiêu hóa", "Mô tả khối phần phụ", "Khai thác bệnh sử xuất huyết tử cung", "Giải phẫu nâng đỡ sàn chậu", "Nhận diện dụng cụ nội soi phụ khoa", "Các lớp thành bụng trước", "Định khu cơ quan trong tiểu khung", "Giải phẫu đường mật ngoài gan", "Giới hạn và thành phần ống bẹn", "Đánh giá đường thở trước mổ", "Trình bày bệnh án tiền mê", "Đánh giá đau sau mổ", "Bàn giao người bệnh tại phòng hồi tỉnh"];
-let topics=sets.flatMap((names,i)=>names.map((name,j)=>({id:'t'+i+'_'+j,name,sid:'s'+i,demo:true})));
-let notes=topics.map((t,i)=>({id:'n'+i,name:titles[i],sid:t.sid,tid:t.id,tags:t.name,body:'<h3>Mục tiêu học tập</h3><p>Tự trình bày '+titles[i].toLocaleLowerCase('vi')+' bằng lời của mình và vẽ sơ đồ các thành phần chính.</p><h3>Tự kiểm tra</h3><ul><li>Nêu ba ý chính của chủ đề.</li><li>Giải thích mối liên hệ giữa các ý và đối chiếu với bài giảng.</li></ul>',created:plus(today(),-30+i),updated:plus(today(),-i%7),due:plus(today(),i%12-2),step:0,mastery:i%5*25,demo:true}));
-let events=Array.from({length:40},(_,i)=>{let n=notes[(4+i)%notes.length],date=plus(today(),i===0?1:i+1);return {id:'e'+i,name:n.name,sid:n.sid,tid:n.tid,nid:n.id,date,start:i%2?'18:30':'19:00',end:'21:00',type:types[i%6],priority:'Bình thường',status:'Chưa bắt đầu',memo:'',agenda:[['19:00','Đọc tổng quan'],['19:20','Học kiến thức chính'],['20:00','Làm câu hỏi'],['20:45','Tổng kết']],demo:true}});
-let sessions=Array.from({length:35},(_,i)=>({id:'h'+i,date:plus(today(),-i),minutes:35+i*17%85,sid:subjects[i%6].id,demo:true}));
-return {subjects,topics,notes,events,sessions,files:demoDocuments.map(f=>({...f,updated:today()})),reviews:[],intervals:[1,3,7,14,30],dark:false,rev:0}}
+  return {subjects:[],topics:[],notes:[],events:[],sessions:[],files:[],reviews:[],intervals:[1,3,7,14,30],dark:false,rev:0};
+}
+function seedSyllabusEvents(state){
+  const syllabusNotes=state.notes.filter(n=>Boolean(n.syllabusKey));
+  if(!syllabusNotes.length)return false;
+  const count=Math.min(40,syllabusNotes.length);
+  for(let i=0;i<count;i++){
+    const n=syllabusNotes[i];
+    const date=plus(today(),i===0?1:i+1);
+    state.events.push({
+      id:'syl-e-'+i,
+      name:n.name,
+      sid:n.sid,
+      tid:n.tid,
+      nid:n.id,
+      date,
+      start:i%2?'18:30':'19:00',
+      end:'21:00',
+      type:types[i%6],
+      priority:'Bình thường',
+      status:'Chưa bắt đầu',
+      memo:'',
+      agenda:[['19:00','Đọc tổng quan đề cương'],['19:20','Học kiến thức chính'],['20:00','Làm câu hỏi lượng giá'],['20:45','Tổng kết']]
+    });
+  }
+  return true;
+}
+function enforceSyllabusOnly(state){
+  if(state.syllabusOnlyVersion===1)return false;
+  const validSids=new Set(syllabi.map(b=>'bsnt26-'+b.key));
+  state.subjects=state.subjects.filter(s=>!s.demo&&validSids.has(s.id));
+  state.topics=state.topics.filter(t=>!t.demo&&validSids.has(t.sid));
+  state.notes=state.notes.filter(n=>!n.demo&&(Boolean(n.syllabusKey)||validSids.has(n.sid)));
+  const validNids=new Set(state.notes.map(n=>n.id));
+  state.events=state.events.filter(e=>!e.demo&&validSids.has(e.sid)&&(!e.nid||validNids.has(e.nid)));
+  state.files=state.files.filter(f=>!/^demoFile/.test(f.id)&&validSids.has(f.sid));
+  state.sessions=state.sessions.filter(s=>!s.demo&&validSids.has(s.sid));
+  state.reviews=state.reviews.filter(r=>!r.demo&&validNids.has(r.nid));
+  if(!state.events.length)seedSyllabusEvents(state);
+  state.syllabusOnlyVersion=1;
+  return true;
+}
 const tableKeys=['subjects','topics','notes','events','sessions','files','reviews'];
-async function init(){updateAvatar();db=await new Promise((ok,no)=>{let r=indexedDB.open('co-ba-la-workspace-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('workspace');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});S=await new Promise((ok,no)=>{let r=db.transaction('workspace').objectStore('workspace').get('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});if(!S)S=seed();const installed=installSyllabi(S);if(prepareNoteBodies(S)||installed)await persist();render();await initAuth();await syncSharedFiles(true);connectSharedStream();checkAppVersion()}
+async function init(){updateAvatar();db=await new Promise((ok,no)=>{let r=indexedDB.open('co-ba-la-workspace-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('workspace');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});S=await new Promise((ok,no)=>{let r=db.transaction('workspace').objectStore('workspace').get('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});if(!S)S=seed();const installed=installSyllabi(S);const cleaned=enforceSyllabusOnly(S);if(prepareNoteBodies(S)||installed||cleaned)await persist();render();await initAuth();await syncSharedFiles(true);connectSharedStream();checkAppVersion()}
 let pending=Promise.resolve();function persist(){let data=structuredClone(S),revision=S.rev++;data.rev=S.rev;pending=pending.catch(()=>{}).then(()=>new Promise((ok,no)=>{let tx=db.transaction('workspace','readwrite'),st=tx.objectStore('workspace'),r=st.get('data');r.onsuccess=()=>{if(r.result&&r.result.rev!==revision){tx.abort();return}st.put(data,'data')};tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(Error('Không lưu được thay đổi. Hãy tải lại trang để đọc bản đã lưu.'))}));return pending}
 function toast(t){let el=$('#toast');if(dlg?.open&&el.parentElement!==dlg)dlg.append(el);else if(!dlg?.open&&el.parentElement!==document.body)document.body.append(el);el.textContent=t;el.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.display='none',3500)}
 async function saved(t='Đã lưu'){await persist();dlg.close();render();toast(t)}
