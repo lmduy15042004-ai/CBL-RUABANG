@@ -91,7 +91,7 @@ function outlineNotesPage() {
     const group = lesson?.group || '';
     const title = lastGroup!==group && group!=='Danh mục ôn tập' ? '<h3 class="outline-group">'+esc(group)+'</h3>' : '';
     lastGroup=group;
-    return title+'<div class="syllabus-lesson">'+btn(n.order+'. '+esc(n.name),'note',n.id,'lesson-name')+
+    const fc=(typeof filesForNote==='function'?filesForNote(n.id).length:0);return title+'<div class="syllabus-lesson">'+btn(n.order+'. '+esc(n.name)+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
       '<div class="row">'+btn('Soạn bài','editNote',n.id,'link')+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+'</div></div>';
   }).join('');
   const pdf=S.files.find(f=>f.id==='bsnt26-'+book.key+'-pdf');

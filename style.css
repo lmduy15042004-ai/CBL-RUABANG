@@ -41,3 +41,24 @@ h2,h3{letter-spacing:-0.015em}
 .poster.has-bg::after{display:none}
 .poster-preview{width:100%;max-height:140px;object-fit:cover;border-radius:10px;margin-top:6px;border:1px solid var(--line)}
 .next-links{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:6px}
+
+.lib-tabs{display:inline-flex;gap:6px;padding:4px;border-radius:12px;background:var(--pale);border:1px solid var(--line);margin-bottom:14px}
+.lib-tabs button{border:0;background:transparent;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:700;color:var(--muted)}
+.lib-tabs button.on{background:#142c70;color:#fff;box-shadow:0 2px 8px #142c7030}
+.cat-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;margin-right:4px;margin-top:5px}
+.cat-ai{background:#efeaff;color:#5b35d5}
+.cat-senior{background:#fff4db;color:#a86200}
+.cat-dept{background:#e3eeff;color:#1b4ab8}
+.cat-ref{background:#e4f7f2;color:#0f6b58}
+.code-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;background:var(--pale);border:1px solid var(--line);color:var(--ink);font-size:11px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-right:4px;margin-top:5px}
+body.dark .cat-ai{background:#2d2254;color:#cbb8ff}
+body.dark .cat-senior{background:#473414;color:#ffd080}
+body.dark .cat-dept{background:#1c315e;color:#9bc0ff}
+body.dark .cat-ref{background:#163d35;color:#8ee8d4}
+.cover.has-img::before{display:none}
+.cover.has-img{color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.45)}
+.cover.has-img small{color:#f1f5ff;background:rgba(16,35,92,.48);padding:2px 7px;border-radius:6px;align-self:flex-start}
+.cover.has-img b{background:rgba(16,35,92,.58);padding:4px 8px;border-radius:8px;color:#fff;max-width:94%}
+.attach-count{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:999px;background:#e3eeff;color:#1b4ab8;font-size:11px;font-weight:700;margin-left:6px}
+body.dark .attach-count{background:#1c315e;color:#9bc0ff}
+.doc-badges{display:flex;flex-wrap:wrap;align-items:center;margin-top:2px}
