@@ -7,8 +7,10 @@ function openStoredFile(f) {
   const pdf=f.ext==='pdf';
   const metaText=esc(sub(f.sid).name)+' · '+esc(topic(f.tid))+(f.shared?' · Chia sẻ bởi '+esc(f.uploadedBy||'Thành viên'):'');
   const canDel=!f.shared||(typeof canDeleteShared==='function'?canDeleteShared(f):true);
+  const canEdit=!f.shared||Boolean(typeof currentUser!=='undefined'&&currentUser);
+  const editBtn=canEdit?btn('Cập nhật phân loại','editFile',f.id):'';
   const delBtn=canDel?btn('Xóa tệp',f.shared?'delSharedFile':'delFile',f.id):'';
-  modal(f.name,'<p>'+metaText+'</p><div class="file-tools row"><a class="btn" id="saveFile">Tải xuống</a><span id="shareFile"></span>'+delBtn+'</div>'+
+  modal(f.name,'<p>'+metaText+'</p><div class="file-tools row"><a class="btn" id="saveFile">Tải xuống</a><span id="shareFile"></span>'+editBtn+delBtn+'</div>'+
     (pdf?'<div class="reader"><div class="row"><button type="button" id="previousPage" disabled>Trang trước</button><span id="pageCount" role="status">Đang mở PDF…</span><button type="button" id="nextPage" disabled>Trang sau</button></div><canvas aria-label="Trang PDF"></canvas><iframe class="pdf-fallback" title="'+esc(f.name)+'" hidden></iframe></div>':
       file.type.startsWith('image/')?'<img class="file-image" alt="'+esc(f.name)+'">':empty('Tải tệp để mở bằng ứng dụng trên thiết bị.')));
   const link=dlg.querySelector('#saveFile');
