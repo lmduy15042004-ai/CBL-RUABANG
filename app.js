@@ -187,7 +187,7 @@ function seedSyllabusEvents(state){
   return true;
 }
 function enforceSyllabusOnly(state){
-  if(state.syllabusOnlyVersion===1)return false;
+  if(state.syllabusOnlyVersion===2)return false;
   const validSids=new Set(syllabi.map(b=>'bsnt26-'+b.key));
   state.subjects=state.subjects.filter(s=>!s.demo&&validSids.has(s.id));
   state.topics=state.topics.filter(t=>!t.demo&&validSids.has(t.sid));
@@ -198,7 +198,7 @@ function enforceSyllabusOnly(state){
   state.sessions=state.sessions.filter(s=>!s.demo&&validSids.has(s.sid));
   state.reviews=state.reviews.filter(r=>!r.demo&&validNids.has(r.nid));
   if(!state.events.length)seedSyllabusEvents(state);
-  state.syllabusOnlyVersion=1;
+  state.syllabusOnlyVersion=2;
   return true;
 }
 const tableKeys=['subjects','topics','notes','events','sessions','files','reviews'];

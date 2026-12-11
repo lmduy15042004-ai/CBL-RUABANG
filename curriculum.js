@@ -1,5 +1,11 @@
 function installSyllabi(state) {
-  if (state.syllabusVersion === 1) return false;
+  if (state.syllabusVersion === 2) return false;
+  if (state.syllabusVersion === 1) {
+    state.subjects = state.subjects.filter(s => s.id !== 'bsnt26-san');
+    state.topics = state.topics.filter(t => t.sid !== 'bsnt26-san');
+    state.notes = state.notes.filter(n => n.sid !== 'bsnt26-san');
+    state.files = state.files.filter(f => f.id !== 'bsnt26-san-pdf');
+  }
   for (const [index, book] of syllabi.entries()) {
     const sid = 'bsnt26-' + book.key;
     const fid = sid + '-pdf';
@@ -21,7 +27,7 @@ function installSyllabi(state) {
     state.files.push({id:fid,sid,tid:'',nid:'',kind:'PDF',ext:'pdf',name:'Đề cương BSNT 2026 – '+book.name+'.pdf',
       tags:'Đề cương ôn thi BSNT 2026',updated:today(),data:book.pdf});
   }
-  state.syllabusVersion = 1;
+  state.syllabusVersion = 2;
   return true;
 }
 
@@ -53,7 +59,7 @@ function writingHeadings(book, lesson) {
 
 // Only upgrade an untouched outline. A learner’s edited text always takes precedence.
 function prepareNoteBodies(state) {
-  if (state.noteOutlineVersion === 1) return false;
+  if (state.noteOutlineVersion === 2) return false;
   for (const book of syllabi) {
     for (const [index, lesson] of book.lessons.entries()) {
       const n = state.notes.find(x => x.syllabusKey === book.key && x.order === index+1);
@@ -67,7 +73,7 @@ function prepareNoteBodies(state) {
         writingHeadings(book, lesson).map(t=>'<p><strong>'+esc(t)+'</strong></p><p><br></p>').join('');
     }
   }
-  state.noteOutlineVersion = 1;
+  state.noteOutlineVersion = 2;
   return true;
 }
 
