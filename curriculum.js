@@ -1,11 +1,13 @@
 function installSyllabi(state) {
-  if (state.syllabusVersion === 3) return false;
-  if (state.syllabusVersion && state.syllabusVersion < 3) {
-    state.subjects = state.subjects.filter(s => s.id !== 'bsnt26-san');
-    state.topics = state.topics.filter(t => t.sid !== 'bsnt26-san');
-    state.notes = state.notes.filter(n => n.sid !== 'bsnt26-san');
-    state.files = state.files.filter(f => f.id !== 'bsnt26-san-pdf');
+  if (state.syllabusVersion === 4) return false;
+  const savedNotes = new Map();
+  for (const n of state.notes) {
+    if (n.id && !savedNotes.has(n.id)) savedNotes.set(n.id, n);
   }
+  state.subjects = state.subjects.filter(s => !String(s.id).startsWith('bsnt26-'));
+  state.topics = state.topics.filter(t => !String(t.sid).startsWith('bsnt26-'));
+  state.notes = state.notes.filter(n => !String(n.sid).startsWith('bsnt26-'));
+  state.files = state.files.filter(f => !/^bsnt26-.*-pdf$/.test(String(f.id)));
   for (const [index, book] of syllabi.entries()) {
     const sid = 'bsnt26-' + book.key;
     const fid = sid + '-pdf';
@@ -20,14 +22,17 @@ function installSyllabi(state) {
       const sourcePage = book.key==='san' && i===4 ? '1–2' : book.key==='dt' && i===5 ? '1–2' : lesson.page;
       const body = '<p>Đề cương BSNT 2026 · '+esc(book.name)+' · Trang '+sourcePage+'</p><h3>Nội dung ôn tập</h3><ul>'+
         (lesson.scope.length ? lesson.scope : [lesson.name]).map(item=>'<li>'+esc(item)+'</li>').join('')+'</ul>';
-      state.notes.push({id:sid+'-lesson-'+(i+1),sid,tid:groups.get(lesson.group),name:lesson.name,
-        tags:'Đề cương BSNT 2026',body,created:today(),updated:today(),due:'',step:0,mastery:0,
+      const nid = sid+'-lesson-'+(i+1);
+      const prev = savedNotes.get(nid);
+      state.notes.push({id:nid,sid,tid:groups.get(lesson.group),name:lesson.name,
+        tags:'Đề cương BSNT 2026',body:prev?.body||body,created:prev?.created||today(),updated:prev?.updated||today(),
+        due:prev?.due||'',step:prev?.step||0,mastery:prev?.mastery||0,learned:prev?.learned||false,
         syllabusKey:book.key,sourceFile:fid,order:i+1});
     }
     state.files.push({id:fid,sid,tid:'',nid:'',kind:'PDF',ext:'pdf',name:'Đề cương BSNT 2026 – '+book.name+'.pdf',
       tags:'Đề cương ôn thi BSNT 2026',updated:today(),data:book.pdf});
   }
-  state.syllabusVersion = 3;
+  state.syllabusVersion = 4;
   return true;
 }
 
@@ -59,7 +64,7 @@ function writingHeadings(book, lesson) {
 
 // Only upgrade an untouched outline. A learner’s edited text always takes precedence.
 function prepareNoteBodies(state) {
-  if (state.noteOutlineVersion === 3) return false;
+  if (state.noteOutlineVersion === 4) return false;
   for (const book of syllabi) {
     for (const [index, lesson] of book.lessons.entries()) {
       const n = state.notes.find(x => x.syllabusKey === book.key && x.order === index+1);
@@ -73,7 +78,7 @@ function prepareNoteBodies(state) {
         writingHeadings(book, lesson).map(t=>'<p><strong>'+esc(t)+'</strong></p><p><br></p>').join('');
     }
   }
-  state.noteOutlineVersion = 3;
+  state.noteOutlineVersion = 4;
   return true;
 }
 
