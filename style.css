@@ -62,3 +62,14 @@ body.dark .cat-ref{background:#163d35;color:#8ee8d4}
 .attach-count{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:999px;background:#e3eeff;color:#1b4ab8;font-size:11px;font-weight:700;margin-left:6px}
 body.dark .attach-count{background:#1c315e;color:#9bc0ff}
 .doc-badges{display:flex;flex-wrap:wrap;align-items:center;margin-top:2px}
+
+.event-editbar{margin:8px 0 6px;gap:5px}
+.event-editbar .img-add-btn{background:#eaf2ff;color:#1b4f9c;border-color:#bfd6ff;font-weight:700}
+body.dark .event-editbar .img-add-btn{background:#21345c;color:#a9cbff;border-color:#3a5691}
+.study-editor{min-height:165px;max-height:420px;overflow-y:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 13px;margin:6px 0;line-height:1.55;overflow-wrap:anywhere}
+.study-editor:focus{outline:2px solid var(--blue);border-color:transparent}
+.study-editor:empty:before{content:attr(data-placeholder);color:var(--muted);pointer-events:none}
+.study-editor img,.notecontent img{display:block;max-width:100%;height:auto;border-radius:10px;margin:10px 0;border:1px solid var(--line)}
+.study-editor h3{margin:12px 0 6px;font-size:16px}
+.study-editor p{margin:6px 0}
+.study-editor table{margin:10px 0;font-size:13px}
