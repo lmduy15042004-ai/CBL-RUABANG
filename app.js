@@ -111,7 +111,7 @@ function connectSharedStream(){
       .on('postgres_changes',{event:'UPDATE',schema:'public',table:'shared_files'},payload=>{
         const item=mapSbRow(payload.new);
         const idx=sharedFiles.findIndex(x=>x.id===item.id);
-        if(idx>=0){const prevData=sharedFiles[idx].data;sharedFiles[idx]={...item,data:prevData};render()}
+        if(idx>=0){const prevData=(sharedFiles[idx].publicUrl===item.publicUrl)?sharedFiles[idx].data:null;sharedFiles[idx]={...item,data:prevData};render()}
       })
       .on('postgres_changes',{event:'DELETE',schema:'public',table:'shared_files'},payload=>{
         const oldId=payload.old?.id;
@@ -597,7 +597,45 @@ function setupUploadSearch(f) {
     if(e.target===f.tid)syncNotes();
   });
 }
+function suggestDocCode(sid,nid,cat){
+  const subMap={'bsnt26-ngoai':'NGOAI','bsnt26-san':'SAN','bsnt26-gp':'GP','bsnt26-hs':'HS','bsnt26-sl':'SL','bsnt26-dt':'DT'};
+  const catMap={'Bộ môn':'BM','Tự soạn · AI':'AI','Khóa trước':'KT','Tham khảo':'GL'};
+  const pref=subMap[sid]||normalize(sub(sid).name).replace(/[^a-z0-9]/g,'').slice(0,4).toUpperCase()||'DOC';
+  let num='00';
+  if(nid){
+    const m=String(nid).match(/-lesson-(\d+)$/);
+    if(m)num=m[1].length<2?m[1].padStart(2,'0'):m[1];
+    else{
+      const idx=S.notes.filter(n=>n.sid===sid).findIndex(n=>n.id===nid);
+      if(idx>=0)num=String(idx+1).padStart(2,'0');
+    }
+  }
+  const suf=catMap[cat]||'TL';
+  return pref+'-'+num+'-'+suf;
+}
+function bindAutoDocCode(formEl,catField,fillNow=true){
+  const codeIn=formEl.elements.docCode, sidEl=formEl.elements.sid, tidEl=formEl.elements.tid, nidEl=formEl.elements.nid, catEl=formEl.elements[catField];
+  const autoBtn=formEl.querySelector('#autoCodeBtn');
+  if(!codeIn||!sidEl)return;
+  let manual=false;
+  const apply=(force=false)=>{
+    if(!force&&manual&&codeIn.value.trim())return;
+    codeIn.value=suggestDocCode(sidEl.value,nidEl?.value||'',catEl?.value||'');
+  };
+  codeIn.addEventListener('input',()=>{manual=Boolean(codeIn.value.trim())});
+  [sidEl,tidEl,nidEl,catEl].forEach(el=>el&&el.addEventListener('change',()=>setTimeout(()=>apply(false),0)));
+  if(autoBtn)autoBtn.onclick=()=>{manual=false;apply(true);toast('Đã tạo mã chuẩn: #'+codeIn.value)};
+  if(fillNow&&!codeIn.value.trim())apply(true);
+}
+const UPLOAD_RULES_HTML='<details class="upload-rules-box"><summary>📋 Quy tắc phân loại &amp; gắn #Mã chuẩn (MÔN-STT-LOẠI)</summary><div class="rules-mini">'+
+  '<div><b>🏛 Bộ môn (BM):</b> Slide bài giảng thầy cô, đề cương, giáo trình ĐHYD</div>'+
+  '<div><b>✦ Tự soạn · AI (AI):</b> Bài nhóm tự soạn, ghi chép CBL, script thu âm AI</div>'+
+  '<div><b>★ Khóa trước (KT):</b> Slide/Word bài soạn của anh chị khóa trước</div>'+
+  '<div><b>◈ Tham khảo (GL):</b> Guideline (Tokyo, BCLC, ASCCP...), sách ngoại văn, ảnh CT</div>'+
+  '<small class="muted">Mẫu tên file: <b>[STT] Tên bài - Nguồn/Năm</b> (vd: 17 Ung thu gan - Slide Bo mon 2026.pdf). Gõ <b>#NGOAI-17</b> trong Thư viện để tìm trọn bộ tài liệu của bài.</small>'+
+  '</div></details>';
 function upload(preset={}){
+  if(typeof openBatchUploadModal==='function')return openBatchUploadModal(preset);
   if(!needSub())return;
   const client=getSbClient();
   if(client&&!currentUser){toast('Hãy đăng nhập tài khoản thành viên để tải tài liệu lên nhóm.');return authModal('login')}
@@ -611,7 +649,7 @@ function upload(preset={}){
     subjectFields(initSid,initTid)+
     select('Gắn vào bài học / bài soạn','nid',[['','Chưa gắn bài cụ thể'],...pairs(S.notes.filter(n=>n.sid===initSid&&(!initTid||(n.tid||'')===initTid)))],initNid)+
     select('Phân loại nguồn tài liệu','category',catOpts,'Bộ môn')+
-    '<div class="two">'+field('Mã tài liệu (Tag mã, vd: NGOAI-05)','docCode','','text',false)+field('Từ khóa / Tags','tags')+'</div>'+
+    '<div class="two"><label>Mã tài liệu (Tag mã)<div class="code-input-row"><input name="docCode" type="text" placeholder="NGOAI-17-BM"><button type="button" id="autoCodeBtn" class="chip" title="Tự sinh mã chuẩn">⚡ Tự tạo mã</button></div></label>'+field('Từ khóa / Tags (vd: CBL, Tokyo 2018)','tags')+'</div>'+UPLOAD_RULES_HTML+
     '<label>Ảnh bìa / ảnh nền thẻ tài liệu (tùy chọn)<input type="file" name="coverFile" accept="image/png,image/jpeg,image/webp"></label>'+
     '<label>Chọn tệp PDF, DOCX, PPTX, PNG hoặc JPG<input required multiple type="file" name="files" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg"></label>',
     async(v,f)=>{
@@ -665,6 +703,7 @@ function upload(preset={}){
   const formEl=dlg.querySelector('form');
   setupUploadSearch(formEl);
   if(initNid){formEl.nid.value=initNid}
+  bindAutoDocCode(formEl,'category',true);
 }
 async function fileDetail(id){const sf=sharedFiles.find(x=>x.id===id);if(sf){if(!sf.data){toast('Đang tải tài liệu từ Supabase…');const res=await fetch(sf.publicUrl);if(!res.ok)throw new Error('Không tải được tệp.');const blob=await res.blob();sf.data=await readFile(blob)}return openStoredFile(sf)}const f=S.files.find(x=>x.id===id);if(f)openStoredFile(f)}
 function editFileForm(id){
@@ -692,7 +731,7 @@ function editFileForm(id){
     '<label>Tìm nhanh môn / chủ đề / bài học để gắn lại<input type="search" id="uploadSearch" placeholder="Tìm môn học, chủ đề hoặc tên bài học…" autocomplete="off"></label><div id="uploadMatches" aria-live="polite"></div>'+
     subjectFields(initSid,initTid)+
     select('Gắn vào bài học / bài soạn','nid',[['','Chưa gắn bài cụ thể'],...pairs(S.notes.filter(n=>n.sid===initSid&&(!initTid||(n.tid||'')===initTid)))],initNid)+
-    '<div class="two">'+field('Mã tài liệu (Tag mã)','docCode',currentCode,'text',false)+field('Từ khóa / Tags','tags',cleanTags)+'</div>'+
+    '<div class="two"><label>Mã tài liệu (Tag mã)<div class="code-input-row"><input name="docCode" type="text" value="'+esc(currentCode)+'" placeholder="NGOAI-17-BM"><button type="button" id="autoCodeBtn" class="chip" title="Tự sinh mã chuẩn">⚡ Tự tạo mã</button></div></label>'+field('Từ khóa / Tags','tags',cleanTags)+'</div>'+
     '<label>Đổi ảnh bìa / ảnh nền thẻ (tùy chọn)<input type="file" name="coverFile" accept="image/png,image/jpeg,image/webp"></label>'+
     (curCover?'<img class="poster-preview" src="'+esc(curCover)+'" alt="Ảnh bìa hiện tại"><label style="display:flex;align-items:center;gap:8px;font-weight:500"><input style="width:auto" type="checkbox" name="removeCover" value="1"> Xóa ảnh bìa hiện tại</label>':''),
     async(v,formNode)=>{
@@ -735,6 +774,7 @@ function editFileForm(id){
   const formEl=dlg.querySelector('form');
   setupUploadSearch(formEl);
   if(initNid)formEl.nid.value=initNid;
+  bindAutoDocCode(formEl,'kind',!currentCode);
 }
 
 function subjectForm(id){let s=sub(id);form(id?'Sửa môn học':'Tạo môn học',field('Tên môn','name',id?s.name:'','text',true)+field('Màu nhận diện','color',s.color,'color')+field('Biểu tượng','icon',s.icon,'text',true),async v=>{if(id)Object.assign(s,v);else S.subjects.push({...v,id:uid()});await saved()})}
