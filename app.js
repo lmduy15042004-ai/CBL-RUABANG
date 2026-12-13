@@ -76,6 +76,80 @@ async function initAuth(){
     });
   }catch{}
 }
+
+let lastAutoSyncAt=0;
+function getLocalUnsyncedFiles(){
+  return (S?.files||[]).filter(f=>f&&f.data&&!f.demo);
+}
+async function pushLocalFilesToCloud(silent=false){
+  const client=getSbClient();
+  if(!client||!currentUser)return 0;
+  const locals=getLocalUnsyncedFiles();
+  if(!locals.length)return 0;
+  const cfg=getSbConfig();
+  const who=getMemberName();
+  let pushed=0;
+  for(const f of [...locals]){
+    try{
+      const blob=await (await fetch(f.data)).blob();
+      const ext=(f.ext||f.name.split('.').pop()||'pdf').toLowerCase();
+      const fileId='shared-'+uid();
+      const storagePath=currentUser.id+'/'+fileId+'.'+ext;
+      const {error:upErr}=await client.storage.from(cfg.bucket).upload(storagePath,blob,{contentType:blob.type||'application/octet-stream',upsert:false});
+      if(upErr)throw upErr;
+      const {data:pub}=client.storage.from(cfg.bucket).getPublicUrl(storagePath);
+      const cleanCode=extractCode(f);
+      const fullRow={id:fileId,user_id:currentUser.id,name:f.name,storage_path:storagePath,public_url:pub.publicUrl,cover_url:'',doc_code:cleanCode,size:blob.size||0,sid:f.sid||'',tid:f.tid||'',nid:f.nid||'',kind:f.kind||'Bộ môn',ext,tags:f.tags||'',uploaded_by:f.uploadedBy||who,updated:f.updated||today()};
+      let {data:dbRow,error:dbErr}=await client.from('shared_files').insert(fullRow).select().single();
+      if(dbErr&&/column.*(cover_url|doc_code)/i.test(dbErr.message||'')){
+        const {cover_url,doc_code,...fb}=fullRow;
+        const retry=await client.from('shared_files').insert(fb).select().single();
+        dbRow=retry.data;dbErr=retry.error;
+      }
+      if(dbErr)throw dbErr;
+      const mapped=mapSbRow(dbRow||fullRow);
+      if(!sharedFiles.some(x=>x.id===mapped.id))sharedFiles.unshift(mapped);
+      S.files=S.files.filter(x=>x.id!==f.id);
+      pushed++;
+    }catch{}
+  }
+  if(pushed){await persist();render();if(!silent)toast('Đã đẩy '+pushed+' tệp cục bộ lên đám mây cho cả nhóm!')}
+  return pushed;
+}
+function askSyncAfterSave(summaryText){
+  const locals=getLocalUnsyncedFiles();
+  const loggedIn=Boolean(getSbClient()&&currentUser);
+  modal(
+    'Bạn có muốn đồng bộ ngay không?',
+    '<p style="margin-bottom:10px"><b>'+esc(summaryText)+'</b></p>'+
+    '<p class="muted" style="margin-bottom:12px">Bấm <b>Đồng bộ ngay</b> để làm mới dữ liệu trên đám mây Supabase, giúp <b>PC, iPhone và tất cả thành viên trong nhóm</b> thấy ngay bản cập nhật mới nhất.</p>'+
+    (locals.length?'<div class="batch-replace-note" style="margin-bottom:12px">☁ Phát hiện <b>'+locals.length+' tệp</b> đang lưu cục bộ trên máy này — bấm Đồng bộ ngay để đẩy lên đám mây luôn.</div>':'')+
+    '<div class="actions" style="justify-content:flex-end;margin-top:14px">'+
+      '<button type="button" id="confirmSyncLaterBtn">Để sau</button>'+
+      '<button type="button" class="primary" id="confirmSyncNowBtn">'+(loggedIn?'↻ Đồng bộ ngay':'Đăng nhập & Đồng bộ')+'</button>'+
+    '</div>'
+  );
+  dlg.querySelector('#confirmSyncLaterBtn').onclick=()=>dlg.close();
+  dlg.querySelector('#confirmSyncNowBtn').onclick=async()=>{
+    if(!getSbClient()||!currentUser){dlg.close();return authModal('login')}
+    const b=dlg.querySelector('#confirmSyncNowBtn');
+    if(b){b.disabled=true;b.textContent='Đang đồng bộ…'}
+    await pushLocalFilesToCloud(true);
+    await syncSharedFiles(false);
+    lastAutoSyncAt=Date.now();
+    dlg.close();
+  };
+}
+function triggerAutoSyncIfNeeded(){
+  if(!currentUser||!getSbClient())return;
+  if(Date.now()-lastAutoSyncAt<15000)return;
+  lastAutoSyncAt=Date.now();
+  syncSharedFiles(true);
+  if(typeof syncSharedQuizzes==='function')syncSharedQuizzes(true);
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')triggerAutoSyncIfNeeded()});
+window.addEventListener('focus',()=>triggerAutoSyncIfNeeded());
+
 async function syncSharedFiles(silent=true){
   const client=getSbClient();
   if(!client){sharedOnline=false;render();if(!silent)toast('Chưa cấu hình Supabase.');return}
@@ -603,7 +677,7 @@ function library(){
   const statusLabel=!configured?'○ Chưa cấu hình Supabase':(!currentUser?'○ Chưa đăng nhập thành viên':(sharedOnline?'● '+esc(getMemberName())+' · Đã đồng bộ '+sharedFiles.length+' tài liệu nhóm':'○ Đang kết nối Supabase…'));
   const kindButtons=[['','Tất cả'],...DOC_CATS.map(c=>[c.id,c.label]),['Bài soạn','Bài soạn'],['PDF','PDF'],['Slide','Slide'],['Word','Word'],['Hình ảnh','Hình ảnh']];
   return head('Thư viện & Bài soạn','Kho tài liệu nhóm, bài tự soạn AI, tài liệu khóa trước và đề cương bộ môn.',topActions)+tabsHtml+
-    '<div class="card"><div class="spread row" style="margin-bottom:10px"><span class="sync-pill '+((configured&&currentUser&&sharedOnline)?'':'off')+'">'+statusLabel+'</span><div class="row">'+(!configured?btn('Cấu hình Supabase','sbConfig','','chip'):(!currentUser?btn('Đăng nhập thành viên','openAuth','','chip primary'):btn('Tài khoản: '+esc(getMemberName()),'openAuth','','chip')+btn('↻ Đồng bộ','syncShared','','chip')))+'</div></div>'+
+    '<div class="card"><div class="spread row" style="margin-bottom:10px"><span class="sync-pill '+((configured&&currentUser&&sharedOnline)?'':'off')+'">'+statusLabel+'</span><div class="row">'+(!configured?btn('Cấu hình Supabase','sbConfig','','chip'):(!currentUser?btn('Đăng nhập thành viên','openAuth','','chip primary'):btn('Tài khoản: '+esc(getMemberName()),'openAuth','','chip')+(getLocalUnsyncedFiles().length?btn('☁ Đẩy '+getLocalUnsyncedFiles().length+' tệp lên mây','pushLocalFiles','','chip primary'):'')+btn('↻ Đồng bộ','syncShared','','chip')))+'</div></div>'+
     '<input id="libQuery" type="search" aria-label="Tìm tài liệu" placeholder="Tìm tên bài, tệp, #mã tag (vd: #NGOAI-05), phân loại, người đăng…" value="'+esc(query)+'">'+
     '<div class="filters">'+btn('Tài liệu nhóm ('+sharedFiles.length+')'+(onlyShared?' ×':''),'toggleShared','','chip '+(onlyShared?'on':''))+kindButtons.map(([k,l])=>btn(l+(k&&kind===k?' ×':''),'kind',k,'chip '+((!k&&!kind&&!onlyShared&&!libTag)||(k&&kind===k)?'on':''))).join('')+((onlyShared||kind||libSub||libTag||query)?btn('✕ Bỏ bộ lọc','clearLibFilters','','chip filter-clear-btn'):'')+'</div>'+
     '<div class="filters">'+[['','Tất cả môn'],...pairs(S.subjects)].map(([id,t])=>btn(esc(t)+(id&&libSub===id?' ×':''),'libSub',id,'chip '+(libSub===id?'on':''))).join('')+'</div>'+
@@ -826,13 +900,13 @@ function editFileForm(id){
         if(!dbRow)throw new Error('Không cập nhật được trên Supabase (hãy chạy lệnh SQL cấp quyền UPDATE cho bảng shared_files).');
         const idx=sharedFiles.findIndex(x=>x.id===id);
         if(idx>=0)sharedFiles[idx]={...mapSbRow(dbRow),data:f.data};
-        dlg.close();render();toast('Đã cập nhật phân loại tài liệu nhóm!');
+        dlg.close();render();askSyncAfterSave('Đã cập nhật phân loại cho "'+cleanName+'".');
         return;
       }
       f.name=cleanName;f.kind=v.kind;f.sid=v.sid;f.tid=v.tid||'';f.nid=v.nid||'';f.docCode=cleanCode;f.tags=mergedTags;f.updated=today();
       if(v.removeCover)f.coverData='';
       if(newCoverData)f.coverData=newCoverData;
-      await saved('Đã cập nhật phân loại tài liệu!');
+      await saved('Đã cập nhật phân loại tài liệu!');askSyncAfterSave('Đã cập nhật phân loại cho "'+cleanName+'".');
     },'Lưu thay đổi');
   const formEl=dlg.querySelector('form');
   setupUploadSearch(formEl);
@@ -877,7 +951,7 @@ function clearDemo(){if(!confirm('Xóa dữ liệu mẫu? Nội dung bạn tự 
 async function action(a,id){if(typeof handleQuizAction==='function'&&await handleQuizAction(a,id))return;let n=note(id),e=eventBy(id);switch(a){
 case 'close':return dlg.close();case 'toReview':return go('review');case 'toCal':return go('cal');case 'toLib':return go('lib');case 'newEvent':return eventForm({},id||today());case 'event':return eventDetail(id);case 'editEvent':return eventForm(e);case 'quickWriteNote':{if(!e)return;const linked=note(e.nid);if(linked)return noteForm(linked);return noteForm({sid:e.sid,tid:e.tid,name:e.name,_linkEventId:e.id})}case 'delEvent':return removeItem('events',id);case 'startEvent':e.status='Đang học';return saved();case 'finishEvent':return finish(id);case 'day':return selectDay(id);case 'view':view=id;break;case 'today':focus=today();year=fy(focus);semester='';break;case 'prev':case 'next':{let sign=a==='prev'?-1:1;if(view==='Năm học'){year+=sign;focus=year+'-09-01'}else{if(view==='Tháng'){let d=local(focus);focus=dateKey(new Date(d.getFullYear(),d.getMonth()+sign,1,12))}else focus=plus(focus,sign*(view==='Tuần'?7:1));year=fy(focus);semester=''}break}
 case 'kind':kind=(id&&kind===id)?'':id;if(!id){onlyShared=false;libTag=''}pg=0;break;case 'libSub':libSub=(id&&libSub===id)?'':id;pg=0;break;case 'libTag':libTag=(id&&libTag===id)?'':id;pg=0;break;case 'clearLibFilters':onlyShared=false;kind='';libSub='';libTag='';query='';pg=0;break;case 'list':case 'grid':list=a==='list';break;case 'pagePrev':pg--;break;case 'pageNext':pg++;break;
-case 'upload':return upload();case 'uploadForNote':{const nn=note(id);return upload(nn?{sid:nn.sid,tid:nn.tid,nid:nn.id}:{})}case 'libTab':libTab=id;activeNote='';pg=0;break;case 'file':return fileDetail(id);case 'editFile':return editFileForm(id);case 'delFile':return removeItem('files',id);case 'delSharedFile':{const f=sharedFiles.find(x=>x.id===id);if(!f||!canDeleteShared(f))return toast('Chỉ người đã tải lên mới có quyền xóa tài liệu này.');if(!confirm('Xóa tài liệu chung “'+f.name+'” khỏi kho của tất cả thành viên?'))return;const client=getSbClient();const cfg=getSbConfig();if(!client)throw new Error('Chưa kết nối Supabase.');if(f.storagePath){await client.storage.from(cfg.bucket).remove([f.storagePath])}const {error}=await client.from('shared_files').delete().eq('id',id);if(error)throw error;sharedFiles=sharedFiles.filter(x=>x.id!==id);dlg.close();render();toast('Đã xóa tài liệu chung');return}case 'toggleShared':onlyShared=!onlyShared;pg=0;break;case 'syncShared':return syncSharedFiles(false);case 'openAuth':return authModal('login');case 'authTab':return authModal(id);case 'editDisplayName':return editDisplayNameForm();case 'logout':{const client=getSbClient();if(client)await client.auth.signOut();setUserFromSession(null);sharedFiles=[];sharedOnline=false;dlg.close();render();toast('Đã đăng xuất');return}case 'sbConfig':return sbConfigForm();
+case 'upload':return upload();case 'uploadForNote':{const nn=note(id);return upload(nn?{sid:nn.sid,tid:nn.tid,nid:nn.id}:{})}case 'libTab':libTab=id;activeNote='';pg=0;break;case 'file':return fileDetail(id);case 'editFile':return editFileForm(id);case 'delFile':return removeItem('files',id);case 'delSharedFile':{const f=sharedFiles.find(x=>x.id===id);if(!f||!canDeleteShared(f))return toast('Chỉ người đã tải lên mới có quyền xóa tài liệu này.');if(!confirm('Xóa tài liệu chung “'+f.name+'” khỏi kho của tất cả thành viên?'))return;const client=getSbClient();const cfg=getSbConfig();if(!client)throw new Error('Chưa kết nối Supabase.');if(f.storagePath){await client.storage.from(cfg.bucket).remove([f.storagePath])}const {error}=await client.from('shared_files').delete().eq('id',id);if(error)throw error;sharedFiles=sharedFiles.filter(x=>x.id!==id);dlg.close();render();toast('Đã xóa tài liệu chung');return}case 'toggleShared':onlyShared=!onlyShared;pg=0;break;case 'syncShared':await pushLocalFilesToCloud(true);return syncSharedFiles(false);case 'pushLocalFiles':await pushLocalFilesToCloud(false);return syncSharedFiles(true);case 'openAuth':return authModal('login');case 'authTab':return authModal(id);case 'editDisplayName':return editDisplayNameForm();case 'logout':{const client=getSbClient();if(client)await client.auth.signOut();setUserFromSession(null);sharedFiles=[];sharedOnline=false;dlg.close();render();toast('Đã đăng xuất');return}case 'sbConfig':return sbConfigForm();
 case 'geminiConfig':return geminiConfigForm();
 case 'toggleRec':return toggleEventRec(id);
 case 'aiSummarize':return aiSummarizeEvent(id);

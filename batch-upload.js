@@ -632,7 +632,9 @@ function openBatchUploadModal(preset = {}) {
       const parts = [];
       if (okNew) parts.push('tải mới ' + okNew + ' tệp');
       if (okUpd) parts.push('cập nhật thay thế ' + okUpd + ' tệp');
-      toast('Đã ' + parts.join(' và ') + ' thành công!');
+      const summaryMsg = 'Đã ' + parts.join(' và ') + ' thành công!';
+      if (typeof askSyncAfterSave === 'function') askSyncAfterSave(summaryMsg);
+      else toast(summaryMsg);
     }
   };
 
