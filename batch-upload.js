@@ -261,6 +261,12 @@ function openBatchUploadModal(preset = {}) {
           '<label>Mã tài liệu (#Mã)<div class="code-input-row"><input type="text" data-bfield="docCode" data-bidx="' + idx + '" value="' + esc(it.docCode) + '" placeholder="SAN-75-BM"><button type="button" class="chip" data-bact="regenCode" data-bidx="' + idx + '" title="Tự sinh mã">⚡</button></div></label>' +
           '<label>Từ khóa / Tags bổ sung<input type="text" data-bfield="tags" data-bidx="' + idx + '" value="' + esc(it.tags) + '" placeholder="vd: TBL 2026-2027, ĐHYD"></label>' +
         '</div>' +
+        '<div class="batch-qtags">' +
+          '<span class="muted" style="font-size:12px">Tag nhanh:</span>' +
+          (typeof getQuickDocTags === 'function' ? getQuickDocTags().slice(0, 10) : []).map(t =>
+            '<button type="button" class="chip qtag-chip ' + (typeof hasTagInList === 'function' && hasTagInList(it.tags, t) ? 'on' : '') + '" data-bact="toggleQTag" data-bidx="' + idx + '" data-qtag="' + esc(t) + '">' + esc(t) + '</button>'
+          ).join('') +
+        '</div>' +
         '<div class="batch-mode-box">' +
           '<div class="batch-mode-grid">' +
             '<label>Lần đầu / Update' +
@@ -380,6 +386,12 @@ function openBatchUploadModal(preset = {}) {
       if (inp) {
         inp.focus();
         inp.select();
+      }
+    } else if (act === 'toggleQTag') {
+      const tag = b.dataset.qtag || '';
+      if (tag && typeof toggleTagInList === 'function') {
+        it.tags = toggleTagInList(it.tags, tag);
+        renderQueue();
       }
     } else if (act === 'applyAll') {
       if (queue.length < 2) {

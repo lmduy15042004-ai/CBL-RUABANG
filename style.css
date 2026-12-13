@@ -210,3 +210,12 @@ body.dark .batch-preview-label{color:#5eead4}
 .batch-preview-path{font-size:12px;color:var(--muted)}
 .batch-card-foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);gap:10px;flex-wrap:wrap;margin-bottom:0!important}
 @media(max-width:740px){.batch-mode-grid{grid-template-columns:1fr}}
+
+/* Quick Tag Picker & iOS Touch Filter Polish (v1.3.3) */
+.filters .chip,.qtag-chip,.cat-pick-btn{touch-action:manipulation;-webkit-tap-highlight-color:transparent;cursor:pointer}
+.filter-clear-btn{background:#fff0ec!important;color:#b42336!important;border-color:#f5c2ba!important;font-weight:700}
+body.dark .filter-clear-btn{background:#472529!important;color:#ffb4aa!important;border-color:#7d3b42!important}
+.cat-quick-row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.qtag-picker{margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--pale);border:1px solid var(--line)}
+.batch-qtags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.batch-qtags .qtag-chip,.qtag-picker .qtag-chip{font-size:12px;padding:4px 10px}
