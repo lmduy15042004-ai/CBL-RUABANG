@@ -5,9 +5,9 @@ window.CO_BA_LA_SUPABASE = {
   bucket: 'cobala-files'
 };
 
-// Cấu hình Google Drive Bridge (Cách 3 — dán Web App URL sau khi triển khai google-drive-bridge.gs để cả nhóm tự động dùng chung)
+// Cấu hình Google Drive Bridge (Cách 3 — lưu trực tiếp vào Drive nhóm cblyds2028@gmail.com)
 window.CO_BA_LA_GDRIVE = {
-  scriptUrl: '',
+  scriptUrl: 'https://script.google.com/macros/s/AKfycbylDqSDd2o6JHoXpYm5WU_sc736YHSxvfGVRAUjnw4-fSZli0YQV0X6rXn3OyhEAyIl/exec',
   folderId: '',
   secret: ''
 };
