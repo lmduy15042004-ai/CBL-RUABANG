@@ -49,10 +49,100 @@ function getSbClient(){
   }
   return sbClient;
 }
+let authGateMode='login';
+let authGateChecked=false;
+function updateAuthGate(checking=false){
+  const gate=$('#authGate');
+  if(!gate)return;
+  const loadEl=$('#authGateLoading'),boxEl=$('#authGateBox');
+  if(checking){
+    document.body.classList.add('auth-locked');
+    gate.hidden=false;
+    if(loadEl)loadEl.hidden=false;
+    if(boxEl)boxEl.hidden=true;
+    return;
+  }
+  const unlocked=Boolean(currentUser)||!isSbConfigured(getSbConfig());
+  document.body.classList.toggle('auth-locked',!unlocked);
+  gate.hidden=unlocked;
+  if(loadEl)loadEl.hidden=true;
+  if(boxEl)boxEl.hidden=unlocked;
+}
+function bindAuthGate(){
+  const gate=$('#authGate');
+  if(!gate||gate.dataset.bound)return;
+  gate.dataset.bound='1';
+  const formEl=$('#authGateForm'),nameWrap=$('#authGateNameWrap'),nameInp=$('#authGateName'),emailInp=$('#authGateEmail'),passInp=$('#authGatePass'),msgEl=$('#authGateMsg'),subBtn=$('#authGateSubmit'),eyeBtn=$('#authGateEye');
+  const setTab=mode=>{
+    authGateMode=mode==='register'?'register':'login';
+    const isReg=authGateMode==='register';
+    gate.querySelectorAll('[data-gate-tab]').forEach(b=>b.classList.toggle('on',b.dataset.gateTab===authGateMode));
+    if(nameWrap)nameWrap.hidden=!isReg;
+    if(nameInp)nameInp.required=isReg;
+    if(passInp)passInp.autocomplete=isReg?'new-password':'current-password';
+    if(subBtn)subBtn.textContent=isReg?'Tạo tài khoản & Vào web':'Đăng nhập vào Cỏ Ba Lá';
+    if(msgEl){msgEl.hidden=true;msgEl.textContent='';msgEl.classList.remove('ok')}
+  };
+  gate.querySelectorAll('[data-gate-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.gateTab));
+  if(eyeBtn&&passInp){
+    eyeBtn.onclick=()=>{passInp.type=passInp.type==='password'?'text':'password';eyeBtn.textContent=passInp.type==='password'?'👁':'🙈'};
+  }
+  if(formEl){
+    formEl.onsubmit=async ev=>{
+      ev.preventDefault();
+      const client=getSbClient();
+      if(!client){updateAuthGate(false);return}
+      const isReg=authGateMode==='register';
+      const email=(emailInp?.value||'').trim();
+      const password=passInp?.value||'';
+      const fullName=(nameInp?.value||'').trim();
+      if(msgEl){msgEl.hidden=true;msgEl.textContent='';msgEl.classList.remove('ok')}
+      if(subBtn){subBtn.disabled=true;subBtn.textContent=isReg?'Đang tạo tài khoản…':'Đang đăng nhập…'}
+      try{
+        if(isReg){
+          if(!fullName)throw new Error('Vui lòng nhập họ và tên.');
+          if(password.length<6)throw new Error('Mật khẩu cần tối thiểu 6 ký tự.');
+          const {data,error}=await client.auth.signUp({email,password,options:{data:{full_name:fullName}}});
+          if(error)throw error;
+          if(data?.session){
+            setUserFromSession(data.session);
+            toast('Đăng ký thành công! Chào mừng '+currentUser.fullName);
+            await syncSharedFiles(true);connectSharedStream();
+            if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
+            if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
+            render();
+          }else if(msgEl){
+            msgEl.textContent='Đã tạo tài khoản! Hãy kiểm tra email để xác nhận rồi chuyển sang tab Đăng nhập.';
+            msgEl.classList.add('ok');
+            msgEl.hidden=false;
+          }
+        }else{
+          const {data,error}=await client.auth.signInWithPassword({email,password});
+          if(error)throw error;
+          setUserFromSession(data.session);
+          toast('Xin chào '+currentUser.fullName+'!');
+          await syncSharedFiles(true);connectSharedStream();
+          if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
+          if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
+          render();
+        }
+      }catch(err){
+        let m=err?.message||'Không thể đăng nhập. Vui lòng thử lại.';
+        if(/Invalid login credentials/i.test(m))m='Email hoặc mật khẩu chưa đúng. Vui lòng kiểm tra lại.';
+        else if(/Email not confirmed/i.test(m))m='Tài khoản chưa xác nhận email. Vui lòng mở hộp thư để xác nhận.';
+        else if(/User already registered/i.test(m))m='Email này đã được đăng ký. Hãy chuyển sang tab Đăng nhập.';
+        if(msgEl){msgEl.textContent=m;msgEl.classList.remove('ok');msgEl.hidden=false}
+      }finally{
+        if(subBtn){subBtn.disabled=false;subBtn.textContent=authGateMode==='register'?'Tạo tài khoản & Vào web':'Đăng nhập vào Cỏ Ba Lá'}
+      }
+    };
+  }
+}
 function setUserFromSession(session){
   const u=session?.user;
   currentUser=u?{id:u.id,email:u.email||'',fullName:(u.user_metadata?.full_name||u.email?.split('@')[0]||'Thành viên').trim()}:null;
   updateAvatar();
+  if(authGateChecked)updateAuthGate(false);
 }
 function canDeleteShared(f){
   return Boolean(currentUser&&f?.userId&&f.userId===currentUser.id);
@@ -61,20 +151,27 @@ function mapSbRow(r){
   return {id:r.id,userId:r.user_id||'',name:r.name,storagePath:r.storage_path,publicUrl:r.public_url,coverUrl:r.cover_url||'',docCode:r.doc_code||'',size:r.size,sid:r.sid||'',tid:r.tid||'',nid:r.nid||'',kind:r.kind||'Tham khảo',ext:r.ext,tags:r.tags||'',uploadedBy:r.uploaded_by||'Thành viên',updated:r.updated||today(),uploadedAt:r.uploaded_at,shared:true};
 }
 async function initAuth(){
+  bindAuthGate();
+  updateAuthGate(true);
   const client=getSbClient();
-  if(!client){setUserFromSession(null);return}
+  if(!client){authGateChecked=true;setUserFromSession(null);return}
   try{
     const {data}=await client.auth.getSession();
+    authGateChecked=true;
     setUserFromSession(data?.session);
     client.auth.onAuthStateChange((_ev,session)=>{
       const prevId=currentUser?.id;
       setUserFromSession(session);
       if(currentUser?.id!==prevId){
-        if(currentUser){syncSharedFiles(true);connectSharedStream()}
-        else{sharedFiles=[];sharedOnline=false;render()}
+        if(currentUser){
+          syncSharedFiles(true);connectSharedStream();
+          if(typeof syncSharedQuizzes==='function'){syncSharedQuizzes(true);connectQuizStream()}
+          if(typeof syncSharedNotes==='function'){syncSharedNotes(true);connectNotesStream()}
+          render();
+        }else{sharedFiles=[];sharedOnline=false;render()}
       }
     });
-  }catch{}
+  }catch{authGateChecked=true;updateAuthGate(false)}
 }
 
 let lastAutoSyncAt=0;
