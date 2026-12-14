@@ -2103,6 +2103,26 @@ function openNotionNoteEditor(n = {}) {
     }
 
     if (!(ev.ctrlKey || ev.metaKey)) return;
+    if (ev.shiftKey && typeof setNoteFontSize === 'function') {
+      if (ev.code === 'Equal' || ev.code === 'NumpadAdd' || ev.key === '+' || ev.key === '=') {
+        ev.preventDefault();
+        const v = setNoteFontSize(getNoteFontSize() + 1);
+        toast('Cỡ chữ bài soạn: ' + v + 'px');
+        return;
+      }
+      if (ev.code === 'Minus' || ev.code === 'NumpadSubtract' || ev.key === '-' || ev.key === '_') {
+        ev.preventDefault();
+        const v = setNoteFontSize(getNoteFontSize() - 1);
+        toast('Cỡ chữ bài soạn: ' + v + 'px');
+        return;
+      }
+      if (ev.code === 'Digit0' || ev.code === 'Numpad0' || ev.key === '0' || ev.key === ')') {
+        ev.preventDefault();
+        setNoteFontSize(17);
+        toast('Cỡ chữ bài soạn: 17px (mặc định)');
+        return;
+      }
+    }
     const k = ev.key.toLowerCase();
     if (k === 'a' && !isPlainInput) {
       ev.preventDefault();
