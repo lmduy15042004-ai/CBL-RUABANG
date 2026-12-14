@@ -825,87 +825,132 @@ function openNotionNoteEditor(n = {}) {
   let slashTargetIdx = -1;
   let slashQuery = '';
   let sidebarOpen = window.innerWidth > 900;
+  let wcRibbonTab = 'home';
+  let wcPageMode = true;
+  let wcShowRuler = true;
+  let wcShowMarks = false;
+  let topicSearchQuery = '';
+  let formatPainter = null;
+  let lastRepeatAction = null;
   let autoSaveTimer = null;
   let syncStatusText = sharedNotesOnline
     ? '● Sẵn sàng tự động đồng bộ · ' + getMemberName()
     : (sharedNotesMissingTable ? '○ Lưu cục bộ (chạy SQL bảng shared_notes để đồng bộ nhóm)' : '○ Đang kết nối đồng bộ…');
 
   modal(
-    isNew ? 'Viết bài soạn · Notion Workspace' : 'Soạn bài · Notion Workspace',
-    '<div class="nb-shell">' +
+    isNew ? 'Viết bài soạn · WordCraft Workspace' : 'Soạn bài · WordCraft Workspace',
+    '<div class="nb-shell wc-shell">' +
       '<div class="nb-topbar">' +
         '<div class="row">' +
-          '<button type="button" class="chip" id="nbToggleSide" title="Ẩn/hiện Mục lục & Theo dõi">☰ Mục lục</button>' +
+          '<button type="button" class="chip" id="nbToggleSide" title="Ẩn/hiện Điều hướng & Mục lục">☰ Điều hướng</button>' +
+          '<div class="wc-tabs" id="wcRibbonTabs" role="tablist">' +
+            '<button type="button" class="wc-tab on" data-wc-tab="home">Trang đầu</button>' +
+            '<button type="button" class="wc-tab" data-wc-tab="insert">Chèn</button>' +
+            '<button type="button" class="wc-tab" data-wc-tab="view">Xem &amp; Xuất</button>' +
+          '</div>' +
           '<span class="nb-sync-pill" id="nbSyncPill">' + esc(syncStatusText) + '</span>' +
         '</div>' +
         '<div class="row">' +
-          '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx) thành các khối Notion">📄 Nhập Word</button>' +
+          '<button type="button" class="chip" id="nbFindToggleBtn" title="Tìm &amp; Thay thế (Ctrl+F)">🔍 Tìm</button>' +
+          '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx)">📄 Nhập Word</button>' +
           '<button type="button" class="chip" id="nbSyncNowBtn">↻ Đồng bộ</button>' +
           '<button type="button" class="primary" id="nbSaveCloseBtn">✓ Lưu &amp; Đóng</button>' +
         '</div>' +
       '</div>' +
 
-      '<div class="nb-toolbar" id="nbToolbar">' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" data-turn="p" title="Đoạn văn thường">¶</button>' +
-          '<button type="button" data-turn="h1" title="Tiêu đề lớn (H1)"><b>H1</b></button>' +
-          '<button type="button" data-turn="h2" title="Tiêu đề vừa (H2)"><b>H2</b></button>' +
-          '<button type="button" data-turn="h3" title="Tiêu đề nhỏ (H3)"><b>H3</b></button>' +
+      '<div class="nb-toolbar wc-ribbon" id="nbToolbar">' +
+        '<div class="wc-pane on" data-wc-pane="home">' +
+          '<div class="nb-tb-group wc-styles-gal">' +
+            '<button type="button" data-turn="p" title="Kiểu Chuẩn (Normal)">¶ Chuẩn</button>' +
+            '<button type="button" data-turn="h1" title="Tiêu đề 1 (Heading 1)"><b>H1</b></button>' +
+            '<button type="button" data-turn="h2" title="Tiêu đề 2 (Heading 2)"><b>H2</b></button>' +
+            '<button type="button" data-turn="h3" title="Tiêu đề 3 (Heading 3)"><b>H3</b></button>' +
+            '<button type="button" data-turn="quote" title="Trích dẫn (gõ > )">❝</button>' +
+            '<button type="button" data-turn="callout" title="Hộp nhấn mạnh Callout">💡</button>' +
+          '</div>' +
+          '<span class="nb-tb-sep"></span>' +
+          '<div class="nb-tb-group">' +
+            '<button type="button" data-fmt="bold" title="In đậm từ/đoạn (Ctrl+B)"><b>B</b></button>' +
+            '<button type="button" data-fmt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>' +
+            '<button type="button" data-fmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>' +
+            '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
+            '<button type="button" data-fmt="subscript" title="Chỉ số dưới (vd: CO₂, O₂)">x₂</button>' +
+            '<button type="button" data-fmt="superscript" title="Chỉ số trên (vd: Ca²⁺, m²)">x²</button>' +
+            '<button type="button" data-fmt="changeCase" title="Đổi kiểu chữ: thường / HOA / Đầu Từ">Aa</button>' +
+            '<button type="button" data-fmt="hilite" title="Tô sáng vàng">🖍</button>' +
+            '<button type="button" data-fmt="red" title="Chữ đỏ" style="color:#d32f45;font-weight:800">A</button>' +
+            '<button type="button" data-fmt="blue" title="Chữ xanh" style="color:#1d4ed8;font-weight:800">A</button>' +
+            '<button type="button" id="nbFormatPainterBtn" title="Sao chép định dạng (Format Painter)">🖌</button>' +
+            '<button type="button" data-fmt="clear" title="Xóa định dạng (Clear Formatting)">✕</button>' +
+          '</div>' +
+          '<span class="nb-tb-sep"></span>' +
+          '<div class="nb-tb-group">' +
+            '<button type="button" data-turn="bullet" title="Gạch đầu dòng (gõ - hoặc * )">•</button>' +
+            '<button type="button" data-turn="numbered" title="Danh sách số (gõ 1. )">1.</button>' +
+            '<button type="button" data-turn="todo" title="Checklist (gõ [] )">☑</button>' +
+            '<button type="button" data-turn="toggle" title="Mục thu gọn Toggle (gõ >> )">▸</button>' +
+            '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Shift+Tab)">⇤</button>' +
+            '<button type="button" id="nbIndentBtn" title="Thụt lề (Tab)">⇥</button>' +
+            '<button type="button" data-align="left" title="Căn trái"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h8V8H2zm0 3.5h12v1.5H2zm0 3.5h8V15H2z"/></svg></button>' +
+            '<button type="button" data-align="center" title="Căn giữa"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm2 3.5h8V8H4zm-2 3.5h12v1.5H2zm2 3.5h8V15H4z"/></svg></button>' +
+            '<button type="button" data-align="right" title="Căn phải"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm-4 3.5h12v1.5H2zm4 3.5h8V15H6z"/></svg></button>' +
+            '<button type="button" data-align="justify" title="Căn đều"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h12V8H2zm0 3.5h12v1.5H2zm0 3.5h12V15H2z"/></svg></button>' +
+            '<button type="button" id="nbMarksBtn" title="Hiện/ẩn ký tự định dạng đoạn (¶)">¶</button>' +
+          '</div>' +
         '</div>' +
-        '<span class="nb-tb-sep"></span>' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" data-fmt="bold" title="In đậm (Ctrl+B)"><b>B</b></button>' +
-          '<button type="button" data-fmt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>' +
-          '<button type="button" data-fmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>' +
-          '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
-          '<button type="button" data-fmt="hilite" title="Tô sáng vàng">🖍</button>' +
-          '<button type="button" data-fmt="red" title="Chữ đỏ" style="color:#d32f45;font-weight:800">A</button>' +
-          '<button type="button" data-fmt="blue" title="Chữ xanh" style="color:#1d4ed8;font-weight:800">A</button>' +
-          '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗</button>' +
-          '<button type="button" data-fmt="clear" title="Xóa định dạng">✕</button>' +
+
+        '<div class="wc-pane" data-wc-pane="insert">' +
+          '<div class="nb-tb-group">' +
+            '<button type="button" data-ins="image" class="img-add-btn" title="Chèn hình ảnh (kéo thả / Ctrl+V)">🖼 Hình ảnh</button>' +
+            '<button type="button" data-ins="table" title="Chèn bảng so sánh">▦ Bảng</button>' +
+            '<button type="button" data-ins="cols" title="Chèn khối 2 cột Chữ &amp; Hình">◫ 2 cột</button>' +
+            '<button type="button" data-ins="math" title="Chèn công thức Y khoa / LaTeX">∑ Công thức</button>' +
+            '<button type="button" data-ins="toggle" title="Chèn mục thu gọn">▸ Toggle</button>' +
+            '<button type="button" data-ins="callout" title="Chèn hộp nhấn mạnh">💡 Callout</button>' +
+            '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗 Liên kết</button>' +
+            '<button type="button" data-ins="divider" title="Đường kẻ phân cách">― Đường kẻ</button>' +
+          '</div>' +
         '</div>' +
-        '<span class="nb-tb-sep"></span>' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" data-align="left" title="Căn trái"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h8V8H2zm0 3.5h12v1.5H2zm0 3.5h8V15H2z"/></svg></button>' +
-          '<button type="button" data-align="center" title="Căn giữa"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm2 3.5h8V8H4zm-2 3.5h12v1.5H2zm2 3.5h8V15H4z"/></svg></button>' +
-          '<button type="button" data-align="right" title="Căn phải"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm-4 3.5h12v1.5H2zm4 3.5h8V15H6z"/></svg></button>' +
-          '<button type="button" data-align="justify" title="Căn đều"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h12V8H2zm0 3.5h12v1.5H2zm0 3.5h12V15H2z"/></svg></button>' +
+
+        '<div class="wc-pane" data-wc-pane="view">' +
+          '<div class="nb-tb-group">' +
+            '<button type="button" id="wcPageModeBtn" class="on" title="Chế độ trang giấy Word (A4)">📄 Trang giấy</button>' +
+            '<button type="button" id="wcRulerBtn" class="on" title="Hiện/ẩn thước kẻ ngang">📏 Thước kẻ</button>' +
+            '<button type="button" id="wcMarksViewBtn" title="Hiện/ẩn ký tự đoạn ¶">¶ Ký tự ẩn</button>' +
+            '<button type="button" id="wcExportDocBtn" title="Tải về tệp Word (.doc)">⬇ Xuất Word (.doc)</button>' +
+            '<button type="button" id="wcPrintPdfBtn" title="In hoặc xuất PDF">🖨 In / PDF</button>' +
+          '</div>' +
         '</div>' +
-        '<span class="nb-tb-sep"></span>' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" data-turn="bullet" title="Gạch đầu dòng (gõ - )">•</button>' +
-          '<button type="button" data-turn="numbered" title="Danh sách số (gõ 1. )">1.</button>' +
-          '<button type="button" data-turn="todo" title="Checklist (gõ [] )">☑</button>' +
-          '<button type="button" data-turn="toggle" title="Mục thu gọn Toggle (gõ >> )">▸</button>' +
-          '<button type="button" data-turn="callout" title="Hộp nhấn mạnh Callout">💡</button>' +
-          '<button type="button" data-turn="quote" title="Trích dẫn (gõ > )">❝</button>' +
-          '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Shift+Tab)">⇤</button>' +
-          '<button type="button" id="nbIndentBtn" title="Thụt lề / gom vào dưới mục trên (Tab)">⇥</button>' +
+
+        '<div class="wc-quick-right">' +
+          '<div class="nb-tb-group">' +
+            '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
+            '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
+          '</div>' +
+          '<span class="nb-tb-sep"></span>' +
+          '<div class="nb-tb-group">' +
+            '<button type="button" id="nbFontDecBtn" title="Giảm cỡ chữ (Ctrl+Shift+-)">A−</button>' +
+            '<button type="button" id="nbFontSizeBtn" class="nb-fs-pick" title="Chọn cỡ chữ bài soạn"><span data-nb-fontsize-lbl>' + (typeof getNoteFontSize === 'function' ? getNoteFontSize() : 17) + 'px</span> ▾</button>' +
+            '<button type="button" id="nbFontIncBtn" title="Tăng cỡ chữ (Ctrl+Shift++)">A+</button>' +
+          '</div>' +
         '</div>' +
-        '<span class="nb-tb-sep"></span>' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" data-ins="math" title="Chèn công thức Y khoa / LaTeX">∑</button>' +
-          '<button type="button" data-ins="image" class="img-add-btn" title="Chèn hình ảnh (hoặc kéo thả / Ctrl+V)">🖼</button>' +
-          '<button type="button" data-ins="cols" title="Chèn khối 2 cột Chữ & Hình">◫</button>' +
-          '<button type="button" data-ins="table" title="Chèn bảng so sánh">▦</button>' +
-          '<button type="button" data-ins="divider" title="Đường kẻ phân cách">―</button>' +
-        '</div>' +
-        '<span class="nb-tb-sep"></span>' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
-          '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
-        '</div>' +
-        '<span class="nb-tb-sep"></span>' +
-        '<div class="nb-tb-group">' +
-          '<button type="button" id="nbFontDecBtn" title="Giảm cỡ chữ bài soạn">A−</button>' +
-          '<button type="button" id="nbFontSizeBtn" class="nb-fs-pick" title="Chọn cỡ chữ bài soạn"><span data-nb-fontsize-lbl>' + (typeof getNoteFontSize === 'function' ? getNoteFontSize() : 17) + 'px</span> ▾</button>' +
-          '<button type="button" id="nbFontIncBtn" title="Tăng cỡ chữ bài soạn">A+</button>' +
-        '</div>' +
+      '</div>' +
+
+      '<div class="wc-find-bar" id="wcFindBar" hidden>' +
+        '<input type="text" id="wcFindInp" placeholder="T��m trong bài (Ctrl+F)…">' +
+        '<span class="wc-find-cnt" id="wcFindCnt">0/0</span>' +
+        '<button type="button" class="chip" id="wcFindPrevBtn" title="Kết quả trước">↑</button>' +
+        '<button type="button" class="chip" id="wcFindNextBtn" title="Kết quả tiếp">↓</button>' +
+        '<input type="text" id="wcReplaceInp" placeholder="Thay bằng…">' +
+        '<button type="button" class="chip" id="wcReplaceOneBtn">Thay</button>' +
+        '<button type="button" class="chip" id="wcReplaceAllBtn">Thay tất cả</button>' +
+        '<button type="button" class="chip" id="wcFindCloseBtn" title="Đóng (Esc)">✕</button>' +
       '</div>' +
 
       '<div class="nb-workspace" id="nbWorkspace">' +
         '<aside class="nb-sidebar" id="nbSidebar"></aside>' +
-        '<div class="nb-canvas-wrap" id="nbCanvasWrap">' +
+        '<div class="nb-canvas-wrap wc-page-mode" id="nbCanvasWrap">' +
+          '<div class="wc-ruler" id="wcRuler"><div class="wc-ruler-inner" id="wcRulerInner"></div></div>' +
           '<div class="nb-drop-overlay" id="nbDropOverlay">🖼 Thả hình ảnh vào đây để chèn ngay vào bài soạn</div>' +
           '<div class="nb-page">' +
             '<input type="text" class="nb-title-input" id="nbTitleInput" value="' + esc(state.name) + '" placeholder="Tiêu đề bài soạn (vd: Ung thư gan nguyên phát)…">' +
@@ -919,6 +964,11 @@ function openNotionNoteEditor(n = {}) {
             '</div>' +
           '</div>' +
         '</div>' +
+      '</div>' +
+
+      '<div class="wc-statusbar" id="wcStatusBar">' +
+        '<span id="wcStatusInfo">0 khối · 0 từ · Tiếng Việt</span>' +
+        '<span class="wc-status-hint">F4: Lặp lại · Ctrl+B/I/U: Định dạng từ · Ctrl+F: Tìm &amp; Thay thế · gõ -> / >= / +- tự đổi ký hiệu</span>' +
       '</div>' +
 
       '<div class="nb-slash-menu" id="nbSlashMenu" hidden></div>' +
@@ -1246,14 +1296,53 @@ function openNotionNoteEditor(n = {}) {
     return { groupTopics, lessonTopics };
   }
 
+  function buildTopicOptsHtml(sid, qStr = '') {
+    const { groupTopics, lessonTopics } = getTopicGroupsForSub(sid);
+    const q = normalize(String(qStr || '').trim());
+    const matchTopic = t => !q || normalize(t.name).includes(q);
+    const fGroups = groupTopics.filter(matchTopic);
+    const fLessons = lessonTopics.filter(matchTopic);
+    const curSelected = state.tid && ![...fGroups, ...fLessons].some(t => t.id === state.tid)
+      ? [...groupTopics, ...lessonTopics].find(t => t.id === state.tid)
+      : null;
+    let html = '<option value=""' + (!state.tid ? ' selected' : '') + '>Không chọn</option>';
+    if (curSelected) html += '<option value="' + esc(curSelected.id) + '" selected>' + esc(curSelected.name) + ' (đang chọn)</option>';
+    if (fGroups.length) html += '<optgroup label="Nhóm / Chương (' + fGroups.length + ')">' + opts(pairs(fGroups), state.tid) + '</optgroup>';
+    if (fLessons.length) html += '<optgroup label="Chủ đề theo tên bài (' + fLessons.length + ' bài)">' + opts(pairs(fLessons), state.tid) + '</optgroup>';
+    if (q && !fGroups.length && !fLessons.length) html += '<option value="" disabled>Không tìm thấy chủ đề khớp “' + esc(qStr) + '”</option>';
+    return html;
+  }
+
+  function updateStatusAndRuler() {
+    const st = getNoteStats(state.blocks);
+    const infoEl = dlg.querySelector('#wcStatusInfo');
+    if (infoEl) {
+      const charCount = state.blocks.reduce((acc, b) => acc + String(b.html || '').replace(/<[^>]+>/g, '').length, 0);
+      infoEl.textContent = (wcPageMode ? 'Trang giấy A4' : 'Toàn màn hình') + ' · ' + st.count + ' khối · ' + st.words + ' từ · ' + charCount + ' ký tự · Tiếng Việt';
+    }
+    const rulerInner = dlg.querySelector('#wcRulerInner');
+    if (rulerInner) {
+      const cur = state.blocks.find(b => b.id === activeBlockId);
+      const ind = Math.max(0, Math.min(3, Number(cur?.level) || 0));
+      const markerLeft = 44 + ind * 24;
+      if (!rulerInner.dataset.built) {
+        let ticks = '';
+        for (let cm = 0; cm <= 18; cm++) {
+          ticks += '<span class="wc-r-cm" style="left:' + (cm * 38) + 'px"><i>' + cm + '</i></span>';
+          if (cm < 18) ticks += '<span class="wc-r-half" style="left:' + (cm * 38 + 19) + 'px"></span>';
+        }
+        rulerInner.innerHTML = ticks + '<span class="wc-r-indent" id="wcRulerIndent" title="Vị trí thụt lề khối hiện tại">▼</span>';
+        rulerInner.dataset.built = '1';
+      }
+      const indEl = rulerInner.querySelector('#wcRulerIndent');
+      if (indEl) indEl.style.left = markerLeft + 'px';
+    }
+  }
+
   function renderSidebar() {
     workspaceEl.classList.toggle('no-sidebar', !sidebarOpen);
     const st = getNoteStats(state.blocks);
-    const { groupTopics, lessonTopics } = getTopicGroupsForSub(state.sid);
-    const tidOptsHtml =
-      '<option value=""' + (!state.tid ? ' selected' : '') + '>Không chọn</option>' +
-      (groupTopics.length ? '<optgroup label="Nhóm / Chương">' + opts(pairs(groupTopics), state.tid) + '</optgroup>' : '') +
-      (lessonTopics.length ? '<optgroup label="Chủ đề theo tên bài (' + lessonTopics.length + ' bài)">' + opts(pairs(lessonTopics), state.tid) + '</optgroup>' : '');
+    const tidOptsHtml = buildTopicOptsHtml(state.sid, topicSearchQuery);
     const pct = st.todos ? Math.round(st.todosDone * 100 / st.todos) : 0;
 
     sidebarEl.innerHTML =
@@ -1280,7 +1369,10 @@ function openNotionNoteEditor(n = {}) {
       '<div class="nb-side-sec">' +
         '<h4>Phân loại bài</h4>' +
         '<label>Môn học<select id="nbSidSel">' + opts(pairs(S.subjects), state.sid) + '</select></label>' +
-        '<label>Chủ đề<select id="nbTidSel">' + tidOptsHtml + '</select></label>' +
+        '<label>Chủ đề' +
+          '<input type="search" id="nbTidSearch" class="nb-tid-search" value="' + esc(topicSearchQuery) + '" placeholder="🔍 Tìm chủ đề / tên bài…">' +
+          '<select id="nbTidSel">' + tidOptsHtml + '</select>' +
+        '</label>' +
         '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
       '</div>' +
       '<div class="nb-side-sec nb-attach-strip" id="nbAttachStrip"></div>';
@@ -1288,14 +1380,23 @@ function openNotionNoteEditor(n = {}) {
     sidebarEl.querySelector('#nbSidSel').onchange = e => {
       state.sid = e.target.value;
       state.tid = '';
+      topicSearchQuery = '';
       renderSidebar();
       scheduleAutoSave();
     };
-    sidebarEl.querySelector('#nbTidSel').onchange = e => {
+    const tidSearchInp = sidebarEl.querySelector('#nbTidSearch');
+    const tidSel = sidebarEl.querySelector('#nbTidSel');
+    if (tidSearchInp && tidSel) {
+      tidSearchInp.oninput = e => {
+        topicSearchQuery = e.target.value;
+        tidSel.innerHTML = buildTopicOptsHtml(state.sid, topicSearchQuery);
+      };
+    }
+    tidSel.onchange = e => {
       const val = e.target.value;
       state.tid = val;
       if (val && !S.topics.some(t => t.id === val)) {
-        const lbl = e.target.selectedOptions?.[0]?.textContent?.trim();
+        const lbl = e.target.selectedOptions?.[0]?.textContent?.replace(/\s*\(đang chọn\)$/, '').trim();
         if (lbl) S.topics.push({ id: val, sid: state.sid, name: lbl });
       }
       scheduleAutoSave();
@@ -1315,6 +1416,7 @@ function openNotionNoteEditor(n = {}) {
       };
     });
     renderAttachStrip();
+    updateStatusAndRuler();
   }
 
   function renderBlockInner(b, idx) {
@@ -1755,11 +1857,32 @@ function openNotionNoteEditor(n = {}) {
     scheduleAutoSave();
     return true;
   }
+  function selectWordAtCaretIfCollapsed(sel) {
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) return false;
+    const r = sel.getRangeAt(0);
+    const node = r.startContainer;
+    if (node.nodeType !== 3) return false;
+    const txt = node.nodeValue || '';
+    const pos = r.startOffset;
+    const isWordCh = ch => /[\p{L}\p{N}_-]/u.test(ch);
+    let s = pos, e = pos;
+    while (s > 0 && isWordCh(txt[s - 1])) s--;
+    while (e < txt.length && isWordCh(txt[e])) e++;
+    if (e <= s) return false;
+    const wr = document.createRange();
+    wr.setStart(node, s);
+    wr.setEnd(node, e);
+    sel.removeAllRanges();
+    sel.addRange(wr);
+    return true;
+  }
+
   function applyInlineFormat(f) {
+    lastRepeatAction = { kind: 'fmt', val: f };
     const rng = getMultiSelRange();
     if (rng) {
       pushUndoSnapshot();
-      const wrapMap = { bold: 'b', italic: 'i', underline: 'u', strikeThrough: 's', hilite: 'mark' };
+      const wrapMap = { bold: 'b', italic: 'i', underline: 'u', strikeThrough: 's', hilite: 'mark', subscript: 'sub', superscript: 'sup' };
       for (let i = rng.start; i <= rng.end; i++) {
         const b = state.blocks[i];
         if (!b || typeof b.html !== 'string') continue;
@@ -1767,6 +1890,14 @@ function openNotionNoteEditor(n = {}) {
           const tmp = document.createElement('div');
           tmp.innerHTML = b.html;
           b.html = esc(tmp.textContent || '');
+        } else if (f === 'changeCase') {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = b.html;
+          const plain = tmp.textContent || '';
+          const next = plain === plain.toUpperCase()
+            ? plain.toLowerCase()
+            : (plain === plain.toLowerCase() ? plain.replace(/\b\p{L}/gu, m => m.toUpperCase()) : plain.toUpperCase());
+          b.html = esc(next);
         } else if (wrapMap[f]) {
           const tag = wrapMap[f];
           b.html = '<' + tag + '>' + b.html + '</' + tag + '>';
@@ -1791,10 +1922,22 @@ function openNotionNoteEditor(n = {}) {
         sel.addRange(savedSelectionRange);
       }
     }
+    const selNow = window.getSelection();
+    if (selNow && selNow.isCollapsed && ['bold', 'italic', 'underline', 'strikeThrough', 'hilite', 'red', 'blue', 'changeCase'].includes(f)) {
+      selectWordAtCaretIfCollapsed(selNow);
+    }
     if (f === 'link') {
       const url = prompt('Nhập đường dẫn liên kết (https://…):', 'https://');
       if (url && /^https?:\/\//i.test(url.trim())) {
         document.execCommand('createLink', false, url.trim());
+      }
+    } else if (f === 'changeCase') {
+      const txt = window.getSelection()?.toString() || '';
+      if (txt) {
+        const next = txt === txt.toUpperCase()
+          ? txt.toLowerCase()
+          : (txt === txt.toLowerCase() ? txt.replace(/\b\p{L}/gu, m => m.toUpperCase()) : txt.toUpperCase());
+        document.execCommand('insertText', false, next);
       }
     } else if (f === 'hilite') document.execCommand('hiliteColor', false, '#fef08a');
     else if (f === 'red') document.execCommand('foreColor', false, '#d32f45');
@@ -2066,11 +2209,248 @@ function openNotionNoteEditor(n = {}) {
   dlg.addEventListener('close', () => document.removeEventListener('selectionchange', onSelUpdate), { once: true });
   canvasWrap.addEventListener('scroll', () => { if (floatBar) floatBar.hidden = true; }, { passive: true });
 
-  // Global editor keyboard shortcuts: Ctrl+A (all blocks), Ctrl+Z / Ctrl+Y / Ctrl+K / Ctrl+] / Ctrl+[, Delete/Backspace on multi-selection
+  // Ribbon tab switching & WordCraft view controls
+  const ribbonTabsEl = dlg.querySelector('#wcRibbonTabs');
+  if (ribbonTabsEl) {
+    ribbonTabsEl.addEventListener('click', ev => {
+      const tb = ev.target.closest('[data-wc-tab]');
+      if (!tb) return;
+      wcRibbonTab = tb.dataset.wcTab;
+      ribbonTabsEl.querySelectorAll('.wc-tab').forEach(x => x.classList.toggle('on', x === tb));
+      dlg.querySelectorAll('[data-wc-pane]').forEach(p => p.classList.toggle('on', p.dataset.wcPane === wcRibbonTab));
+    });
+  }
+  const pageModeBtn = dlg.querySelector('#wcPageModeBtn');
+  const rulerBtn = dlg.querySelector('#wcRulerBtn');
+  const rulerEl = dlg.querySelector('#wcRuler');
+  const marksBtn = dlg.querySelector('#nbMarksBtn');
+  const marksViewBtn = dlg.querySelector('#wcMarksViewBtn');
+  const toggleMarks = () => {
+    wcShowMarks = !wcShowMarks;
+    blocksEl.classList.toggle('wc-show-marks', wcShowMarks);
+    marksBtn?.classList.toggle('on', wcShowMarks);
+    marksViewBtn?.classList.toggle('on', wcShowMarks);
+  };
+  if (marksBtn) marksBtn.onclick = toggleMarks;
+  if (marksViewBtn) marksViewBtn.onclick = toggleMarks;
+  if (pageModeBtn) {
+    pageModeBtn.onclick = () => {
+      wcPageMode = !wcPageMode;
+      canvasWrap.classList.toggle('wc-page-mode', wcPageMode);
+      pageModeBtn.classList.toggle('on', wcPageMode);
+      updateStatusAndRuler();
+    };
+  }
+  if (rulerBtn && rulerEl) {
+    rulerBtn.onclick = () => {
+      wcShowRuler = !wcShowRuler;
+      rulerEl.hidden = !wcShowRuler;
+      rulerBtn.classList.toggle('on', wcShowRuler);
+    };
+  }
+  const fpBtn = dlg.querySelector('#nbFormatPainterBtn');
+  if (fpBtn) {
+    fpBtn.onclick = () => {
+      if (formatPainter) {
+        formatPainter = null;
+        fpBtn.classList.remove('on');
+        blocksEl.classList.remove('wc-fp-active');
+        return;
+      }
+      const cur = state.blocks.find(b => b.id === activeBlockId);
+      if (!cur) return;
+      formatPainter = {
+        type: ['p', 'h1', 'h2', 'h3', 'bullet', 'numbered', 'todo', 'quote', 'callout'].includes(cur.type) ? cur.type : 'p',
+        align: cur.align || 'left',
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline')
+      };
+      fpBtn.classList.add('on');
+      blocksEl.classList.add('wc-fp-active');
+      toast('Đã sao chép định dạng — bấm vào khối hoặc đoạn khác để áp dụng (Esc để hủy)');
+    };
+  }
+  const exportDocBtn = dlg.querySelector('#wcExportDocBtn');
+  if (exportDocBtn) {
+    exportDocBtn.onclick = () => {
+      const title = (state.name || 'Bai-soan').trim();
+      const bodyHtml = renderNoteBlocksView({ blocks: state.blocks, body: '' });
+      const docHtml = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>body{font-family:"Calibri","Be Vietnam Pro",Arial,sans-serif;font-size:12pt;line-height:1.6;color:#111}h1{font-size:20pt}h2{font-size:16pt}h3{font-size:13pt}table{border-collapse:collapse;width:100%}td,th{border:1px solid #888;padding:6px 8px}img{max-width:100%}</style></head><body><h1>' + esc(title) + '</h1>' + bodyHtml + '</body></html>';
+      const blob = new Blob(['\ufeff' + docHtml], { type: 'application/msword' });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = title.replace(/[\\/:*?"<>|]+/g, '-') + '.doc';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 1500);
+      toast('Đã xuất tệp Word (.doc)!');
+    };
+  }
+  const printPdfBtn = dlg.querySelector('#wcPrintPdfBtn');
+  if (printPdfBtn) {
+    printPdfBtn.onclick = () => {
+      const title = (state.name || 'Bài soạn').trim();
+      const bodyHtml = renderNoteBlocksView({ blocks: state.blocks, body: '' });
+      const w = window.open('', '_blank', 'width=920,height=760');
+      if (!w) return toast('Trình duyệt đang chặn cửa sổ in.');
+      w.document.write('<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>body{font-family:"Be Vietnam Pro",Inter,system-ui,sans-serif;max-width:780px;margin:28px auto;padding:0 20px;line-height:1.68;color:#111}h1.doc-t{font-size:26px;border-bottom:2px solid #142c70;padding-bottom:8px}table{border-collapse:collapse;width:100%;margin:10px 0}td,th{border:1px solid #cbd5e1;padding:7px}img{max-width:100%;height:auto;border-radius:8px}@media print{body{margin:0}}</style></head><body><h1 class="doc-t">' + esc(title) + '</h1>' + bodyHtml + '</body></html>');
+      w.document.close();
+      w.focus();
+      setTimeout(() => w.print(), 300);
+    };
+  }
+
+  // Find & Replace Bar (WordCraft Ctrl+F / Ctrl+H)
+  const findBar = dlg.querySelector('#wcFindBar');
+  const findInp = dlg.querySelector('#wcFindInp');
+  const replaceInp = dlg.querySelector('#wcReplaceInp');
+  const findCnt = dlg.querySelector('#wcFindCnt');
+  let findMatches = [];
+  let findCursor = -1;
+  function refreshFindMatches(jump = false) {
+    const q = (findInp?.value || '').trim().toLowerCase();
+    findMatches = [];
+    if (q) {
+      state.blocks.forEach((b, idx) => {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = b.html || '';
+        const txt = (tmp.textContent || '').toLowerCase();
+        let pos = 0;
+        while ((pos = txt.indexOf(q, pos)) !== -1) {
+          findMatches.push({ idx, pos, len: q.length });
+          pos += q.length;
+        }
+      });
+    }
+    if (!findMatches.length) {
+      findCursor = -1;
+      if (findCnt) findCnt.textContent = '0/0';
+      return;
+    }
+    if (findCursor < 0 || findCursor >= findMatches.length) findCursor = 0;
+    if (findCnt) findCnt.textContent = (findCursor + 1) + '/' + findMatches.length;
+    if (jump) jumpToFindMatch(findCursor);
+  }
+  function jumpToFindMatch(i) {
+    const m = findMatches[i];
+    if (!m) return;
+    const ed = blocksEl.querySelector('[data-nb-edit="' + m.idx + '"]');
+    if (!ed) return;
+    ed.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const walker = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT, null);
+    let rem = m.pos, node;
+    while ((node = walker.nextNode())) {
+      const len = node.nodeValue.length;
+      if (rem < len) {
+        const r = document.createRange();
+        r.setStart(node, rem);
+        r.setEnd(node, Math.min(len, rem + m.len));
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        break;
+      }
+      rem -= len;
+    }
+  }
+  function openFindBar(focusReplace = false) {
+    if (!findBar) return;
+    findBar.hidden = false;
+    (focusReplace ? replaceInp : findInp)?.focus();
+    findInp?.select();
+    refreshFindMatches(false);
+  }
+  dlg.querySelector('#nbFindToggleBtn')?.addEventListener('click', () => {
+    if (findBar && !findBar.hidden) findBar.hidden = true;
+    else openFindBar(false);
+  });
+  dlg.querySelector('#wcFindCloseBtn')?.addEventListener('click', () => { if (findBar) findBar.hidden = true; });
+  findInp?.addEventListener('input', () => { findCursor = 0; refreshFindMatches(true); });
+  findInp?.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (!findMatches.length) return;
+      findCursor = (findCursor + (ev.shiftKey ? -1 : 1) + findMatches.length) % findMatches.length;
+      if (findCnt) findCnt.textContent = (findCursor + 1) + '/' + findMatches.length;
+      jumpToFindMatch(findCursor);
+    } else if (ev.key === 'Escape') {
+      findBar.hidden = true;
+    }
+  });
+  dlg.querySelector('#wcFindNextBtn')?.addEventListener('click', () => {
+    if (!findMatches.length) return;
+    findCursor = (findCursor + 1) % findMatches.length;
+    if (findCnt) findCnt.textContent = (findCursor + 1) + '/' + findMatches.length;
+    jumpToFindMatch(findCursor);
+  });
+  dlg.querySelector('#wcFindPrevBtn')?.addEventListener('click', () => {
+    if (!findMatches.length) return;
+    findCursor = (findCursor - 1 + findMatches.length) % findMatches.length;
+    if (findCnt) findCnt.textContent = (findCursor + 1) + '/' + findMatches.length;
+    jumpToFindMatch(findCursor);
+  });
+  dlg.querySelector('#wcReplaceOneBtn')?.addEventListener('click', () => {
+    const q = findInp?.value || '';
+    const rep = replaceInp?.value || '';
+    if (!q || !findMatches.length || findCursor < 0) return;
+    const m = findMatches[findCursor];
+    const b = state.blocks[m.idx];
+    if (!b || typeof b.html !== 'string') return;
+    pushUndoSnapshot();
+    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    b.html = b.html.replace(re, esc(rep));
+    renderBlocks(m.idx, 'end');
+    scheduleAutoSave();
+    refreshFindMatches(true);
+  });
+  dlg.querySelector('#wcReplaceAllBtn')?.addEventListener('click', () => {
+    const q = findInp?.value || '';
+    const rep = replaceInp?.value || '';
+    if (!q) return;
+    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    let count = 0;
+    pushUndoSnapshot();
+    state.blocks.forEach(b => {
+      if (typeof b.html === 'string' && re.test(b.html)) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = b.html;
+        const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT, null);
+        let tn;
+        while ((tn = walker.nextNode())) {
+          const hits = tn.nodeValue.match(re);
+          if (hits) {
+            count += hits.length;
+            tn.nodeValue = tn.nodeValue.replace(re, rep);
+          }
+        }
+        b.html = tmp.innerHTML;
+      }
+    });
+    renderBlocks();
+    scheduleAutoSave();
+    refreshFindMatches(false);
+    toast(count ? ('Đã thay thế ' + count + ' vị trí!') : 'Không tìm thấy nội dung cần thay thế.');
+  });
+
+  // Global editor keyboard shortcuts: Ctrl+A (all blocks), Ctrl+Z / Ctrl+Y / Ctrl+K / Ctrl+F / Ctrl+H / Ctrl+] / Ctrl+[, F4 repeat, Delete/Backspace on multi-selection
   dlg.addEventListener('keydown', ev => {
     const activeTag = document.activeElement?.tagName;
     const isPlainInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
     const rng = getMultiSelRange();
+
+    if (ev.key === 'Escape' && formatPainter) {
+      formatPainter = null;
+      fpBtn?.classList.remove('on');
+      blocksEl.classList.remove('wc-fp-active');
+      return;
+    }
+    if (ev.key === 'F4' && lastRepeatAction && !isPlainInput) {
+      ev.preventDefault();
+      if (lastRepeatAction.kind === 'fmt') applyInlineFormat(lastRepeatAction.val);
+      else if (lastRepeatAction.kind === 'turn') convertActiveBlockType(lastRepeatAction.val, false);
+      return;
+    }
 
     if (rng && !isPlainInput) {
       if (ev.key === 'Escape') {
@@ -2124,6 +2504,25 @@ function openNotionNoteEditor(n = {}) {
       }
     }
     const k = ev.key.toLowerCase();
+    if (k === 'f') {
+      ev.preventDefault();
+      openFindBar(false);
+      return;
+    }
+    if (k === 'h') {
+      ev.preventDefault();
+      openFindBar(true);
+      return;
+    }
+    if ((k === 'b' || k === 'i' || k === 'u') && !isPlainInput) {
+      const sel = window.getSelection();
+      if (sel && sel.isCollapsed && blocksEl.contains(sel.anchorNode)) {
+        ev.preventDefault();
+        applyInlineFormat(k === 'b' ? 'bold' : (k === 'i' ? 'italic' : 'underline'));
+        updateToolbarActiveState();
+        return;
+      }
+    }
     if (k === 'a' && !isPlainInput) {
       ev.preventDefault();
       const sel = window.getSelection();
@@ -2208,6 +2607,7 @@ function openNotionNoteEditor(n = {}) {
   toolbar.addEventListener('click', ev => {
     const btnTurn = ev.target.closest('[data-turn]');
     if (btnTurn) {
+      lastRepeatAction = { kind: 'turn', val: btnTurn.dataset.turn };
       convertActiveBlockType(btnTurn.dataset.turn, true);
       return;
     }
@@ -2279,6 +2679,37 @@ function openNotionNoteEditor(n = {}) {
     st.headings.forEach((h, i) => { if (h.idx <= curIdx) actH = i; });
     sidebarEl.querySelectorAll('.nb-toc-item').forEach((el, i) => el.classList.toggle('active', i === actH));
     updateToolbarActiveState();
+    updateStatusAndRuler();
+  });
+
+  blocksEl.addEventListener('mouseup', ev => {
+    if (!formatPainter) return;
+    const blk = ev.target.closest('.nb-block');
+    if (!blk) return;
+    const idx = Number(blk.dataset.nbIdx);
+    const cur = state.blocks[idx];
+    if (!cur) return;
+    pushUndoSnapshot();
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && blocksEl.contains(sel.anchorNode)) {
+      if (formatPainter.bold !== document.queryCommandState('bold')) document.execCommand('bold');
+      if (formatPainter.italic !== document.queryCommandState('italic')) document.execCommand('italic');
+      if (formatPainter.underline !== document.queryCommandState('underline')) document.execCommand('underline');
+      const ed = blk.querySelector('[data-nb-edit="' + idx + '"]');
+      if (ed) cur.html = ed.innerHTML;
+    } else if (!['image', 'cols', 'table', 'divider', 'math'].includes(cur.type)) {
+      const nb = nbDefaultBlock(formatPainter.type);
+      nb.id = cur.id;
+      nb.html = cur.html || '';
+      nb.align = formatPainter.align || 'left';
+      state.blocks[idx] = nb;
+      renderBlocks(idx, 'end');
+    }
+    formatPainter = null;
+    fpBtn?.classList.remove('on');
+    blocksEl.classList.remove('wc-fp-active');
+    scheduleAutoSave();
+    toast('Đã áp dụng định dạng!');
   });
 
   blocksEl.addEventListener('input', ev => {
@@ -2287,6 +2718,33 @@ function openNotionNoteEditor(n = {}) {
       const idx = Number(t.dataset.nbEdit);
       const b = state.blocks[idx];
       if (!b) return;
+      // WordCraft AutoCorrect for medical arrows & symbols
+      const selAc = window.getSelection();
+      if (selAc && selAc.isCollapsed && selAc.rangeCount && selAc.anchorNode.nodeType === 3) {
+        const tn = selAc.anchorNode;
+        const off = selAc.anchorOffset;
+        const before = tn.nodeValue.slice(0, off);
+        const acRules = [
+          [/-> $/, '→ '],
+          [/<- $/, '← '],
+          [/>= $/, '≥ '],
+          [/<= $/, '≤ '],
+          [/\+- $/, '± '],
+          [/-- $/, '– ']
+        ];
+        for (const [reAc, repAc] of acRules) {
+          if (reAc.test(before)) {
+            const m = before.match(reAc)[0];
+            tn.nodeValue = before.slice(0, before.length - m.length) + repAc + tn.nodeValue.slice(off);
+            const nr = document.createRange();
+            nr.setStart(tn, before.length - m.length + repAc.length);
+            nr.collapse(true);
+            selAc.removeAllRanges();
+            selAc.addRange(nr);
+            break;
+          }
+        }
+      }
       b.html = t.innerHTML;
       const plain = t.textContent || '';
       // Auto-convert Word/Markdown typing shortcuts at start of paragraph
@@ -2334,6 +2792,7 @@ function openNotionNoteEditor(n = {}) {
         closeSlashMenu();
       }
       if (b.type.startsWith('h')) scheduleSidebarRefresh();
+      updateStatusAndRuler();
       scheduleAutoSave();
     } else if (t.matches('[data-nb-caption]')) {
       const idx = Number(t.dataset.nbCaption);
@@ -2883,15 +3342,45 @@ function openNotionNoteEditor(n = {}) {
   canvasWrap.addEventListener('paste', async ev => {
     const items = [...(ev.clipboardData?.items || [])];
     const imgFiles = items.filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
-    if (!imgFiles.length) return;
-    ev.preventDefault();
-    const curIdx = state.blocks.findIndex(x => x.id === activeBlockId);
-    if (curIdx >= 0 && state.blocks[curIdx].type === 'cols' && activeColSide) {
-      pendingImgTarget = { idx: curIdx, side: activeColSide };
-    } else if (curIdx >= 0 && state.blocks[curIdx].type === 'image' && !state.blocks[curIdx].src) {
-      pendingImgTarget = { idx: curIdx, side: null };
+    if (imgFiles.length) {
+      ev.preventDefault();
+      const curIdx = state.blocks.findIndex(x => x.id === activeBlockId);
+      if (curIdx >= 0 && state.blocks[curIdx].type === 'cols' && activeColSide) {
+        pendingImgTarget = { idx: curIdx, side: activeColSide };
+      } else if (curIdx >= 0 && state.blocks[curIdx].type === 'image' && !state.blocks[curIdx].src) {
+        pendingImgTarget = { idx: curIdx, side: null };
+      }
+      await handleImageFiles(imgFiles);
+      return;
     }
-    await handleImageFiles(imgFiles);
+    const ed = ev.target.closest('[data-nb-edit]');
+    if (ed) {
+      const plain = ev.clipboardData?.getData('text/plain') || '';
+      if (plain.includes('\n')) {
+        const lines = plain.replace(/\r\n/g, '\n').split('\n').map(s => s.trimEnd()).filter((s, i, arr) => s || (i > 0 && arr[i - 1]));
+        if (lines.length > 1) {
+          ev.preventDefault();
+          const idx = Number(ed.dataset.nbEdit);
+          const cur = state.blocks[idx];
+          if (!cur) return;
+          pushUndoSnapshot();
+          const { before, after } = splitHtmlAtCaret(ed);
+          cur.html = before + esc(lines[0]);
+          const added = lines.slice(1).map((ln, li) => {
+            const isLast = li === lines.length - 2;
+            const txt = esc(ln) + (isLast ? after : '');
+            if (/^[-*•]\s+/.test(ln)) return nbDefaultBlock('bullet', { html: esc(ln.replace(/^[-*•]\s+/, '')) + (isLast ? after : '') });
+            if (/^\d+\.\s+/.test(ln)) return nbDefaultBlock('numbered', { html: esc(ln.replace(/^\d+\.\s+/, '')) + (isLast ? after : '') });
+            return nbDefaultBlock('p', { html: txt });
+          });
+          state.blocks.splice(idx + 1, 0, ...added);
+          const lastIdx = idx + added.length;
+          activeBlockId = state.blocks[lastIdx].id;
+          renderBlocks(lastIdx, 'end');
+          scheduleAutoSave();
+        }
+      }
+    }
   });
 
   // Close slash menu on outside click
