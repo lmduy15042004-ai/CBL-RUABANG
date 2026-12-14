@@ -14,6 +14,7 @@ const DOC_CATS=[
 function catMeta(k){return DOC_CATS.find(c=>c.id===k)||null}
 function filesForNote(nid){return [...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.nid&&f.nid===nid)}
 function filesForTopic(tid){return [...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.tid&&f.tid===tid&&!f.nid)}
+function hasWrittenNote(n){if(!n)return false;if(n.learned||n.updatedBy)return true;if(Array.isArray(n.blocks)&&n.blocks.length)return true;const b=String(n.body||'');if(!n.syllabusKey)return b.replace(/<[^>]+>/g,'').trim().length>0;return /<img\b|data-nb-block|<h3>📝/i.test(b)}
 function extractCode(f){if(f.docCode)return f.docCode;const m=String(f.tags||'').match(/\[?#([A-Za-z0-9_-]{2,24})\]?/);return m?m[1]:''}
 let sharedFiles=[], sharedOnline=false, sbClient=null, sbChannel=null, currentUser=null, authTab='login';
 function getMemberName(){
@@ -814,7 +815,7 @@ function renderUnifiedOutlineSection(nq){
             const fc=filesForNote(n.id).length;
             const prefix=n.order?(n.order+'. '):'';
             return '<div class="syllabus-lesson">'+
-              btn(prefix+esc(n.name)+(n.learned?' <span class="q-badge q-sure">✓</span>':'')+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
+              btn(prefix+esc(n.name)+(hasWrittenNote(n)?' <span class="lib-note-badge">✦ Bài soạn</span>':'')+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
               '<div class="row">'+
                 btn('Soạn bài','editNote',n.id,'link')+
                 btn(ic('cal')+' Lên lịch h��c','linkCal',n.id,'lesson-plan')+
@@ -842,7 +843,7 @@ function renderUnifiedOutlineSection(nq){
       ? ungrouped.map(n=>{
           const fc=filesForNote(n.id).length;
           return '<div class="syllabus-lesson">'+
-            btn(esc(n.name)+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
+            btn(esc(n.name)+(hasWrittenNote(n)?' <span class="lib-note-badge">✦ Bài soạn</span>':'')+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
             '<div class="row">'+btn('Soạn bài','editNote',n.id,'link')+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+'</div>'+
           '</div>';
         }).join('')

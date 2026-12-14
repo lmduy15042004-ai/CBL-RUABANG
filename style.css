@@ -503,10 +503,13 @@ body.dark .nb-block.is-multi-sel{background:rgba(59,130,246,.24)!important;borde
 .lib-due-active{margin-bottom:14px;padding:16px 18px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
 .lib-notion-review{margin-top:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);max-height:68vh;overflow-y:auto;line-height:1.68}
 .lib-notion-review img{max-width:100%;height:auto;border-radius:10px}
-.lib-toggle-btn{display:inline-flex;align-items:center;gap:8px;background:transparent;border:none;padding:3px 6px;margin:-3px -6px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;text-align:left;transition:background .15s}
+.lib-toggle-btn{display:inline-flex;align-items:center;gap:10px;background:transparent;border:none;padding:5px 8px;margin:-5px -8px;border-radius:10px;cursor:pointer;color:inherit;font:inherit;text-align:left;transition:background .15s}
 .lib-toggle-btn:hover{background:rgba(15,23,42,.05)}
 body.dark .lib-toggle-btn:hover{background:rgba(255,255,255,.07)}
-.lib-toggle-caret{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;background:rgba(28,89,201,.09);color:var(--primary);font-size:11px;font-weight:700;flex-shrink:0}
+.lib-toggle-caret{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9px;border:1px solid rgba(28,89,201,.24);background:rgba(28,89,201,.11);color:var(--primary);font-size:17px;font-weight:800;line-height:1;flex-shrink:0;transition:background .15s,border-color .15s}
+.lib-toggle-btn:hover .lib-toggle-caret{background:rgba(28,89,201,.18);border-color:var(--primary)}
+.lib-note-badge{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:rgba(22,163,74,.12);color:#15803d;border:1px solid rgba(22,163,74,.25);vertical-align:middle}
+body.dark .lib-note-badge{background:rgba(34,197,94,.18);color:#86efac;border-color:rgba(34,197,94,.32)}
 .lib-chap-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .lib-chap-file-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(28,89,201,.24);background:var(--surface);font-size:12.5px;color:var(--ink);cursor:pointer;max-width:100%;transition:border-color .15s}
 .lib-chap-file-chip:hover{border-color:var(--primary)}
