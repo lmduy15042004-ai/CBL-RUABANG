@@ -908,6 +908,11 @@ function openNotionNoteEditor(n = {}) {
     }
   }
 
+  let sidebarTimer = null;
+  function scheduleSidebarRefresh() {
+    clearTimeout(sidebarTimer);
+    sidebarTimer = setTimeout(() => renderSidebar(), 240);
+  }
   function scheduleAutoSave() {
     setSyncPill('○ Đang chỉnh sửa…', false);
     clearTimeout(autoSaveTimer);
@@ -1076,7 +1081,95 @@ function openNotionNoteEditor(n = {}) {
     return '<div class="nb-edit ' + cls + '" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="' + ph + '">' + nbCleanInline(b.html) + '</div>';
   }
 
-  function renderBlocks(focusIdx = -1) {
+  function focusEditableEl(el, pos = 'end') {
+    if (!el) return;
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    if (pos === 'start') {
+      range.selectNodeContents(el);
+      range.collapse(true);
+    } else if (typeof pos === 'number') {
+      let rem = Math.max(0, pos);
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+      let node, placed = false;
+      while ((node = walker.nextNode())) {
+        if (rem <= node.nodeValue.length) {
+          range.setStart(node, rem);
+          range.collapse(true);
+          placed = true;
+          break;
+        }
+        rem -= node.nodeValue.length;
+      }
+      if (!placed) {
+        range.selectNodeContents(el);
+        range.collapse(false);
+      }
+    } else {
+      range.selectNodeContents(el);
+      range.collapse(false);
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function focusBlockAt(idx, pos = 'end') {
+    if (idx < 0 || idx >= state.blocks.length) return false;
+    activeBlockId = state.blocks[idx].id;
+    blocksEl.querySelectorAll('.nb-block').forEach((el, i) => el.classList.toggle('is-active', i === idx));
+    const target = blocksEl.querySelector('[data-nb-edit="' + idx + '"], [data-col-edit="left"][data-nb-idx="' + idx + '"], [data-tbl-r="0"][data-tbl-c="0"][data-nb-idx="' + idx + '"]');
+    if (target) {
+      focusEditableEl(target, pos);
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return true;
+    }
+    return false;
+  }
+
+  function getCaretOffsetInfo(el) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode)) {
+      return { atStart: false, atEnd: false, collapsed: true, offset: 0, total: (el.textContent || '').length };
+    }
+    const r = sel.getRangeAt(0);
+    const pre = r.cloneRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(r.startContainer, r.startOffset);
+    const offset = pre.toString().length;
+    const total = (el.textContent || '').length;
+    return {
+      collapsed: r.collapsed,
+      offset,
+      total,
+      atStart: r.collapsed && offset === 0,
+      atEnd: r.collapsed && offset >= total
+    };
+  }
+
+  function splitHtmlAtCaret(el) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode)) {
+      return { before: el.innerHTML, after: '' };
+    }
+    const r = sel.getRangeAt(0);
+    const beforeR = document.createRange();
+    beforeR.selectNodeContents(el);
+    beforeR.setEnd(r.startContainer, r.startOffset);
+    const afterR = document.createRange();
+    afterR.selectNodeContents(el);
+    afterR.setStart(r.endContainer, r.endOffset);
+    const d1 = document.createElement('div');
+    d1.appendChild(beforeR.cloneContents());
+    const d2 = document.createElement('div');
+    d2.appendChild(afterR.cloneContents());
+    return { before: d1.innerHTML, after: d2.innerHTML };
+  }
+
+  let slashSelIdx = 0;
+
+  function renderBlocks(focusIdx = -1, focusPos = 'end') {
     blocksEl.innerHTML = state.blocks.map((b, idx) =>
       '<div class="nb-block ' + (b.id === activeBlockId ? 'is-active' : '') + '" data-nb-idx="' + idx + '" data-nb-id="' + esc(b.id) + '">' +
         '<div class="nb-gutter">' +
@@ -1096,16 +1189,7 @@ function openNotionNoteEditor(n = {}) {
     renderSidebar();
 
     if (focusIdx >= 0) {
-      const target = blocksEl.querySelector('[data-nb-edit="' + focusIdx + '"], [data-col-edit="left"][data-nb-idx="' + focusIdx + '"]');
-      if (target) {
-        target.focus();
-        const range = document.createRange();
-        range.selectNodeContents(target);
-        range.collapse(false);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
+      focusBlockAt(focusIdx, focusPos);
     }
   }
 
@@ -1114,9 +1198,10 @@ function openNotionNoteEditor(n = {}) {
     slashQuery = filterText;
     const q = normalize(filterText);
     const list = NB_BLOCK_TYPES.filter(t => !q || normalize(t.label + ' ' + t.type + ' ' + t.desc).includes(q));
-    slashMenu.innerHTML = '<div class="nb-slash-head">Chèn hoặc đổi loại khối</div>' +
-      (list.length ? list.map(t =>
-        '<button type="button" class="nb-slash-item" data-slash-type="' + t.type + '">' +
+    slashSelIdx = 0;
+    slashMenu.innerHTML = '<div class="nb-slash-head">Chèn hoặc đổi loại khối (↑/↓ chọn · Enter chèn)</div>' +
+      (list.length ? list.map((t, i) =>
+        '<button type="button" class="nb-slash-item ' + (i === 0 ? 'is-sel' : '') + '" data-slash-type="' + t.type + '">' +
           '<span class="nb-slash-ico">' + t.icon + '</span>' +
           '<div><b>' + esc(t.label) + '</b><small>' + esc(t.desc) + '</small></div>' +
         '</button>'
@@ -1187,6 +1272,30 @@ function openNotionNoteEditor(n = {}) {
     state.name = e.target.value;
     scheduleAutoSave();
   };
+  titleInput.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' || (ev.key === 'Tab' && !ev.shiftKey) || ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      if (!state.blocks.length) {
+        state.blocks.push(nbDefaultBlock('p'));
+        renderBlocks(0, 'start');
+      } else {
+        focusBlockAt(0, 'start');
+      }
+    }
+  });
+
+  // Click empty white space on paper below blocks -> focus last empty paragraph or append new one (Word feel)
+  canvasWrap.addEventListener('click', ev => {
+    if (ev.target === canvasWrap || ev.target.classList.contains('nb-paper')) {
+      const lastIdx = state.blocks.length - 1;
+      const last = state.blocks[lastIdx];
+      if (last && last.type === 'p' && !String(last.html || '').replace(/<[^>]+>/g, '').trim()) {
+        focusBlockAt(lastIdx, 'end');
+      } else {
+        insertOrConvertBlock(Math.max(0, lastIdx), 'p', false);
+      }
+    }
+  });
 
   dlg.querySelector('#nbAddParaBtn').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'p', false);
   dlg.querySelector('#nbOpenSlashBottom').onclick = e => openSlashMenu(state.blocks.length - 1, e.currentTarget, '');
@@ -1323,12 +1432,49 @@ function openNotionNoteEditor(n = {}) {
       if (!b) return;
       b.html = t.innerHTML;
       const plain = t.textContent || '';
+      // Auto-convert Word/Markdown typing shortcuts at start of paragraph
+      if (b.type === 'p') {
+        const normP = plain.replace(/ /g, ' ');
+        const shortcuts = [
+          [/^###\s/, 'h3'],
+          [/^##\s/, 'h2'],
+          [/^#\s/, 'h1'],
+          [/^[-*•]\s/, 'bullet'],
+          [/^\[\s?\]\s/, 'todo'],
+          [/^>\s/, 'quote']
+        ];
+        for (const [re, newType] of shortcuts) {
+          if (re.test(normP)) {
+            const rest = normP.replace(re, '');
+            const nb = nbDefaultBlock(newType);
+            nb.id = b.id;
+            nb.html = esc(rest);
+            state.blocks[idx] = nb;
+            closeSlashMenu();
+            renderBlocks(idx, 'end');
+            scheduleAutoSave();
+            return;
+          }
+        }
+        if (/^---+$/.test(normP.trim())) {
+          const divB = nbDefaultBlock('divider');
+          divB.id = b.id;
+          state.blocks[idx] = divB;
+          const nextP = nbDefaultBlock('p');
+          state.blocks.splice(idx + 1, 0, nextP);
+          activeBlockId = nextP.id;
+          closeSlashMenu();
+          renderBlocks(idx + 1, 'start');
+          scheduleAutoSave();
+          return;
+        }
+      }
       if (plain.startsWith('/')) {
         openSlashMenu(idx, t, plain.slice(1));
       } else if (!slashMenu.hidden) {
         closeSlashMenu();
       }
-      if (b.type.startsWith('h')) renderSidebar();
+      if (b.type.startsWith('h')) scheduleSidebarRefresh();
       scheduleAutoSave();
     } else if (t.matches('[data-nb-caption]')) {
       const idx = Number(t.dataset.nbCaption);
@@ -1367,34 +1513,209 @@ function openNotionNoteEditor(n = {}) {
 
   blocksEl.addEventListener('keydown', ev => {
     const t = ev.target;
+
+    // 1. Table cell navigation (Tab / Shift+Tab / Enter)
+    if (t.matches('[data-tbl-r]')) {
+      const idx = Number(t.dataset.nbIdx);
+      const r = Number(t.dataset.tblR);
+      const c = Number(t.dataset.tblC);
+      const b = state.blocks[idx];
+      if (!b || !b.rows) return;
+      if (ev.key === 'Tab') {
+        ev.preventDefault();
+        const cols = b.rows[0]?.length || 1;
+        let nr = r, nc = c + (ev.shiftKey ? -1 : 1);
+        if (nc >= cols) { nc = 0; nr++; }
+        if (nc < 0) { nc = cols - 1; nr--; }
+        if (nr >= b.rows.length) {
+          b.rows.push(Array(cols).fill(''));
+          renderBlocks();
+        }
+        if (nr < 0) {
+          focusBlockAt(idx - 1, 'end');
+          return;
+        }
+        const nextCell = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + nr + '"][data-tbl-c="' + nc + '"]');
+        if (nextCell) focusEditableEl(nextCell, 'end');
+        return;
+      }
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        if (r + 1 < b.rows.length) {
+          const downCell = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + (r + 1) + '"][data-tbl-c="' + c + '"]');
+          if (downCell) focusEditableEl(downCell, 'end');
+        } else {
+          // Jump to next block below table (or create new paragraph)
+          if (idx + 1 < state.blocks.length) focusBlockAt(idx + 1, 'start');
+          else insertOrConvertBlock(idx, 'p', false);
+        }
+        return;
+      }
+      return;
+    }
+
+    // 2. Two-column block navigation (Tab / Shift+Tab)
+    if (t.matches('[data-col-edit]')) {
+      const idx = Number(t.dataset.nbIdx);
+      const side = t.dataset.colEdit;
+      if (ev.key === 'Tab') {
+        ev.preventDefault();
+        if (!ev.shiftKey) {
+          if (side === 'left') {
+            const rightEl = blocksEl.querySelector('[data-col-edit="right"][data-nb-idx="' + idx + '"]');
+            if (rightEl) { focusEditableEl(rightEl, 'end'); return; }
+          }
+          if (idx + 1 < state.blocks.length) focusBlockAt(idx + 1, 'start');
+          else insertOrConvertBlock(idx, 'p', false);
+        } else {
+          if (side === 'right') {
+            const leftEl = blocksEl.querySelector('[data-col-edit="left"][data-nb-idx="' + idx + '"]');
+            if (leftEl) { focusEditableEl(leftEl, 'end'); return; }
+          }
+          if (idx > 0) focusBlockAt(idx - 1, 'end');
+        }
+      }
+      return;
+    }
+
     if (!t.matches('[data-nb-edit]')) return;
     const idx = Number(t.dataset.nbEdit);
     const b = state.blocks[idx];
     if (!b) return;
 
-    if (ev.key === 'Escape' && !slashMenu.hidden) {
+    // 3. Slash menu keyboard navigation
+    if (!slashMenu.hidden) {
+      const items = [...slashMenu.querySelectorAll('[data-slash-type]')];
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeSlashMenu();
+        return;
+      }
+      if (ev.key === 'ArrowDown' && items.length) {
+        ev.preventDefault();
+        slashSelIdx = (slashSelIdx + 1) % items.length;
+        items.forEach((el, i) => el.classList.toggle('is-sel', i === slashSelIdx));
+        items[slashSelIdx]?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (ev.key === 'ArrowUp' && items.length) {
+        ev.preventDefault();
+        slashSelIdx = (slashSelIdx - 1 + items.length) % items.length;
+        items.forEach((el, i) => el.classList.toggle('is-sel', i === slashSelIdx));
+        items[slashSelIdx]?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
+
+    // 4. Tab / Shift+Tab: jump smoothly to next/previous block (or create next block at end)
+    if (ev.key === 'Tab') {
       ev.preventDefault();
-      closeSlashMenu();
+      if (!slashMenu.hidden) closeSlashMenu();
+      b.html = t.innerHTML;
+      if (!ev.shiftKey) {
+        if (idx + 1 < state.blocks.length) {
+          focusBlockAt(idx + 1, 'start');
+        } else {
+          const nextType = (b.type === 'bullet' || b.type === 'todo') && t.textContent.trim() ? b.type : 'p';
+          insertOrConvertBlock(idx, nextType, false);
+        }
+      } else {
+        if (idx > 0) focusBlockAt(idx - 1, 'end');
+        else titleInput?.focus();
+      }
       return;
     }
+
+    // 5. Enter: split text at caret cleanly like Word/Notion, or exit empty list/quote
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       if (!slashMenu.hidden) {
-        const first = slashMenu.querySelector('[data-slash-type]');
-        if (first) {
-          insertOrConvertBlock(idx, first.dataset.slashType, true);
+        const items = [...slashMenu.querySelectorAll('[data-slash-type]')];
+        const pick = items[slashSelIdx] || items[0];
+        if (pick) {
+          insertOrConvertBlock(idx, pick.dataset.slashType, true);
           return;
         }
       }
-      const nextType = (b.type === 'bullet' || b.type === 'todo') && t.textContent.trim() ? b.type : 'p';
-      insertOrConvertBlock(idx, nextType, false);
-    } else if (ev.key === 'Backspace' && !t.textContent.trim() && state.blocks.length > 1) {
-      ev.preventDefault();
-      state.blocks.splice(idx, 1);
-      const prevIdx = Math.max(0, idx - 1);
-      activeBlockId = state.blocks[prevIdx].id;
-      renderBlocks(prevIdx);
+      const isEmpty = !t.textContent.trim();
+      if (isEmpty && (b.type === 'bullet' || b.type === 'todo' || b.type === 'quote' || b.type === 'callout')) {
+        // Pressing Enter on an empty list/quote item exits format to plain paragraph
+        const pBlock = nbDefaultBlock('p');
+        pBlock.id = b.id;
+        state.blocks[idx] = pBlock;
+        renderBlocks(idx, 'start');
+        scheduleAutoSave();
+        return;
+      }
+      // Split current block HTML at cursor position
+      const { before, after } = splitHtmlAtCaret(t);
+      b.html = before;
+      const nextType = (b.type === 'bullet' || b.type === 'todo') && !isEmpty ? b.type : 'p';
+      const nb = nbDefaultBlock(nextType);
+      nb.html = after;
+      state.blocks.splice(idx + 1, 0, nb);
+      activeBlockId = nb.id;
+      closeSlashMenu();
+      renderBlocks(idx + 1, 'start');
       scheduleAutoSave();
+      return;
+    }
+
+    // 6. Backspace at offset 0: unformat heading/list/quote, or merge with previous text block
+    if (ev.key === 'Backspace') {
+      const info = getCaretOffsetInfo(t);
+      const isEmpty = !t.textContent.trim();
+      if (info.atStart || isEmpty) {
+        if (b.type !== 'p') {
+          ev.preventDefault();
+          const pBlock = nbDefaultBlock('p');
+          pBlock.id = b.id;
+          pBlock.html = t.innerHTML;
+          state.blocks[idx] = pBlock;
+          renderBlocks(idx, 'start');
+          scheduleAutoSave();
+          return;
+        }
+        if (idx > 0) {
+          const prev = state.blocks[idx - 1];
+          const textTypes = ['p', 'h1', 'h2', 'h3', 'bullet', 'todo', 'quote', 'callout'];
+          if (isEmpty) {
+            ev.preventDefault();
+            state.blocks.splice(idx, 1);
+            activeBlockId = prev.id;
+            renderBlocks(idx - 1, 'end');
+            scheduleAutoSave();
+            return;
+          }
+          if (textTypes.includes(prev.type)) {
+            ev.preventDefault();
+            const tmp = document.createElement('div');
+            tmp.innerHTML = prev.html || '';
+            const joinOffset = (tmp.textContent || '').length;
+            prev.html = (prev.html || '') + t.innerHTML;
+            state.blocks.splice(idx, 1);
+            activeBlockId = prev.id;
+            renderBlocks(idx - 1, joinOffset);
+            scheduleAutoSave();
+            return;
+          }
+        }
+      }
+    }
+
+    // 7. ArrowUp / ArrowDown across blocks cleanly
+    if (ev.key === 'ArrowUp' && slashMenu.hidden) {
+      const info = getCaretOffsetInfo(t);
+      if (info.atStart && idx > 0) {
+        ev.preventDefault();
+        focusBlockAt(idx - 1, 'end');
+      }
+    } else if (ev.key === 'ArrowDown' && slashMenu.hidden) {
+      const info = getCaretOffsetInfo(t);
+      if (info.atEnd && idx + 1 < state.blocks.length) {
+        ev.preventDefault();
+        focusBlockAt(idx + 1, 'start');
+      }
     }
   });
 

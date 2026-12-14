@@ -30,7 +30,7 @@ function installSyllabi(state) {
         syllabusKey:book.key,sourceFile:fid,order:i+1});
     }
     state.files.push({id:fid,sid,tid:'',nid:'',kind:'PDF',ext:'pdf',name:'Đề cương BSNT 2026 – '+book.name+'.pdf',
-      tags:'Đề cương ôn thi BSNT 2026',updated:today(),data:book.pdf});
+      tags:'Đề cương ôn thi BSNT 2026',updated:today(),pdfUrl:book.pdfUrl||('assets/syllabi/'+book.key+'.pdf')});
   }
   state.syllabusVersion = 4;
   return true;

@@ -8,11 +8,14 @@ function openStoredFile(f) {
   const metaText=esc(sub(f.sid).name)+' · '+esc(topic(f.tid))+(f.shared?' · Chia sẻ bởi '+esc(f.uploadedBy||'Thành viên'):'');
   const canDel=!f.shared||(typeof canDeleteShared==='function'?canDeleteShared(f):true);
   const canEdit=!f.shared||Boolean(typeof currentUser!=='undefined'&&currentUser);
+  const isDocx=String(f.ext||'').toLowerCase()==='docx';
+  const convertBtn=isDocx?btn('✦ Chuyển thành bài soạn Notion','convertWordToNotion',f.id,'primary'):'';
   const editBtn=canEdit?btn('Cập nhật phân loại','editFile',f.id):'';
   const delBtn=canDel?btn('Xóa tệp',f.shared?'delSharedFile':'delFile',f.id):'';
-  modal(f.name,'<p>'+metaText+'</p><div class="file-tools row"><a class="btn" id="saveFile">Tải xuống</a><span id="shareFile"></span>'+editBtn+delBtn+'</div>'+
+  modal(f.name,'<p>'+metaText+'</p><div class="file-tools row">'+convertBtn+'<a class="btn" id="saveFile">Tải xuống</a><span id="shareFile"></span>'+editBtn+delBtn+'</div>'+
     (pdf?'<div class="reader"><div class="row"><button type="button" id="previousPage" disabled>Trang trước</button><span id="pageCount" role="status">Đang mở PDF…</span><button type="button" id="nextPage" disabled>Trang sau</button></div><canvas aria-label="Trang PDF"></canvas><iframe class="pdf-fallback" title="'+esc(f.name)+'" hidden></iframe></div>':
-      file.type.startsWith('image/')?'<img class="file-image" alt="'+esc(f.name)+'">':empty('Tải tệp để mở bằng ứng dụng trên thiết bị.')));
+      file.type.startsWith('image/')?'<img class="file-image" alt="'+esc(f.name)+'">':
+      (isDocx?'<div class="callout" style="margin:12px 0;padding:14px 16px;border-radius:12px;background:var(--pale);border-left:4px solid var(--blue)"><b>Chuyển nhanh sang bài soạn Notion</b><p class="muted" style="margin:6px 0 0">Bấm nút <b>✦ Chuyển thành bài soạn Notion</b> ở trên để tự động tách tiêu đề, mục lục, bảng và hình ảnh trong tệp Word này thành bài soạn kéo thả, đồng bộ cho cả nhóm.</p></div>':empty('Tải tệp để mở bằng ứng dụng trên thiết bị.'))));
   const link=dlg.querySelector('#saveFile');
   link.href=url;link.download=f.name;
   if(navigator.canShare?.({files:[file]})){
