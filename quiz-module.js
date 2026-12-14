@@ -69,7 +69,7 @@ function quizStats(qz) {
 
 function mapQuizRow(row) {
   const p = row.payload || {};
-  return {
+  const qz = {
     id: row.id,
     userId: row.user_id || '',
     title: row.title || 'Bộ đề ôn tập',
@@ -86,6 +86,14 @@ function mapQuizRow(row) {
     updatedAt: row.updated_at || new Date().toISOString(),
     shared: true
   };
+  if (typeof repairQuizExplanations === 'function') {
+    for (const q of qz.questions) {
+      if (q && q.explanationHtml) {
+        q.explanationHtml = renderExplHtmlForView(q.explanationHtml);
+      }
+    }
+  }
+  return qz;
 }
 
 async function syncSharedQuizzes(silent = true) {
@@ -133,6 +141,7 @@ function connectQuizStream() {
 
 async function saveQuizSet(qz, silentToast = false) {
   if (!Array.isArray(S.quizzes)) S.quizzes = [];
+  if (typeof repairQuizExplanations === 'function') repairQuizExplanations(qz);
   qz.updatedAt = new Date().toISOString();
   const localIdx = S.quizzes.findIndex(x => x.id === qz.id);
   if (localIdx >= 0) S.quizzes[localIdx] = structuredClone(qz);
@@ -323,6 +332,26 @@ function sanitizeExplHtml(html) {
   return cleaned.trim();
 }
 
+function unwrapEscapedHtmlDeep(str) {
+  let s = String(str || '');
+  // 1. Collapse multi-encoded &amp; chains (&amp;amp;lt; -> &lt;, &amp;nbsp; -> &nbsp;)
+  for (let i = 0; i < 12; i++) {
+    const next = s.replace(/&amp;(amp|lt|gt|quot|nbsp|#39|#x27);/gi, '&$1;');
+    if (next === s) break;
+    s = next;
+  }
+  // 2. Replace &nbsp; with regular space
+  s = s.replace(/&nbsp;/gi, ' ');
+  // 3. Unescape ONLY known HTML tags (&lt;p&gt;, &lt;/p&gt;, &lt;br&gt;, etc.) while keeping medical "< 2cm" / "> 2cm" as entities!
+  const tagRe = /&lt;(\/?(?:p|br|div|ul|ol|li|b|strong|i|em|u|mark|span|blockquote|h[1-6]|img|a|code|pre|sub|sup)\b(?:\s[^<>]*?)?\/?)&gt;/gi;
+  for (let i = 0; i < 6; i++) {
+    const next = s.replace(tagRe, '<$1>');
+    if (next === s) break;
+    s = next;
+  }
+  return s;
+}
+
 function normalizeQuizQuestionExplanation(q, fallbackSource = '') {
   if (!q) return false;
   let changed = false;
@@ -332,22 +361,29 @@ function normalizeQuizQuestionExplanation(q, fallbackSource = '') {
   let raw = String(beforeExpl || '').trim();
   if (!raw) return false;
 
-  // Decode double-escaped HTML entities if any (e.g. &lt;p&gt;)
-  if (/&lt;(p|br|b|strong|ul|li|i|em)\b/i.test(raw)) {
-    const d = document.createElement('textarea');
-    d.innerHTML = raw;
-    raw = d.value;
-  }
+  raw = unwrapEscapedHtmlDeep(raw);
 
   const hasHtmlTags = /<\/?(p|div|ul|ol|li|br|b|strong|i|em|mark|img|blockquote|h[1-6])\b/i.test(raw);
   let html = hasHtmlTags ? raw : markdownToCleanHtml(raw);
 
   // Strip leading redundant "Giải thích:" / "Chú thích:" label
+  html = html.replace(/^(?:<p>\s*)+/i, '<p>');
   html = html.replace(/^(?:<p>\s*)?(?:<b>|<strong>)?\s*(?:Giải\s*thích|Chú\s*thích|Biện\s*luận|Lý\s*giải|Note)\s*[:\-]\s*(?:<\/b>|<\/strong>)?\s*/i, '<p>');
 
-  // Extract leaked "Nguồn:" line out of explanation if present
+  // Extract leaked "Nguồn:" line out of explanation if present & flatten nested <p>
   const tmp = document.createElement('div');
   tmp.innerHTML = html;
+  // Flatten nested <p><p>...</p></p>
+  let unwrapped = true;
+  while (unwrapped) {
+    unwrapped = false;
+    for (const p of [...tmp.querySelectorAll('p')]) {
+      if (p.parentElement && p.parentElement.tagName === 'P') {
+        p.replaceWith(...p.childNodes);
+        unwrapped = true;
+      }
+    }
+  }
   const blocks = [...tmp.querySelectorAll('p, div, li')];
   for (const el of blocks) {
     if (el.querySelector('img')) continue;
@@ -361,9 +397,9 @@ function normalizeQuizQuestionExplanation(q, fallbackSource = '') {
       el.remove();
     }
   }
-  // Remove empty <p></p>
+  // Remove empty <p></p> or whitespace-only divs
   tmp.querySelectorAll('p, div').forEach(el => {
-    if (!el.querySelector('img') && !(el.textContent || '').trim()) el.remove();
+    if (!el.querySelector('img') && !(el.textContent || '').replace(/\u00a0/g, ' ').trim()) el.remove();
   });
 
   const finalHtml = sanitizeExplHtml(tmp.innerHTML);
@@ -407,8 +443,11 @@ async function repairAllQuizzesExplanations() {
 }
 
 function renderExplHtmlForView(html) {
-  const s = sanitizeExplHtml(html || '');
-  return typeof clean === 'function' ? clean(s) : s;
+  const raw = String(html || '').trim();
+  if (!raw) return '';
+  const dummy = { explanationHtml: raw, source: '' };
+  normalizeQuizQuestionExplanation(dummy, '');
+  return typeof clean === 'function' ? clean(dummy.explanationHtml || '') : (dummy.explanationHtml || '');
 }
 
 function exportQuizToMarkdown(qz) {
@@ -1372,7 +1411,7 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
       Object.entries({ bold: 'Đậm', italic: 'Nghiêng', mark: 'Tô sáng', insertUnorderedList: 'Danh sách', image: '🖼 Thêm ảnh' })
         .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn' : '') + '" data-qfmt="' + k + '">' + l + '</button>').join('') +
     '</div>' +
-    '<div id="modalQuizExpl" class="study-editor" contenteditable="true" data-placeholder="Nhập giải thích, dán ảnh (Ctrl+V) hoặc bấm 🖼 Thêm ảnh…">' + studyNoteToHtml(renderExplHtmlForView(q.explanationHtml || '')) + '</div>' +
+    '<div id="modalQuizExpl" class="study-editor" contenteditable="true" data-placeholder="Nhập giải thích, dán ảnh (Ctrl+V) hoặc bấm 🖼 Thêm ảnh…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
     '<input hidden style="display:none" type="file" id="modalQuizImg" accept="image/*" multiple>' +
     (!isNew && qz.questions.length > 1
       ? '<div class="q-edit-danger-row"><button type="button" class="link q-del-btn" id="modalDelQuestionBtn">🗑 Xóa câu hỏi này khỏi bộ đề</button></div>'
@@ -1893,7 +1932,7 @@ function renderQuizTakeScreen(qz) {
           Object.entries({ bold: 'Đậm', italic: 'Nghiêng', mark: 'Tô sáng', insertUnorderedList: 'Danh sách', image: '🖼 Thêm ảnh' })
             .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn' : '') + '" data-qefmt="' + k + '">' + l + '</button>').join('') +
         '</div>' +
-        '<div id="quizExplEditor" class="study-editor" contenteditable="true" role="textbox" aria-label="Giải thích câu hỏi" data-placeholder="Viết giải thích cho câu này, bấm 🖼 Thêm ảnh hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">' + studyNoteToHtml(renderExplHtmlForView(q.explanationHtml || '')) + '</div>' +
+        '<div id="quizExplEditor" class="study-editor" contenteditable="true" role="textbox" aria-label="Giải thích câu hỏi" data-placeholder="Viết giải thích cho câu này, bấm 🖼 Thêm ảnh hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
         '<input hidden style="display:none" type="file" id="quizExplImg" accept="image/*" multiple>' +
         '<small class="muted">Mẹo: Dán ảnh chụp màn hình bằng <b>Ctrl+V</b> hoặc bấm <b>🖼 Thêm ảnh</b> để đính kèm sơ đồ, bảng phân độ vào phần giải thích.</small>' +
       '</article>' +
