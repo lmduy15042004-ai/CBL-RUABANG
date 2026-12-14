@@ -21,6 +21,34 @@ const NB_BLOCK_TYPES = [
   { type: 'divider', icon: '―', label: 'Đường kẻ phân cách', desc: 'Ngăn cách rõ giữa các phần' }
 ];
 
+const WC_ICONS = {
+  undo: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5H10a3.5 3.5 0 1 1 0 7H7"/><path d="M6 4 3.5 6.5 6 9"/></svg>',
+  redo: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5H6a3.5 3.5 0 1 0 0 7h3"/><path d="M10 4l2.5 2.5L10 9"/></svg>',
+  painter: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h8v3.5H3z"/><path d="M11 4.2h1.8v3.3L8 9.2v1.3"/><rect x="6.6" y="10.5" width="2.8" height="3.5" rx=".8"/></svg>',
+  clearFmt: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12 6.2 3h1.6L11 12M4.1 9h5.8"/><path d="m10.5 10.5 3 3m0-3-3 3" stroke="#d32f45"/></svg>',
+  hilite: '<svg width="16" height="15" viewBox="0 0 16 16" fill="none"><text x="2.5" y="10.5" font-size="9.5" font-weight="700" fill="currentColor" font-family="serif">ab</text><rect x="2" y="12.2" width="12" height="2.4" rx=".8" fill="#facc15"/></svg>',
+  colorRed: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><text x="4" y="10.8" font-size="10.5" font-weight="800" fill="currentColor" font-family="sans-serif">A</text><rect x="2.5" y="12.4" width="11" height="2.2" rx=".7" fill="#d32f45"/></svg>',
+  colorBlue: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><text x="4" y="10.8" font-size="10.5" font-weight="800" fill="currentColor" font-family="sans-serif">A</text><rect x="2.5" y="12.4" width="11" height="2.2" rx=".7" fill="#1d4ed8"/></svg>',
+  link: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-1 1"/><path d="M9.5 6.5a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l1-1"/></svg>',
+  bullet: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="2.5" cy="4" r="1.2"/><circle cx="2.5" cy="8" r="1.2"/><circle cx="2.5" cy="12" r="1.2"/><rect x="5.5" y="3.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="7.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="11.2" width="8.5" height="1.5" rx=".5"/></svg>',
+  numbered: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><text x="1" y="5.2" font-size="5" font-weight="700">1</text><text x="1" y="9.2" font-size="5" font-weight="700">2</text><text x="1" y="13.2" font-size="5" font-weight="700">3</text><rect x="5.5" y="3.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="7.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="11.2" width="8.5" height="1.5" rx=".5"/></svg>',
+  todo: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="m5 8 2 2 4-4"/></svg>',
+  outdent: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2.5" width="12" height="1.5" rx=".5"/><rect x="6.5" y="5.7" width="7.5" height="1.5" rx=".5"/><rect x="6.5" y="8.8" width="7.5" height="1.5" rx=".5"/><rect x="2" y="12" width="12" height="1.5" rx=".5"/><path d="M5 6 2 8l3 2z"/></svg>',
+  indent: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2.5" width="12" height="1.5" rx=".5"/><rect x="6.5" y="5.7" width="7.5" height="1.5" rx=".5"/><rect x="6.5" y="8.8" width="7.5" height="1.5" rx=".5"/><rect x="2" y="12" width="12" height="1.5" rx=".5"/><path d="M2 6l3 2-3 2z"/></svg>',
+  image: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.8"/><circle cx="5.5" cy="6" r="1.1"/><path d="m2.5 11.5 3.3-3.2 2.4 2.3 2.1-2 3.2 2.9"/></svg>',
+  table: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6h12M2 9.8h12M6 2.5v11M10 2.5v11"/></svg>',
+  cols: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M8 2.5v11"/></svg>',
+  math: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5H4.5L9 8l-4.5 4.5H12"/></svg>',
+  toggle: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5 11 8l-6 4.5z"/></svg>',
+  callout: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.5h4M6.5 14h3M5.3 10.5c-.9-.8-1.5-1.9-1.5-3.2a4.2 4.2 0 1 1 8.4 0c0 1.3-.6 2.4-1.5 3.2-.4.4-.7.9-.7 1.5H6c0-.6-.3-1.1-.7-1.5z"/></svg>',
+  divider: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="7.2" width="12" height="1.6" rx=".8"/></svg>',
+  page: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2h5.5L13 5.5V14H4z"/><path d="M9.5 2v3.5H13"/></svg>',
+  ruler: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.8" y="5" width="12.4" height="6" rx="1"/><path d="M4.5 5v2.5M7 5v1.8M9.5 5v2.5M12 5v1.8"/></svg>',
+  exportDoc: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m-3-2.5L8 10.5l3-3M3 13h10"/></svg>',
+  print: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4.5 5.5V2.5h7v3M4.5 11.5H2.5V7a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 7v4.5h-2"/><rect x="4.5" y="9.5" width="7" height="4"/></svg>',
+  find: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>'
+};
+
 function nbUid() {
   return 'blk-' + Math.random().toString(36).slice(2, 9);
 }
@@ -829,6 +857,7 @@ function openNotionNoteEditor(n = {}) {
   let wcPageMode = true;
   let wcShowRuler = true;
   let wcShowMarks = false;
+  let wcPageMargin = 48;
   let topicSearchQuery = '';
   let formatPainter = null;
   let lastRepeatAction = null;
@@ -851,8 +880,8 @@ function openNotionNoteEditor(n = {}) {
           '<span class="nb-sync-pill" id="nbSyncPill">' + esc(syncStatusText) + '</span>' +
         '</div>' +
         '<div class="row">' +
-          '<button type="button" class="chip" id="nbFindToggleBtn" title="Tìm &amp; Thay thế (Ctrl+F)">🔍 Tìm</button>' +
-          '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx)">📄 Nhập Word</button>' +
+          '<button type="button" class="chip" id="nbFindToggleBtn" title="Tìm &amp; Thay thế (Ctrl+F)">' + WC_ICONS.find + ' Tìm</button>' +
+          '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx)">' + WC_ICONS.page + ' Nhập Word</button>' +
           '<button type="button" class="chip" id="nbSyncNowBtn">↻ Đồng bộ</button>' +
           '<button type="button" class="primary" id="nbSaveCloseBtn">✓ Lưu &amp; Đóng</button>' +
         '</div>' +
@@ -861,36 +890,36 @@ function openNotionNoteEditor(n = {}) {
       '<div class="nb-toolbar wc-ribbon" id="nbToolbar">' +
         '<div class="wc-pane on" data-wc-pane="home">' +
           '<div class="nb-tb-group wc-styles-gal">' +
-            '<button type="button" data-turn="p" title="Kiểu Chuẩn (Normal)">¶ Chuẩn</button>' +
+            '<button type="button" data-turn="p" title="Kiểu Chuẩn (Normal)">Chuẩn</button>' +
             '<button type="button" data-turn="h1" title="Tiêu đề 1 (Heading 1)"><b>H1</b></button>' +
             '<button type="button" data-turn="h2" title="Tiêu đề 2 (Heading 2)"><b>H2</b></button>' +
             '<button type="button" data-turn="h3" title="Tiêu đề 3 (Heading 3)"><b>H3</b></button>' +
             '<button type="button" data-turn="quote" title="Trích dẫn (gõ > )">❝</button>' +
-            '<button type="button" data-turn="callout" title="Hộp nhấn mạnh Callout">💡</button>' +
+            '<button type="button" data-turn="callout" title="Hộp nhấn mạnh Callout">' + WC_ICONS.callout + '</button>' +
           '</div>' +
           '<span class="nb-tb-sep"></span>' +
           '<div class="nb-tb-group">' +
             '<button type="button" data-fmt="bold" title="In đậm từ/đoạn (Ctrl+B)"><b>B</b></button>' +
             '<button type="button" data-fmt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>' +
             '<button type="button" data-fmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>' +
-            '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
+            '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>ab</s></button>' +
             '<button type="button" data-fmt="subscript" title="Chỉ số dưới (vd: CO₂, O₂)">x₂</button>' +
             '<button type="button" data-fmt="superscript" title="Chỉ số trên (vd: Ca²⁺, m²)">x²</button>' +
             '<button type="button" data-fmt="changeCase" title="Đổi kiểu chữ: thường / HOA / Đầu Từ">Aa</button>' +
-            '<button type="button" data-fmt="hilite" title="Tô sáng vàng">🖍</button>' +
-            '<button type="button" data-fmt="red" title="Chữ đỏ" style="color:#d32f45;font-weight:800">A</button>' +
-            '<button type="button" data-fmt="blue" title="Chữ xanh" style="color:#1d4ed8;font-weight:800">A</button>' +
-            '<button type="button" id="nbFormatPainterBtn" title="Sao chép định dạng (Format Painter)">🖌</button>' +
-            '<button type="button" data-fmt="clear" title="Xóa định dạng (Clear Formatting)">✕</button>' +
+            '<button type="button" data-fmt="hilite" title="Màu tô sáng chữ (Highlight)">' + WC_ICONS.hilite + '</button>' +
+            '<button type="button" data-fmt="red" title="Màu chữ đỏ">' + WC_ICONS.colorRed + '</button>' +
+            '<button type="button" data-fmt="blue" title="Màu chữ xanh">' + WC_ICONS.colorBlue + '</button>' +
+            '<button type="button" id="nbFormatPainterBtn" title="Sao chép định dạng (Format Painter)">' + WC_ICONS.painter + '</button>' +
+            '<button type="button" data-fmt="clear" title="Xóa tất cả định dạng (Clear Formatting)">' + WC_ICONS.clearFmt + '</button>' +
           '</div>' +
           '<span class="nb-tb-sep"></span>' +
           '<div class="nb-tb-group">' +
-            '<button type="button" data-turn="bullet" title="Gạch đầu dòng (gõ - hoặc * )">•</button>' +
-            '<button type="button" data-turn="numbered" title="Danh sách số (gõ 1. )">1.</button>' +
-            '<button type="button" data-turn="todo" title="Checklist (gõ [] )">☑</button>' +
-            '<button type="button" data-turn="toggle" title="Mục thu gọn Toggle (gõ >> )">▸</button>' +
-            '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Shift+Tab)">⇤</button>' +
-            '<button type="button" id="nbIndentBtn" title="Thụt lề (Tab)">⇥</button>' +
+            '<button type="button" data-turn="bullet" title="Gạch đầu dòng (gõ - hoặc * )">' + WC_ICONS.bullet + '</button>' +
+            '<button type="button" data-turn="numbered" title="Danh sách số (gõ 1. )">' + WC_ICONS.numbered + '</button>' +
+            '<button type="button" data-turn="todo" title="Checklist (gõ [] )">' + WC_ICONS.todo + '</button>' +
+            '<button type="button" data-turn="toggle" title="Mục thu gọn Toggle (gõ >> )">' + WC_ICONS.toggle + '</button>' +
+            '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Shift+Tab)">' + WC_ICONS.outdent + '</button>' +
+            '<button type="button" id="nbIndentBtn" title="Tăng thụt lề (Tab)">' + WC_ICONS.indent + '</button>' +
             '<button type="button" data-align="left" title="Căn trái"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h8V8H2zm0 3.5h12v1.5H2zm0 3.5h8V15H2z"/></svg></button>' +
             '<button type="button" data-align="center" title="Căn giữa"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm2 3.5h8V8H4zm-2 3.5h12v1.5H2zm2 3.5h8V15H4z"/></svg></button>' +
             '<button type="button" data-align="right" title="Căn phải"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm-4 3.5h12v1.5H2zm4 3.5h8V15H6z"/></svg></button>' +
@@ -901,31 +930,31 @@ function openNotionNoteEditor(n = {}) {
 
         '<div class="wc-pane" data-wc-pane="insert">' +
           '<div class="nb-tb-group">' +
-            '<button type="button" data-ins="image" class="img-add-btn" title="Chèn hình ảnh (kéo thả / Ctrl+V)">🖼 Hình ảnh</button>' +
-            '<button type="button" data-ins="table" title="Chèn bảng so sánh">▦ Bảng</button>' +
-            '<button type="button" data-ins="cols" title="Chèn khối 2 cột Chữ &amp; Hình">◫ 2 cột</button>' +
-            '<button type="button" data-ins="math" title="Chèn công thức Y khoa / LaTeX">∑ Công thức</button>' +
-            '<button type="button" data-ins="toggle" title="Chèn mục thu gọn">▸ Toggle</button>' +
-            '<button type="button" data-ins="callout" title="Chèn hộp nhấn mạnh">💡 Callout</button>' +
-            '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗 Liên kết</button>' +
-            '<button type="button" data-ins="divider" title="Đường kẻ phân cách">― Đường kẻ</button>' +
+            '<button type="button" data-ins="image" class="img-add-btn" title="Chèn hình ảnh (kéo thả / Ctrl+V)">' + WC_ICONS.image + ' Hình ảnh</button>' +
+            '<button type="button" data-ins="table" title="Chèn bảng so sánh">' + WC_ICONS.table + ' Bảng</button>' +
+            '<button type="button" data-ins="cols" title="Chèn khối 2 cột Chữ &amp; Hình">' + WC_ICONS.cols + ' 2 cột</button>' +
+            '<button type="button" data-ins="math" title="Chèn công thức Y khoa / LaTeX">' + WC_ICONS.math + ' Công thức</button>' +
+            '<button type="button" data-ins="toggle" title="Chèn mục thu gọn">' + WC_ICONS.toggle + ' Toggle</button>' +
+            '<button type="button" data-ins="callout" title="Chèn hộp nhấn mạnh">' + WC_ICONS.callout + ' Callout</button>' +
+            '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">' + WC_ICONS.link + ' Liên kết</button>' +
+            '<button type="button" data-ins="divider" title="Đường kẻ phân cách">' + WC_ICONS.divider + ' Đường kẻ</button>' +
           '</div>' +
         '</div>' +
 
         '<div class="wc-pane" data-wc-pane="view">' +
           '<div class="nb-tb-group">' +
-            '<button type="button" id="wcPageModeBtn" class="on" title="Chế độ trang giấy Word (A4)">📄 Trang giấy</button>' +
-            '<button type="button" id="wcRulerBtn" class="on" title="Hiện/ẩn thước kẻ ngang">📏 Thước kẻ</button>' +
+            '<button type="button" id="wcPageModeBtn" class="on" title="Chế độ trang giấy Word (A4)">' + WC_ICONS.page + ' Trang giấy</button>' +
+            '<button type="button" id="wcRulerBtn" class="on" title="Hiện/ẩn thước kẻ ngang">' + WC_ICONS.ruler + ' Thước kẻ</button>' +
             '<button type="button" id="wcMarksViewBtn" title="Hiện/ẩn ký tự đoạn ¶">¶ Ký tự ẩn</button>' +
-            '<button type="button" id="wcExportDocBtn" title="Tải về tệp Word (.doc)">⬇ Xuất Word (.doc)</button>' +
-            '<button type="button" id="wcPrintPdfBtn" title="In hoặc xuất PDF">🖨 In / PDF</button>' +
+            '<button type="button" id="wcExportDocBtn" title="Tải về tệp Word (.doc)">' + WC_ICONS.exportDoc + ' Xuất Word (.doc)</button>' +
+            '<button type="button" id="wcPrintPdfBtn" title="In hoặc xuất PDF">' + WC_ICONS.print + ' In / PDF</button>' +
           '</div>' +
         '</div>' +
 
         '<div class="wc-quick-right">' +
           '<div class="nb-tb-group">' +
-            '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
-            '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
+            '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>' + WC_ICONS.undo + '</button>' +
+            '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>' + WC_ICONS.redo + '</button>' +
           '</div>' +
           '<span class="nb-tb-sep"></span>' +
           '<div class="nb-tb-group">' +
@@ -988,11 +1017,11 @@ function openNotionNoteEditor(n = {}) {
         '<button type="button" data-fmt="bold" title="In đậm"><b>B</b></button>' +
         '<button type="button" data-fmt="italic" title="In nghiêng"><i>I</i></button>' +
         '<button type="button" data-fmt="underline" title="Gạch dưới"><u>U</u></button>' +
-        '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
-        '<button type="button" data-fmt="hilite" title="Tô sáng">🖍</button>' +
-        '<button type="button" data-fmt="red" title="Chữ đỏ" style="color:#d32f45;font-weight:800">A</button>' +
-        '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗</button>' +
-        '<button type="button" data-fmt="clear" title="Xóa định dạng">✕</button>' +
+        '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>ab</s></button>' +
+        '<button type="button" data-fmt="hilite" title="Tô sáng">' + WC_ICONS.hilite + '</button>' +
+        '<button type="button" data-fmt="red" title="Chữ đỏ">' + WC_ICONS.colorRed + '</button>' +
+        '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">' + WC_ICONS.link + '</button>' +
+        '<button type="button" data-fmt="clear" title="Xóa định dạng">' + WC_ICONS.clearFmt + '</button>' +
       '</div>' +
       '<input hidden style="display:none" type="file" id="nbImgPicker" accept="image/*" multiple>' +
       '<input hidden style="display:none" type="file" id="nbDocxPicker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">' +
@@ -1318,23 +1347,36 @@ function openNotionNoteEditor(n = {}) {
     const infoEl = dlg.querySelector('#wcStatusInfo');
     if (infoEl) {
       const charCount = state.blocks.reduce((acc, b) => acc + String(b.html || '').replace(/<[^>]+>/g, '').length, 0);
-      infoEl.textContent = (wcPageMode ? 'Trang giấy A4' : 'Toàn màn hình') + ' · ' + st.count + ' khối · ' + st.words + ' từ · ' + charCount + ' ký tự · Tiếng Việt';
+      infoEl.textContent = (wcPageMode ? 'Trang giấy A4' : 'Toàn màn hình') + ' · Lề ' + wcPageMargin + 'px · ' + st.count + ' khối · ' + st.words + ' từ · ' + charCount + ' ký tự';
     }
+    const pageEl = dlg.querySelector('.nb-page');
+    if (pageEl) pageEl.style.setProperty('--wc-page-pad', wcPageMargin + 'px');
     const rulerInner = dlg.querySelector('#wcRulerInner');
     if (rulerInner) {
       const cur = state.blocks.find(b => b.id === activeBlockId);
       const ind = Math.max(0, Math.min(3, Number(cur?.level) || 0));
-      const markerLeft = 44 + ind * 24;
+      const markerLeft = wcPageMargin + 44 + ind * 24;
       if (!rulerInner.dataset.built) {
         let ticks = '';
-        for (let cm = 0; cm <= 18; cm++) {
+        for (let cm = 0; cm <= 20; cm++) {
           ticks += '<span class="wc-r-cm" style="left:' + (cm * 38) + 'px"><i>' + cm + '</i></span>';
-          if (cm < 18) ticks += '<span class="wc-r-half" style="left:' + (cm * 38 + 19) + 'px"></span>';
+          if (cm < 20) ticks += '<span class="wc-r-half" style="left:' + (cm * 38 + 19) + 'px"></span>';
         }
-        rulerInner.innerHTML = ticks + '<span class="wc-r-indent" id="wcRulerIndent" title="Vị trí thụt lề khối hiện tại">▼</span>';
+        rulerInner.innerHTML =
+          '<div class="wc-r-margin-l" id="wcRMarginL"></div>' +
+          '<div class="wc-r-margin-r" id="wcRMarginR"></div>' +
+          ticks +
+          '<button type="button" class="wc-r-handle-m" id="wcRulerMarginBtn" title="Kéo để chỉnh lề trái/phải trang giấy"></button>' +
+          '<button type="button" class="wc-r-indent" id="wcRulerIndent" title="Kéo hoặc bấm lên thước để thụt lề đoạn (0–3 cấp)">▼</button>';
         rulerInner.dataset.built = '1';
       }
+      const mL = rulerInner.querySelector('#wcRMarginL');
+      const mR = rulerInner.querySelector('#wcRMarginR');
+      const mBtn = rulerInner.querySelector('#wcRulerMarginBtn');
       const indEl = rulerInner.querySelector('#wcRulerIndent');
+      if (mL) mL.style.width = wcPageMargin + 'px';
+      if (mR) mR.style.width = wcPageMargin + 'px';
+      if (mBtn) mBtn.style.left = wcPageMargin + 'px';
       if (indEl) indEl.style.left = markerLeft + 'px';
     }
   }
@@ -1704,21 +1746,23 @@ function openNotionNoteEditor(n = {}) {
   const floatTurnInto = dlg.querySelector('#nbFloatTurnInto');
 
   function updateUndoButtons() {
-    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+    const hasPending = JSON.stringify(state.blocks) !== lastSnapJson;
+    if (undoBtn) undoBtn.disabled = undoStack.length === 0 && !hasPending;
     if (redoBtn) redoBtn.disabled = redoStack.length === 0;
   }
   function pushUndoSnapshot() {
     const curJson = JSON.stringify(state.blocks);
     if (curJson === lastSnapJson) return;
     undoStack.push(lastSnapJson);
-    if (undoStack.length > 40) undoStack.shift();
+    if (undoStack.length > 50) undoStack.shift();
     redoStack.length = 0;
     lastSnapJson = curJson;
     updateUndoButtons();
   }
   function scheduleTypingSnapshot() {
     clearTimeout(snapTimer);
-    snapTimer = setTimeout(pushUndoSnapshot, 650);
+    updateUndoButtons();
+    snapTimer = setTimeout(pushUndoSnapshot, 400);
   }
   function performUndo() {
     clearTimeout(snapTimer);
@@ -1732,8 +1776,13 @@ function openNotionNoteEditor(n = {}) {
     const prev = undoStack.pop();
     state.blocks = JSON.parse(prev);
     lastSnapJson = prev;
+    let actIdx = state.blocks.findIndex(b => b.id === activeBlockId);
+    if (actIdx < 0 && state.blocks.length) {
+      actIdx = 0;
+      activeBlockId = state.blocks[0].id;
+    }
     updateUndoButtons();
-    renderBlocks();
+    renderBlocks(actIdx, 'end');
     scheduleAutoSave();
   }
   function performRedo() {
@@ -1742,8 +1791,13 @@ function openNotionNoteEditor(n = {}) {
     const next = redoStack.pop();
     state.blocks = JSON.parse(next);
     lastSnapJson = next;
+    let actIdx = state.blocks.findIndex(b => b.id === activeBlockId);
+    if (actIdx < 0 && state.blocks.length) {
+      actIdx = 0;
+      activeBlockId = state.blocks[0].id;
+    }
     updateUndoButtons();
-    renderBlocks();
+    renderBlocks(actIdx, 'end');
     scheduleAutoSave();
   }
   function convertActiveBlockType(newType, toggleBackToP = true) {
@@ -1926,6 +1980,13 @@ function openNotionNoteEditor(n = {}) {
     if (selNow && selNow.isCollapsed && ['bold', 'italic', 'underline', 'strikeThrough', 'hilite', 'red', 'blue', 'changeCase'].includes(f)) {
       selectWordAtCaretIfCollapsed(selNow);
     }
+    const preEd = blocksEl.querySelector('[data-nb-edit].is-focused, [contenteditable="true"]:focus');
+    if (preEd && preEd.matches('[data-nb-edit]')) {
+      const pi = Number(preEd.dataset.nbEdit);
+      if (state.blocks[pi]) state.blocks[pi].html = preEd.innerHTML;
+    }
+    pushUndoSnapshot();
+    clearTimeout(snapTimer);
     if (f === 'link') {
       const url = prompt('Nhập đường dẫn liên kết (https://…):', 'https://');
       if (url && /^https?:\/\//i.test(url.trim())) {
@@ -1953,7 +2014,7 @@ function openNotionNoteEditor(n = {}) {
       const i = Number(activeEd.dataset.toggleBody);
       if (state.blocks[i]) state.blocks[i].bodyHtml = activeEd.innerHTML;
     }
-    scheduleTypingSnapshot();
+    updateUndoButtons();
     scheduleAutoSave();
   }
   function updateFloatBar() {
@@ -2248,6 +2309,59 @@ function openNotionNoteEditor(n = {}) {
       rulerBtn.classList.toggle('on', wcShowRuler);
     };
   }
+  if (rulerEl) {
+    let rulerDrag = null;
+    rulerEl.addEventListener('mousedown', ev => {
+      const inner = rulerEl.querySelector('#wcRulerInner');
+      if (!inner) return;
+      if (ev.target.closest('#wcRulerMarginBtn')) {
+        ev.preventDefault();
+        rulerDrag = 'margin';
+        return;
+      }
+      if (ev.target.closest('#wcRulerIndent')) {
+        ev.preventDefault();
+        rulerDrag = 'indent';
+        return;
+      }
+      const rect = inner.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const curIdx = state.blocks.findIndex(b => b.id === activeBlockId);
+      const cur = curIdx >= 0 ? state.blocks[curIdx] : null;
+      if (!cur || !['p', 'bullet', 'numbered', 'todo'].includes(cur.type)) return;
+      const nextLvl = Math.max(0, Math.min(3, Math.round((x - wcPageMargin - 44) / 24)));
+      if ((Number(cur.level) || 0) !== nextLvl) {
+        pushUndoSnapshot();
+        cur.level = nextLvl;
+        renderBlocks(curIdx, 'end');
+        scheduleAutoSave();
+      }
+    });
+    window.addEventListener('mousemove', ev => {
+      if (!rulerDrag) return;
+      const inner = rulerEl.querySelector('#wcRulerInner');
+      if (!inner) return;
+      const rect = inner.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      if (rulerDrag === 'margin') {
+        wcPageMargin = Math.max(20, Math.min(96, Math.round(x)));
+        updateStatusAndRuler();
+      } else if (rulerDrag === 'indent') {
+        const curIdx = state.blocks.findIndex(b => b.id === activeBlockId);
+        const cur = curIdx >= 0 ? state.blocks[curIdx] : null;
+        if (cur && ['p', 'bullet', 'numbered', 'todo'].includes(cur.type)) {
+          const nextLvl = Math.max(0, Math.min(3, Math.round((x - wcPageMargin - 44) / 24)));
+          if ((Number(cur.level) || 0) !== nextLvl) {
+            pushUndoSnapshot();
+            cur.level = nextLvl;
+            renderBlocks(curIdx, 'end');
+            scheduleAutoSave();
+          }
+        }
+      }
+    });
+    window.addEventListener('mouseup', () => { rulerDrag = null; });
+  }
   const fpBtn = dlg.querySelector('#nbFormatPainterBtn');
   if (fpBtn) {
     fpBtn.onclick = () => {
@@ -2516,7 +2630,7 @@ function openNotionNoteEditor(n = {}) {
     }
     if ((k === 'b' || k === 'i' || k === 'u') && !isPlainInput) {
       const sel = window.getSelection();
-      if (sel && sel.isCollapsed && blocksEl.contains(sel.anchorNode)) {
+      if (sel && blocksEl.contains(sel.anchorNode)) {
         ev.preventDefault();
         applyInlineFormat(k === 'b' ? 'bold' : (k === 'i' ? 'italic' : 'underline'));
         updateToolbarActiveState();
@@ -2532,7 +2646,11 @@ function openNotionNoteEditor(n = {}) {
       return;
     }
     if (k === 'z' && !ev.shiftKey) {
-      if (undoStack.length) { ev.preventDefault(); clearMultiSel(); performUndo(); }
+      if (undoStack.length || JSON.stringify(state.blocks) !== lastSnapJson) {
+        ev.preventDefault();
+        clearMultiSel();
+        performUndo();
+      }
     } else if (k === 'y' || (k === 'z' && ev.shiftKey)) {
       if (redoStack.length) { ev.preventDefault(); clearMultiSel(); performRedo(); }
     } else if (k === 'k') {
@@ -2792,6 +2910,7 @@ function openNotionNoteEditor(n = {}) {
         closeSlashMenu();
       }
       if (b.type.startsWith('h')) scheduleSidebarRefresh();
+      scheduleTypingSnapshot();
       updateStatusAndRuler();
       scheduleAutoSave();
     } else if (t.matches('[data-nb-caption]')) {
