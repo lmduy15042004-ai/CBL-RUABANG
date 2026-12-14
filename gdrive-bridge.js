@@ -3,9 +3,10 @@ const GDRIVE_MAX_DIRECT_BYTES = 35 * 1024 * 1024; // ~35 MB (giới hạn payloa
 
 function extractGDriveFolderId(input) {
   const s = String(input || '').trim();
-  if (!s) return '';
+  if (!s || s.includes('@')) return '';
   const m = s.match(/\/folders\/([a-zA-Z0-9_-]{10,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
-  return m ? m[1] : s;
+  if (m) return m[1];
+  return /^[a-zA-Z0-9_-]{15,80}$/.test(s) ? s : '';
 }
 
 function extractGDriveId(url) {
