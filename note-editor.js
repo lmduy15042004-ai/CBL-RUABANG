@@ -903,6 +903,8 @@ function openNotionNoteEditor(n = {}) {
           '<div class="nb-drop-overlay" id="nbDropOverlay">🖼 Thả hình ảnh vào đây để chèn ngay vào bài soạn</div>' +
           '<div class="nb-page">' +
             '<input type="text" class="nb-title-input" id="nbTitleInput" value="' + esc(state.name) + '" placeholder="Tiêu đề bài soạn (vd: Ung thư gan nguyên phát)…">' +
+            '<div class="nb-attach-strip" id="nbAttachStrip"></div>' +
+            '<input hidden style="display:none" type="file" id="nbAttachFilePicker" multiple accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg">' +
             '<div class="nb-blocks" id="nbBlocks"></div>' +
             '<div class="nb-add-bottom">' +
               '<button type="button" class="chip" id="nbAddParaBtn">+ Thêm đoạn văn</button>' +
@@ -949,11 +951,199 @@ function openNotionNoteEditor(n = {}) {
   const canvasWrap = dlg.querySelector('#nbCanvasWrap');
   const dropOverlay = dlg.querySelector('#nbDropOverlay');
   const titleInput = dlg.querySelector('#nbTitleInput');
+  const attachStrip = dlg.querySelector('#nbAttachStrip');
+  const attachFilePicker = dlg.querySelector('#nbAttachFilePicker');
   const blocksEl = dlg.querySelector('#nbBlocks');
   const slashMenu = dlg.querySelector('#nbSlashMenu');
   const imgPicker = dlg.querySelector('#nbImgPicker');
 
   let pendingImgTarget = null; // { idx, side: null|'left'|'right' }
+  let attachLinkOpen = false;
+
+  async function saveAttachedFileRecord(rec) {
+    const client = getSbClient();
+    if (client && currentUser) {
+      const fullRow = {
+        id: rec.id,
+        user_id: currentUser.id,
+        name: rec.name,
+        storage_path: rec.storagePath || '',
+        public_url: rec.publicUrl || '',
+        cover_url: '',
+        doc_code: '',
+        size: rec.size || 0,
+        sid: state.sid || '',
+        tid: state.tid || '',
+        nid: state.id,
+        kind: rec.kind || 'Tham khảo',
+        ext: rec.ext || 'pdf',
+        tags: rec.tags || '',
+        uploaded_by: getMemberName(),
+        updated: today()
+      };
+      let { data: dbRow, error: dbErr } = await client.from('shared_files').insert(fullRow).select().single();
+      if (dbErr && /column.*(cover_url|doc_code)/i.test(dbErr.message || '')) {
+        const { cover_url, doc_code, ...fb } = fullRow;
+        const retry = await client.from('shared_files').insert(fb).select().single();
+        dbRow = retry.data; dbErr = retry.error;
+      }
+      if (dbErr) throw dbErr;
+      const mapped = mapSbRow(dbRow || fullRow);
+      if (!sharedFiles.some(x => x.id === mapped.id)) sharedFiles.unshift(mapped);
+      sharedOnline = true;
+      return mapped;
+    }
+    S.files.push({ ...rec, sid: state.sid || '', tid: state.tid || '', nid: state.id, updated: today(), uploadedBy: getMemberName() });
+    await persist();
+    return rec;
+  }
+
+  function renderAttachStrip() {
+    if (!attachStrip) return;
+    const attached = typeof filesForNote === 'function' ? filesForNote(state.id) : [];
+    const chipsHtml = attached.length
+      ? attached.map(f =>
+          '<button type="button" class="nb-attach-chip" data-nb-open-file="' + esc(f.id) + '" title="' + esc(f.name) + '">📄 ' + esc(f.name) + '</button>'
+        ).join('')
+      : '<small class="muted">Chưa có tài liệu đính kèm</small>';
+    const linkFormHtml = attachLinkOpen
+      ? '<div class="nb-attach-link-form">' +
+          '<input type="url" id="nbAttachLinkUrl" placeholder="Dán link Google Drive hoặc URL tài liệu (https://…)">' +
+          '<input type="text" id="nbAttachLinkName" placeholder="Tên hiển thị (tùy chọn)">' +
+          '<button type="button" class="primary" id="nbAttachLinkSave">Gắn link</button>' +
+          '<button type="button" class="chip" id="nbAttachLinkCancel">Hủy</button>' +
+        '</div>'
+      : '';
+    attachStrip.innerHTML =
+      '<div class="nb-attach-row">' +
+        '<span class="nb-attach-lbl">📎 Tài liệu đính kèm (' + attached.length + '):</span>' +
+        '<div class="nb-attach-chips">' + chipsHtml + '</div>' +
+        '<div class="nb-attach-actions">' +
+          '<button type="button" class="chip" id="nbAttachLinkToggle">🔗 + Link tài liệu</button>' +
+          '<button type="button" class="chip" id="nbAttachUploadBtn">⬆ Tải tệp lên</button>' +
+        '</div>' +
+      '</div>' +
+      linkFormHtml;
+
+    attachStrip.querySelectorAll('[data-nb-open-file]').forEach(b => {
+      b.onclick = async () => {
+        const fid = b.dataset.nbOpenFile;
+        const f = attached.find(x => x.id === fid);
+        if (f?.publicUrl && /^https?:\/\//i.test(f.publicUrl)) {
+          window.open(f.publicUrl, '_blank', 'noopener');
+        } else {
+          await saveAndSync(true);
+          if (typeof fileDetail === 'function') fileDetail(fid);
+        }
+      };
+    });
+    const linkToggle = attachStrip.querySelector('#nbAttachLinkToggle');
+    if (linkToggle) linkToggle.onclick = () => { attachLinkOpen = !attachLinkOpen; renderAttachStrip(); attachStrip.querySelector('#nbAttachLinkUrl')?.focus(); };
+    const linkCancel = attachStrip.querySelector('#nbAttachLinkCancel');
+    if (linkCancel) linkCancel.onclick = () => { attachLinkOpen = false; renderAttachStrip(); };
+    const linkSave = attachStrip.querySelector('#nbAttachLinkSave');
+    if (linkSave) {
+      linkSave.onclick = async () => {
+        const rawUrl = (attachStrip.querySelector('#nbAttachLinkUrl')?.value || '').trim();
+        if (!/^https?:\/\//i.test(rawUrl)) return toast('Vui lòng dán đúng đường dẫn bắt đầu bằng https://');
+        const customName = (attachStrip.querySelector('#nbAttachLinkName')?.value || '').trim();
+        const isGd = typeof isGDriveUrl === 'function' && isGDriveUrl(rawUrl);
+        const did = isGd && typeof extractGDriveId === 'function' ? extractGDriveId(rawUrl) : '';
+        const viewUrl = did && typeof gdriveViewUrl === 'function' ? gdriveViewUrl(rawUrl) : rawUrl;
+        const ext = typeof guessExtFromDriveUrl === 'function' ? guessExtFromDriveUrl(rawUrl, customName) : 'pdf';
+        const kind = ext === 'docx' || ext === 'doc' ? 'Word' : (ext === 'pptx' || ext === 'ppt' ? 'Slide' : (['png', 'jpg', 'jpeg', 'webp'].includes(ext) ? 'Hình ảnh' : 'PDF'));
+        const name = (customName || ('Tài liệu ' + (state.name || 'đính kèm'))).normalize('NFC');
+        linkSave.disabled = true;
+        linkSave.textContent = 'Đang gắn…';
+        try {
+          await saveAndSync(true);
+          await saveAttachedFileRecord({
+            id: 'shared-' + uid(),
+            name,
+            storagePath: did ? ('gdrive:' + did) : ('link:' + uid()),
+            publicUrl: viewUrl,
+            size: 0,
+            kind,
+            ext
+          });
+          attachLinkOpen = false;
+          renderAttachStrip();
+          toast('Đã gắn link tài liệu vào bài!');
+        } catch (err) {
+          toast('Lỗi gắn link: ' + (err?.message || 'thử lại sau'));
+          linkSave.disabled = false;
+          linkSave.textContent = 'Gắn link';
+        }
+      };
+    }
+    const upBtn = attachStrip.querySelector('#nbAttachUploadBtn');
+    if (upBtn) upBtn.onclick = () => attachFilePicker?.click();
+  }
+
+  if (attachFilePicker) {
+    attachFilePicker.onchange = async e => {
+      const files = [...(e.target.files || [])];
+      e.target.value = '';
+      if (!files.length) return;
+      setSyncPill('○ Đang tải tài liệu đính kèm…', false);
+      try {
+        await saveAndSync(true);
+        const client = getSbClient();
+        const cfg = getSbConfig();
+        const gdOn = typeof isGDriveConfigured === 'function' && isGDriveConfigured();
+        for (const file of files) {
+          const ext = (file.name.split('.').pop() || 'pdf').toLowerCase();
+          const kind = { pdf: 'PDF', docx: 'Word', doc: 'Word', pptx: 'Slide', ppt: 'Slide', jpg: 'Hình ảnh', jpeg: 'Hình ảnh', png: 'Hình ảnh' }[ext] || 'Tham khảo';
+          if (gdOn && typeof uploadFileToGDrive === 'function') {
+            const subFolder = typeof sub === 'function' ? (sub(state.sid).name || 'CoBaLa') : 'CoBaLa';
+            const gdRes = await uploadFileToGDrive(file, file.name.normalize('NFC'), subFolder);
+            const publicUrl = gdRes.viewUrl || gdRes.webViewLink || gdRes.url || '';
+            const did = gdRes.fileId || (typeof extractGDriveId === 'function' ? extractGDriveId(publicUrl) : '');
+            await saveAttachedFileRecord({
+              id: 'shared-' + uid(),
+              name: file.name.normalize('NFC'),
+              storagePath: did ? ('gdrive:' + did) : ('gdrive-link:' + uid()),
+              publicUrl,
+              size: file.size || 0,
+              kind,
+              ext
+            });
+          } else if (client && currentUser) {
+            const fileId = 'shared-' + uid();
+            const storagePath = currentUser.id + '/' + fileId + '.' + ext;
+            const { error: upErr } = await client.storage.from(cfg.bucket).upload(storagePath, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+            if (upErr) throw upErr;
+            const { data: pub } = client.storage.from(cfg.bucket).getPublicUrl(storagePath);
+            await saveAttachedFileRecord({
+              id: fileId,
+              name: file.name.normalize('NFC'),
+              storagePath,
+              publicUrl: pub.publicUrl,
+              size: file.size || 0,
+              kind,
+              ext
+            });
+          } else {
+            const dataUrl = await readFile(file);
+            await saveAttachedFileRecord({
+              id: uid(),
+              name: file.name.normalize('NFC'),
+              data: dataUrl,
+              size: file.size || 0,
+              kind,
+              ext
+            });
+          }
+        }
+        renderAttachStrip();
+        setSyncPill('● Đã gắn ' + files.length + ' tài liệu vào bài', true);
+        toast('Đã đính kèm ' + files.length + ' tài liệu vào bài!');
+      } catch (err) {
+        toast('Lỗi tải tài liệu: ' + (err?.message || 'thử lại sau'));
+        setSyncPill('○ Lỗi tải tài liệu', false);
+      }
+    };
+  }
 
   function setSyncPill(text, isOk = false) {
     if (!syncPill) return;
@@ -2675,5 +2865,6 @@ function openNotionNoteEditor(n = {}) {
     }
   });
 
+  renderAttachStrip();
   renderBlocks();
 }
