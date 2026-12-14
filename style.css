@@ -489,3 +489,8 @@ body.auth-locked>header,body.auth-locked>nav,body.auth-locked>main{display:none!
 .nb-tb-group button.on{background:var(--blue);color:#fff!important;border-color:var(--blue)}
 .nb-tb-group button:disabled{opacity:.38;cursor:default}
 .nb-tb-sep{height:18px;margin:0 3px}
+
+/* === v1.6.3 Fix Image Resize/Align & Side-by-Side Images === */
+.nb-img-stage>div,.nb-v-fig>div{max-width:100%;transition:width .15s ease}
+.nb-img-stage>div>img,.nb-v-fig>div>img{width:100%;height:auto;display:block}
+.nb-col-img{width:100%;height:auto;display:inline-block}

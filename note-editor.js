@@ -1133,10 +1133,12 @@ function openNotionNoteEditor(n = {}) {
           : '<div class="nb-img-empty" data-nb-act="pickImg" data-nb-idx="' + idx + '">🖼 Bấm để chọn ảnh, kéo thả tệp ảnh vào đây, hoặc dán Ctrl+V</div>') +
         '<div class="nb-img-bar">' +
           '<span class="muted">Cỡ:</span>' +
-          [40, 60, 80, 100].map(pct => '<button type="button" class="chip ' + (w === pct ? 'on' : '') + '" data-nb-act="imgW" data-nb-val="' + pct + '" data-nb-idx="' + idx + '">' + pct + '%</button>').join('') +
+          [25, 40, 60, 80, 100].map(pct => '<button type="button" class="chip ' + (w === pct ? 'on' : '') + '" data-nb-act="imgW" data-nb-val="' + pct + '" data-nb-idx="' + idx + '">' + pct + '%</button>').join('') +
           '<span class="muted">Căn:</span>' +
           [['left', 'Trái'], ['center', 'Giữa'], ['right', 'Phải']].map(([v, l]) => '<button type="button" class="chip ' + ((b.align || 'center') === v ? 'on' : '') + '" data-nb-act="imgAlign" data-nb-val="' + v + '" data-nb-idx="' + idx + '">' + l + '</button>').join('') +
           '<button type="button" class="chip" data-nb-act="pickImg" data-nb-idx="' + idx + '">Đổi ảnh</button>' +
+          '<button type="button" class="chip" data-nb-act="splitImg2Cols" data-nb-idx="' + idx + '" title="Đặt 2 ảnh nằm kế bên nhau">◫ 2 ảnh cạnh nhau</button>' +
+          '<button type="button" class="chip" data-nb-act="typeBelowImg" data-nb-idx="' + idx + '" title="Xuống dòng gõ chữ tiếp bên dưới ảnh">↵ Gõ tiếp</button>' +
         '</div>' +
         '<input type="text" class="nb-caption-inp" data-nb-caption="' + idx + '" value="' + esc(b.caption || '') + '" placeholder="Chú thích hình ảnh (tùy chọn)…">' +
       '</div>';
@@ -1172,6 +1174,7 @@ function openNotionNoteEditor(n = {}) {
           '<span class="muted">Tỉ lệ:</span>' +
           [['50-50', '50/50'], ['60-40', '60/40'], ['40-60', '40/60']].map(([v, l]) => '<button type="button" class="chip ' + ((b.ratio || '50-50') === v ? 'on' : '') + '" data-nb-act="colRatio" data-nb-val="' + v + '" data-nb-idx="' + idx + '">' + l + '</button>').join('') +
           '<button type="button" class="chip" data-nb-act="swapCols" data-nb-idx="' + idx + '">⇄ Đổi 2 bên</button>' +
+          '<button type="button" class="chip" data-nb-act="typeBelowImg" data-nb-idx="' + idx + '">↵ Gõ tiếp bên dưới</button>' +
         '</div>' +
         '<div class="nb-cols-grid" style="grid-template-columns:' + colsCss + ';align-items:' + va + '">' +
           renderSide('left', b.left) + renderSide('right', b.right) +
@@ -1933,6 +1936,18 @@ function openNotionNoteEditor(n = {}) {
   blocksEl.addEventListener('keydown', ev => {
     const t = ev.target;
 
+    // 0. Enter inside image caption jumps straight to paragraph below to continue typing
+    if ((t.matches('[data-nb-caption]') || t.matches('[data-col-caption]')) && ev.key === 'Enter') {
+      ev.preventDefault();
+      const idx = Number(t.dataset.nbCaption ?? t.dataset.nbIdx);
+      if (idx + 1 < state.blocks.length && state.blocks[idx + 1].type === 'p') {
+        focusBlockAt(idx + 1, 'start');
+      } else {
+        insertOrConvertBlock(idx, 'p', false);
+      }
+      return;
+    }
+
     // 1. Table cell navigation (Tab / Shift+Tab / Enter)
     if (t.matches('[data-tbl-r]')) {
       const idx = Number(t.dataset.nbIdx);
@@ -2190,6 +2205,42 @@ function openNotionNoteEditor(n = {}) {
       b.align = el.dataset.nbVal || 'center';
       renderBlocks();
       scheduleAutoSave();
+    } else if (act === 'splitImg2Cols') {
+      pushUndoSnapshot();
+      const nextB = state.blocks[idx + 1];
+      let rightSide = { kind: 'image', html: '', src: '', caption: '', align: 'center' };
+      let needPickRight = true;
+      if (nextB && nextB.type === 'image' && nextB.src) {
+        rightSide.src = nextB.src;
+        rightSide.caption = nextB.caption || '';
+        rightSide.align = nextB.align || 'center';
+        state.blocks.splice(idx + 1, 1);
+        needPickRight = false;
+      }
+      const colsBlk = nbDefaultBlock('cols', {
+        id: b.id,
+        valign: 'center',
+        ratio: '50-50',
+        left: { kind: 'image', html: '', src: b.src || '', caption: b.caption || '', align: b.align || 'center' },
+        right: rightSide
+      });
+      state.blocks[idx] = colsBlk;
+      activeBlockId = colsBlk.id;
+      activeColSide = 'right';
+      renderBlocks();
+      scheduleAutoSave();
+      if (needPickRight) {
+        pendingImgTarget = { idx, side: 'right' };
+        toast('Chọn hoặc dán (Ctrl+V) ảnh thứ 2 vào cột bên phải.');
+      } else {
+        toast('Đã ghép 2 hình ảnh nằm kế bên nhau!');
+      }
+    } else if (act === 'typeBelowImg') {
+      if (idx + 1 < state.blocks.length && state.blocks[idx + 1].type === 'p') {
+        focusBlockAt(idx + 1, 'start');
+      } else {
+        insertOrConvertBlock(idx, 'p', false);
+      }
     } else if (act === 'pickImg') {
       pendingImgTarget = { idx, side: null };
       imgPicker.click();
@@ -2277,28 +2328,66 @@ function openNotionNoteEditor(n = {}) {
   async function handleImageFiles(files) {
     const imgs = [...files].filter(f => f.type?.startsWith('image/'));
     if (!imgs.length) return;
+    pushUndoSnapshot();
     setSyncPill('○ Đang tải hình ảnh lên…', false);
-    for (let i = 0; i < imgs.length; i++) {
-      const src = await uploadNoteImageFile(imgs[i]);
-      if (i === 0 && pendingImgTarget) {
-        const b = state.blocks[pendingImgTarget.idx];
-        if (b && pendingImgTarget.side && b[pendingImgTarget.side]) {
-          b[pendingImgTarget.side].kind = 'image';
-          b[pendingImgTarget.side].src = src;
-        } else if (b && b.type === 'image') {
-          b.src = src;
-        }
-        pendingImgTarget = null;
+    let lastInsertedIdx = Math.max(0, state.blocks.findIndex(x => x.id === activeBlockId));
+
+    // If user pastes/picks 2 images at once (and not targeting a single column), put them side-by-side automatically!
+    if (imgs.length === 2 && (!pendingImgTarget || !pendingImgTarget.side)) {
+      const [src1, src2] = await Promise.all([uploadNoteImageFile(imgs[0]), uploadNoteImageFile(imgs[1])]);
+      const colsBlk = nbDefaultBlock('cols', {
+        valign: 'center',
+        ratio: '50-50',
+        left: { kind: 'image', html: '', src: src1, caption: '', align: 'center' },
+        right: { kind: 'image', html: '', src: src2, caption: '', align: 'center' }
+      });
+      if (pendingImgTarget && state.blocks[pendingImgTarget.idx]?.type === 'image' && !state.blocks[pendingImgTarget.idx].src) {
+        colsBlk.id = state.blocks[pendingImgTarget.idx].id;
+        state.blocks[pendingImgTarget.idx] = colsBlk;
+        lastInsertedIdx = pendingImgTarget.idx;
       } else {
-        const curIdx = Math.max(0, state.blocks.findIndex(x => x.id === activeBlockId));
-        const nb = nbDefaultBlock('image', { src });
-        state.blocks.splice(curIdx + 1, 0, nb);
-        activeBlockId = nb.id;
+        state.blocks.splice(lastInsertedIdx + 1, 0, colsBlk);
+        lastInsertedIdx = lastInsertedIdx + 1;
+      }
+      pendingImgTarget = null;
+    } else {
+      for (let i = 0; i < imgs.length; i++) {
+        const src = await uploadNoteImageFile(imgs[i]);
+        if (i === 0 && pendingImgTarget) {
+          const b = state.blocks[pendingImgTarget.idx];
+          if (b && pendingImgTarget.side && b[pendingImgTarget.side]) {
+            b[pendingImgTarget.side].kind = 'image';
+            b[pendingImgTarget.side].src = src;
+          } else if (b && b.type === 'image') {
+            b.src = src;
+          }
+          lastInsertedIdx = pendingImgTarget.idx;
+          pendingImgTarget = null;
+        } else {
+          const curIdx = Math.max(0, state.blocks.findIndex(x => x.id === activeBlockId));
+          const nb = nbDefaultBlock('image', { src });
+          state.blocks.splice(curIdx + 1, 0, nb);
+          activeBlockId = nb.id;
+          lastInsertedIdx = curIdx + 1;
+        }
       }
     }
-    renderBlocks();
+
+    // Ensure there is a paragraph right below the image so the user can keep typing immediately!
+    let focusNextIdx = -1;
+    const afterBlk = state.blocks[lastInsertedIdx + 1];
+    if (!afterBlk || afterBlk.type !== 'p') {
+      const pAfter = nbDefaultBlock('p');
+      state.blocks.splice(lastInsertedIdx + 1, 0, pAfter);
+      focusNextIdx = lastInsertedIdx + 1;
+    } else if (!String(afterBlk.html || '').replace(/<[^>]+>/g, '').trim()) {
+      focusNextIdx = lastInsertedIdx + 1;
+    }
+    if (focusNextIdx >= 0) activeBlockId = state.blocks[focusNextIdx].id;
+
+    renderBlocks(focusNextIdx, 'start');
     await saveAndSync(true);
-    toast('Đã chèn ' + imgs.length + ' hình ảnh vào bài soạn!');
+    toast(imgs.length === 2 ? 'Đã đặt 2 hình ảnh cạnh nhau — gõ tiếp bên dưới ngay!' : 'Đã chèn hình ảnh — có thể gõ tiếp bên dưới ngay!');
   }
 
   imgPicker.onchange = async e => {
