@@ -1,3 +1,31 @@
+function openDriveFileViewer(f) {
+  const url = String(f.publicUrl || '').trim();
+  const preview = typeof gdrivePreviewUrl === 'function' ? gdrivePreviewUrl(url) : url;
+  const view = typeof gdriveViewUrl === 'function' ? gdriveViewUrl(url) : url;
+  const dl = typeof gdriveDownloadUrl === 'function' ? gdriveDownloadUrl(url) : url;
+  const isFolder = /\/folders\//i.test(url);
+  const metaText = esc(sub(f.sid).name) + ' · ' + esc(topic(f.tid)) + ' · ☁ Google Drive' + (f.uploadedBy ? ' · Đăng bởi ' + esc(f.uploadedBy) : '');
+  const canDel = !f.shared || (typeof canDeleteShared === 'function' ? canDeleteShared(f) : true);
+  const canEdit = !f.shared || Boolean(typeof currentUser !== 'undefined' && currentUser);
+  const editBtn = canEdit ? btn('Cập nhật phân loại', 'editFile', f.id) : '';
+  const delBtn = canDel ? btn('Xóa tệp', f.shared ? 'delSharedFile' : 'delFile', f.id) : '';
+
+  modal(
+    f.name,
+    '<p>' + metaText + '</p>' +
+    '<div class="file-tools row">' +
+      '<a class="btn primary" href="' + esc(view) + '" target="_blank" rel="noopener noreferrer">↗ Mở trên Google Drive</a>' +
+      (!isFolder ? '<a class="btn" href="' + esc(dl) + '" target="_blank" rel="noopener noreferrer">⬇ Tải xuống</a>' : '') +
+      editBtn + delBtn +
+    '</div>' +
+    '<div class="reader" style="margin-top:10px">' +
+      '<iframe src="' + esc(preview) + '" title="' + esc(f.name) + '" style="width:100%;height:72vh;border:1px solid var(--line);border-radius:12px;background:#fff" allow="autoplay"></iframe>' +
+    '</div>' +
+    '<small class="muted" style="display:block;margin-top:8px">Tệp lưu trên Google Drive nhóm (0 MB Supabase). Nếu khung xem trước bị chặn bởi trình duyệt, bấm <b>↗ Mở trên Google Drive</b>.</small>'
+  );
+  dlg.classList.add('fullscreen-dialog');
+}
+
 function openStoredFile(f) {
   const types={pdf:'application/pdf',png:'image/png',jpeg:'image/jpeg',jpg:'image/jpeg',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
   const encoded=f.data.slice(f.data.indexOf(',')+1);

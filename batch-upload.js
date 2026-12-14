@@ -77,6 +77,7 @@ function autoMatchExistingFile(filename, sid = '') {
 
 function computeFinalFileName(it) {
   const displayTitle = (it.title || '').trim().normalize('NFC');
+  if (it.driveUrl) return displayTitle || 'Tài liệu Google Drive';
   if (!displayTitle) return it.file.name.normalize('NFC');
   return displayTitle.toLowerCase().endsWith('.' + it.ext) ? displayTitle : (displayTitle + '.' + it.ext);
 }
@@ -105,15 +106,30 @@ function openBatchUploadModal(preset = {}) {
   let queue = []; // [{ uid, file, ext, title, sid, tid, nid, category, docCode, tags, manualCode, mode, replaceId }]
   let uploading = false;
 
+  const gdriveReady = typeof isGDriveConfigured === 'function' && isGDriveConfigured();
+  const driveBannerHtml = gdriveReady
+    ? '<div class="spread row" style="padding:10px 14px;border-radius:12px;background:var(--pale);margin-bottom:10px"><span class="sync-pill">● Đang lưu tự động lên Google Drive nhóm (0 MB Supabase)</span><button type="button" class="chip" id="batchGDriveCfgBtn">⚙ Cấu hình Drive</button></div>'
+    : '<div class="spread row" style="padding:10px 14px;border-radius:12px;background:var(--pale);margin-bottom:10px"><small class="muted">💡 Bật <b>Google Drive nhóm</b> để kéo thả tệp tự đẩy thẳng sang Drive (không tốn 1 GB Supabase), hoặc dán link Drive trực tiếp bên dưới.</small><button type="button" class="chip primary" id="batchGDriveCfgBtn">⚙ Gắn Google Drive</button></div>';
+
   modal(
-    'Tải lên nhiều tài liệu & phân loại từng tệp',
+    'Tải lên tài liệu & phân loại từng tệp',
     '<div class="batch-wrap">' +
+      driveBannerHtml +
       '<div class="batch-drop" id="batchDropZone">' +
-        '<div class="batch-drop-title">⬆ Kéo thả nhiều tệp vào đây, hoặc chọn tệp / cả thư mục</div>' +
+        '<div class="batch-drop-title">' + (gdriveReady ? '⬆ Kéo thả tệp để tự đẩy lên Google Drive nhóm, hoặc dán link Drive' : '⬆ Kéo thả nhiều tệp vào đây, chọn thư mục, hoặc dán link Google Drive') + '</div>' +
         '<small class="muted">Hỗ trợ PDF, Word (.docx), Slide (.pptx), Ảnh (PNG/JPG) · Đăng bởi: <b>' + esc(getMemberName()) + '</b></small>' +
-        '<div class="row" style="justify-content:center;margin-top:10px">' +
+        '<div class="row" style="justify-content:center;margin-top:10px;flex-wrap:wrap">' +
           '<button type="button" class="primary" id="batchPickFiles">+ Chọn nhiều tệp</button>' +
           '<button type="button" id="batchPickFolder">📁 Chọn cả thư mục</button>' +
+          '<button type="button" id="batchToggleDriveLink">🔗 + Thêm link Google Drive</button>' +
+        '</div>' +
+        '<div id="batchDriveLinkBox" hidden style="margin-top:12px;text-align:left">' +
+          '<label style="margin-bottom:4px">Dán 1 hoặc nhiều link Google Drive (mỗi dòng 1 link, hoặc dạng <code>Tên tài liệu | https://drive.google.com/...</code>)</label>' +
+          '<textarea id="batchDriveLinksInput" rows="3" placeholder="Bài giảng Ung thư gan | https://drive.google.com/file/d/...\nhttps://drive.google.com/file/d/..."></textarea>' +
+          '<div class="row" style="margin-top:6px;justify-content:flex-end">' +
+            '<button type="button" class="chip" id="batchCancelDriveLinks">Đóng</button>' +
+            '<button type="button" class="primary" id="batchAddDriveLinksBtn">+ Thêm vào hàng chờ</button>' +
+          '</div>' +
         '</div>' +
         '<input hidden style="display:none" type="file" id="batchFilesInput" multiple accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg">' +
         '<input hidden style="display:none" type="file" id="batchFolderInput" webkitdirectory directory multiple>' +
@@ -201,6 +217,61 @@ function openBatchUploadModal(preset = {}) {
     renderQueue();
   }
 
+  function addDriveLinksToQueue(rawText) {
+    const lines = String(rawText || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    let added = 0;
+    for (const line of lines) {
+      let title = '';
+      let url = '';
+      if (line.includes('|')) {
+        const parts = line.split('|');
+        title = parts[0].trim();
+        url = parts.slice(1).join('|').trim();
+      } else {
+        const urlM = line.match(/https?:\/\/\S+/i);
+        if (!urlM) continue;
+        url = urlM[0].trim();
+        title = line.replace(url, '').replace(/^[-–—:,\s]+|[-–—:,\s]+$/g, '').trim();
+      }
+      if (!url || !/^https?:\/\//i.test(url)) continue;
+      if (queue.some(q => q.driveUrl === url)) continue;
+      const driveId = typeof extractGDriveId === 'function' ? extractGDriveId(url) : '';
+      const cleanUrl = typeof gdriveViewUrl === 'function' && driveId ? gdriveViewUrl(url) : url;
+      const baseTitle = (title || ('Tài liệu Google Drive ' + (driveId ? driveId.slice(0, 6) : (queue.length + 1)))).normalize('NFC');
+      const ext = typeof guessExtFromDriveUrl === 'function' ? guessExtFromDriveUrl(cleanUrl, baseTitle) : 'pdf';
+      const matched = defaultNid
+        ? { sid: defaultSid, tid: defaultTid, nid: defaultNid }
+        : autoMatchLessonForFile(baseTitle, defaultSid);
+      const initCat = 'Bộ môn';
+      const initCode = suggestDocCode(matched.sid, matched.nid, initCat);
+      queue.push({
+        uid: 'bq-' + uid(),
+        file: null,
+        driveUrl: cleanUrl,
+        driveId,
+        ext,
+        title: baseTitle,
+        sid: matched.sid,
+        tid: matched.tid,
+        nid: matched.nid,
+        category: initCat,
+        docCode: initCode,
+        tags: '',
+        manualCode: false,
+        mode: 'new',
+        replaceId: ''
+      });
+      added++;
+    }
+    if (added) {
+      toast('Đã thêm ' + added + ' link Google Drive vào hàng chờ!');
+      renderQueue();
+    } else {
+      toast('Không tìm thấy link hợp lệ (bắt đầu bằng https://drive.google.com/...).');
+    }
+    return added;
+  }
+
   function renderQueue() {
     summaryBar.hidden = queue.length === 0;
     const matchedCount = queue.filter(it => it.nid).length;
@@ -244,8 +315,8 @@ function openBatchUploadModal(preset = {}) {
       return '<article class="batch-card" data-bidx="' + idx + '">' +
         '<div class="spread row batch-card-head">' +
           '<div class="row">' +
-            '<span class="batch-ext">' + esc(it.ext.toUpperCase()) + '</span>' +
-            '<div><b>' + esc(it.file.name.normalize('NFC')) + '</b><small class="muted" style="display:block">' + formatFileSize(it.file.size) + '</small></div>' +
+            '<span class="batch-ext">' + esc(it.driveUrl ? 'DRIVE' : it.ext.toUpperCase()) + '</span>' +
+            '<div><b>' + esc(it.driveUrl ? it.title : it.file.name.normalize('NFC')) + '</b><small class="muted" style="display:block">' + (it.driveUrl ? ('🔗 Link Google Drive · ' + esc(it.driveUrl.slice(0, 56)) + (it.driveUrl.length > 56 ? '…' : '')) : (formatFileSize(it.file.size) + (gdriveReady ? ' · ☁ Đẩy sang Google Drive' : ''))) + '</small></div>' +
           '</div>' +
           '<div class="row">' +
             statusBadge +
@@ -439,7 +510,34 @@ function openBatchUploadModal(preset = {}) {
     }
   });
 
-  // Pickers & Drag-and-Drop
+  // Pickers, Drive Link Box & Drag-and-Drop
+  const gdCfgBtn = dlg.querySelector('#batchGDriveCfgBtn');
+  if (gdCfgBtn && typeof gdriveConfigForm === 'function') {
+    gdCfgBtn.onclick = () => gdriveConfigForm();
+  }
+  const driveLinkBox = dlg.querySelector('#batchDriveLinkBox');
+  const driveLinksInp = dlg.querySelector('#batchDriveLinksInput');
+  const toggleDriveBtn = dlg.querySelector('#batchToggleDriveLink');
+  if (toggleDriveBtn && driveLinkBox) {
+    toggleDriveBtn.onclick = () => {
+      driveLinkBox.hidden = !driveLinkBox.hidden;
+      if (!driveLinkBox.hidden) driveLinksInp?.focus();
+    };
+  }
+  const cancelDriveBtn = dlg.querySelector('#batchCancelDriveLinks');
+  if (cancelDriveBtn && driveLinkBox) {
+    cancelDriveBtn.onclick = () => { driveLinkBox.hidden = true; };
+  }
+  const addDriveBtn = dlg.querySelector('#batchAddDriveLinksBtn');
+  if (addDriveBtn && driveLinksInp) {
+    addDriveBtn.onclick = () => {
+      if (addDriveLinksToQueue(driveLinksInp.value) > 0) {
+        driveLinksInp.value = '';
+        if (driveLinkBox) driveLinkBox.hidden = true;
+      }
+    };
+  }
+
   dlg.querySelector('#batchPickFiles').onclick = () => filesInput.click();
   dlg.querySelector('#batchPickFolder').onclick = () => folderInput.click();
   filesInput.onchange = e => { addFilesToQueue(e.target.files); e.target.value = ''; };
@@ -503,7 +601,32 @@ function openBatchUploadModal(preset = {}) {
       const finalKind = it.category || BATCH_KIND_BY_EXT[it.ext] || 'Tài liệu tham khảo';
       const isUpdate = it.mode === 'update' && Boolean(it.replaceId);
 
-      progressBox.innerHTML = '<b>' + (isUpdate ? 'Đang cập nhật ' : 'Đang tải lên ') + (i + 1) + '/' + queue.length + ':</b> ' + esc(finalName) + progress(Math.round((i + 1) * 100 / queue.length));
+      const useGDrive = typeof isGDriveConfigured === 'function' && isGDriveConfigured();
+      const subName = S.subjects.find(s => s.id === it.sid)?.name || '';
+      const uploadTargetLabel = it.driveUrl ? 'Đang lưu link Drive ' : (useGDrive ? 'Đang đẩy lên Google Drive ' : (isUpdate ? 'Đang cập nhật ' : 'Đang tải lên '));
+      progressBox.innerHTML = '<b>' + uploadTargetLabel + (i + 1) + '/' + queue.length + ':</b> ' + esc(finalName) + progress(Math.round((i + 1) * 100 / queue.length));
+
+      async function resolveStoragePayload(prefix) {
+        if (it.driveUrl) {
+          const did = it.driveId || (typeof extractGDriveId === 'function' ? extractGDriveId(it.driveUrl) : '');
+          return {
+            storagePath: did ? ('gdrive:' + did) : ('gdrive-link:' + uid()),
+            publicUrl: it.driveUrl,
+            size: 0
+          };
+        }
+        if (useGDrive && typeof uploadFileToGDrive === 'function') {
+          return await uploadFileToGDrive(it.file, finalName, subName);
+        }
+        const path = currentUser.id + '/' + prefix + '-' + uid() + '.' + it.ext;
+        const { error: upErr } = await client.storage.from(cfg.bucket).upload(path, it.file, {
+          contentType: it.file.type || 'application/octet-stream',
+          upsert: false
+        });
+        if (upErr) throw upErr;
+        const { data: pub } = client.storage.from(cfg.bucket).getPublicUrl(path);
+        return { storagePath: path, publicUrl: pub.publicUrl, size: it.file.size };
+      }
 
       try {
         if (isUpdate) {
@@ -511,19 +634,13 @@ function openBatchUploadModal(preset = {}) {
           const oldLocalIdx = S.files.findIndex(x => x.id === it.replaceId);
 
           if (oldShared && client && currentUser) {
-            const newPath = currentUser.id + '/upd-' + uid() + '.' + it.ext;
-            const { error: upErr } = await client.storage.from(cfg.bucket).upload(newPath, it.file, {
-              contentType: it.file.type || 'application/octet-stream',
-              upsert: false
-            });
-            if (upErr) throw upErr;
-            const { data: pub } = client.storage.from(cfg.bucket).getPublicUrl(newPath);
+            const uploaded = await resolveStoragePayload('upd');
             const patch = {
               name: finalName,
-              storage_path: newPath,
-              public_url: pub.publicUrl,
+              storage_path: uploaded.storagePath,
+              public_url: uploaded.publicUrl,
               doc_code: cleanCode,
-              size: it.file.size,
+              size: uploaded.size,
               sid: it.sid,
               tid: it.tid || '',
               nid: it.nid || '',
@@ -542,9 +659,13 @@ function openBatchUploadModal(preset = {}) {
             }
             if (dbErr) throw dbErr;
 
-            // Xóa tệp cũ trên Storage (nếu cùng chủ sở hữu), bỏ qua lỗi nếu khác chủ sở hữu
-            if (oldShared.storagePath && oldShared.storagePath !== newPath) {
-              try { await client.storage.from(cfg.bucket).remove([oldShared.storagePath]); } catch {}
+            // Xóa tệp cũ trên Drive hoặc Storage (nếu cùng chủ sở hữu), bỏ qua lỗi nếu khác chủ sở hữu
+            if (oldShared.storagePath && oldShared.storagePath !== uploaded.storagePath) {
+              if (oldShared.storagePath.startsWith('gdrive:')) {
+                if (typeof deleteGDriveFile === 'function') await deleteGDriveFile(oldShared.storagePath);
+              } else {
+                try { await client.storage.from(cfg.bucket).remove([oldShared.storagePath]); } catch {}
+              }
             }
 
             const mapped = mapSbRow(dbRow || { ...oldShared, ...patch });
@@ -554,16 +675,34 @@ function openBatchUploadModal(preset = {}) {
             sharedOnline = true;
             okUpd++;
           } else if (oldLocalIdx >= 0) {
-            const localObj = await fileObj(it.file, it.sid, it.tid, it.nid, it.category);
-            S.files[oldLocalIdx] = {
-              ...localObj,
-              id: S.files[oldLocalIdx].id,
-              name: finalName,
-              docCode: cleanCode,
-              tags: mergedTags,
-              uploadedBy: who,
-              updated: today()
-            };
+            if (it.driveUrl) {
+              S.files[oldLocalIdx] = {
+                ...S.files[oldLocalIdx],
+                name: finalName,
+                publicUrl: it.driveUrl,
+                storagePath: it.driveId ? ('gdrive:' + it.driveId) : 'gdrive-link',
+                sid: it.sid,
+                tid: it.tid || '',
+                nid: it.nid || '',
+                kind: finalKind,
+                ext: it.ext,
+                docCode: cleanCode,
+                tags: mergedTags,
+                uploadedBy: who,
+                updated: today()
+              };
+            } else {
+              const localObj = await fileObj(it.file, it.sid, it.tid, it.nid, it.category);
+              S.files[oldLocalIdx] = {
+                ...localObj,
+                id: S.files[oldLocalIdx].id,
+                name: finalName,
+                docCode: cleanCode,
+                tags: mergedTags,
+                uploadedBy: who,
+                updated: today()
+              };
+            }
             okUpd++;
           } else {
             throw new Error('Không tìm thấy tài liệu cũ để thay thế');
@@ -571,22 +710,16 @@ function openBatchUploadModal(preset = {}) {
         } else {
           if (client && currentUser) {
             const fileId = 'shared-' + uid();
-            const storagePath = currentUser.id + '/' + fileId + '.' + it.ext;
-            const { error: upErr } = await client.storage.from(cfg.bucket).upload(storagePath, it.file, {
-              contentType: it.file.type || 'application/octet-stream',
-              upsert: false
-            });
-            if (upErr) throw upErr;
-            const { data: pub } = client.storage.from(cfg.bucket).getPublicUrl(storagePath);
+            const uploaded = await resolveStoragePayload(fileId);
             const fullRow = {
               id: fileId,
               user_id: currentUser.id,
               name: finalName,
-              storage_path: storagePath,
-              public_url: pub.publicUrl,
+              storage_path: uploaded.storagePath,
+              public_url: uploaded.publicUrl,
               cover_url: '',
               doc_code: cleanCode,
-              size: it.file.size,
+              size: uploaded.size,
               sid: it.sid,
               tid: it.tid || '',
               nid: it.nid || '',
@@ -608,8 +741,26 @@ function openBatchUploadModal(preset = {}) {
             if (!sharedFiles.some(x => x.id === mapped.id)) sharedFiles.unshift(mapped);
             sharedOnline = true;
           } else {
-            const localObj = await fileObj(it.file, it.sid, it.tid, it.nid, it.category);
-            S.files.push({ ...localObj, name: finalName, docCode: cleanCode, tags: mergedTags, uploadedBy: who });
+            if (it.driveUrl) {
+              S.files.push({
+                id: uid(),
+                name: finalName,
+                publicUrl: it.driveUrl,
+                storagePath: it.driveId ? ('gdrive:' + it.driveId) : 'gdrive-link',
+                sid: it.sid,
+                tid: it.tid || '',
+                nid: it.nid || '',
+                kind: finalKind,
+                ext: it.ext,
+                docCode: cleanCode,
+                tags: mergedTags,
+                uploadedBy: who,
+                updated: today()
+              });
+            } else {
+              const localObj = await fileObj(it.file, it.sid, it.tid, it.nid, it.category);
+              S.files.push({ ...localObj, name: finalName, docCode: cleanCode, tags: mergedTags, uploadedBy: who });
+            }
           }
           okNew++;
         }
