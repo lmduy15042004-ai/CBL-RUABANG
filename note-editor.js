@@ -903,7 +903,6 @@ function openNotionNoteEditor(n = {}) {
           '<div class="nb-drop-overlay" id="nbDropOverlay">🖼 Thả hình ảnh vào đây để chèn ngay vào bài soạn</div>' +
           '<div class="nb-page">' +
             '<input type="text" class="nb-title-input" id="nbTitleInput" value="' + esc(state.name) + '" placeholder="Tiêu đề bài soạn (vd: Ung thư gan nguyên phát)…">' +
-            '<div class="nb-attach-strip" id="nbAttachStrip"></div>' +
             '<input hidden style="display:none" type="file" id="nbAttachFilePicker" multiple accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg">' +
             '<div class="nb-blocks" id="nbBlocks"></div>' +
             '<div class="nb-add-bottom">' +
@@ -951,7 +950,6 @@ function openNotionNoteEditor(n = {}) {
   const canvasWrap = dlg.querySelector('#nbCanvasWrap');
   const dropOverlay = dlg.querySelector('#nbDropOverlay');
   const titleInput = dlg.querySelector('#nbTitleInput');
-  const attachStrip = dlg.querySelector('#nbAttachStrip');
   const attachFilePicker = dlg.querySelector('#nbAttachFilePicker');
   const blocksEl = dlg.querySelector('#nbBlocks');
   const slashMenu = dlg.querySelector('#nbSlashMenu');
@@ -999,6 +997,7 @@ function openNotionNoteEditor(n = {}) {
   }
 
   function renderAttachStrip() {
+    const attachStrip = sidebarEl?.querySelector('#nbAttachStrip');
     if (!attachStrip) return;
     const attached = typeof filesForNote === 'function' ? filesForNote(state.id) : [];
     const chipsHtml = attached.length
@@ -1008,20 +1007,18 @@ function openNotionNoteEditor(n = {}) {
       : '<small class="muted">Chưa có tài liệu đính kèm</small>';
     const linkFormHtml = attachLinkOpen
       ? '<div class="nb-attach-link-form">' +
-          '<input type="url" id="nbAttachLinkUrl" placeholder="Dán link Google Drive hoặc URL tài liệu (https://…)">' +
+          '<input type="url" id="nbAttachLinkUrl" placeholder="Dán link Google Drive / URL (https://…)">' +
           '<input type="text" id="nbAttachLinkName" placeholder="Tên hiển thị (tùy chọn)">' +
-          '<button type="button" class="primary" id="nbAttachLinkSave">Gắn link</button>' +
-          '<button type="button" class="chip" id="nbAttachLinkCancel">Hủy</button>' +
+          '<div class="row" style="gap:6px"><button type="button" class="primary" id="nbAttachLinkSave">Gắn link</button>' +
+          '<button type="button" class="chip" id="nbAttachLinkCancel">Hủy</button></div>' +
         '</div>'
       : '';
     attachStrip.innerHTML =
-      '<div class="nb-attach-row">' +
-        '<span class="nb-attach-lbl">📎 Tài liệu đính kèm (' + attached.length + '):</span>' +
-        '<div class="nb-attach-chips">' + chipsHtml + '</div>' +
-        '<div class="nb-attach-actions">' +
-          '<button type="button" class="chip" id="nbAttachLinkToggle">🔗 + Link tài liệu</button>' +
-          '<button type="button" class="chip" id="nbAttachUploadBtn">⬆ Tải tệp lên</button>' +
-        '</div>' +
+      '<div class="nb-attach-head"><h4>📎 Tài liệu đính kèm (' + attached.length + ')</h4></div>' +
+      '<div class="nb-attach-chips">' + chipsHtml + '</div>' +
+      '<div class="nb-attach-actions">' +
+        '<button type="button" class="chip" id="nbAttachLinkToggle">🔗 + Link tài liệu</button>' +
+        '<button type="button" class="chip" id="nbAttachUploadBtn">⬆ Tải tệp lên</button>' +
       '</div>' +
       linkFormHtml;
 
@@ -1066,9 +1063,11 @@ function openNotionNoteEditor(n = {}) {
             kind,
             ext
           });
+          if (typeof syncSharedFiles === 'function') await syncSharedFiles(true);
           attachLinkOpen = false;
           renderAttachStrip();
-          toast('Đã gắn link tài liệu vào bài!');
+          setSyncPill('● Đã gắn & đồng bộ tài liệu · ' + getMemberName(), true);
+          toast('Đã gắn link và đồng bộ tài liệu cho cả nhóm!');
         } catch (err) {
           toast('Lỗi gắn link: ' + (err?.message || 'thử lại sau'));
           linkSave.disabled = false;
@@ -1135,9 +1134,10 @@ function openNotionNoteEditor(n = {}) {
             });
           }
         }
+        if (typeof syncSharedFiles === 'function') await syncSharedFiles(true);
         renderAttachStrip();
-        setSyncPill('● Đã gắn ' + files.length + ' tài liệu vào bài', true);
-        toast('Đã đính kèm ' + files.length + ' tài liệu vào bài!');
+        setSyncPill('● Đã gắn & đồng bộ ' + files.length + ' tài liệu', true);
+        toast('Đã đính kèm & đồng bộ ' + files.length + ' tài liệu vào bài!');
       } catch (err) {
         toast('Lỗi tải tài liệu: ' + (err?.message || 'thử lại sau'));
         setSyncPill('○ Lỗi tải tài liệu', false);
@@ -1276,7 +1276,8 @@ function openNotionNoteEditor(n = {}) {
         '<label>Môn học<select id="nbSidSel">' + opts(pairs(S.subjects), state.sid) + '</select></label>' +
         '<label>Chủ đề<select id="nbTidSel">' + tidOptsHtml + '</select></label>' +
         '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
-      '</div>';
+      '</div>' +
+      '<div class="nb-side-sec nb-attach-strip" id="nbAttachStrip"></div>';
 
     sidebarEl.querySelector('#nbSidSel').onchange = e => {
       state.sid = e.target.value;
@@ -1307,6 +1308,7 @@ function openNotionNoteEditor(n = {}) {
         }
       };
     });
+    renderAttachStrip();
   }
 
   function renderBlockInner(b, idx) {
@@ -1920,7 +1922,9 @@ function openNotionNoteEditor(n = {}) {
   };
   dlg.querySelector('#nbSyncNowBtn').onclick = async () => {
     await saveAndSync(true);
+    if (typeof syncSharedFiles === 'function') await syncSharedFiles(true);
     await syncSharedNotes(false);
+    renderAttachStrip();
   };
   dlg.querySelector('#nbSaveCloseBtn').onclick = async () => {
     clearTimeout(autoSaveTimer);
