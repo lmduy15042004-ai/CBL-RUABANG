@@ -1813,12 +1813,6 @@ function renderQuizListScreen() {
       }).join('') + '</div>'
     : '<div class="card">' + empty('Chưa có bộ đề trắc nghiệm nào. Bấm “+ Tạo bộ đề ôn tập” để tải file Word 4 cột hoặc PDF lên — hệ thống sẽ tự tạo giao diện cho cả nhóm cùng làm!') + '</div>';
 
-  const queue = due();
-  const activeFlash = note(reviewId);
-  const flashHtml = section('Ôn tập bài soạn đến hạn · ' + queue.length) +
-    (activeFlash ? '<article class="card"><span class="badge">' + esc(sub(activeFlash.sid).name) + '</span><h2>' + esc(activeFlash.name) + '</h2><p>Hãy trình bày các ý chính của bài bằng lời của bạn.</p>' + (showAnswer ? '<div class="notecontent section">' + clean(activeFlash.body) + '</div><div class="filters">' + ['Chưa nhớ', 'Khó', 'Tốt', 'Rất tốt'].map((x, i) => btn(x, 'rate', i)).join('') + '</div>' : btn('Xem bài soạn', 'answer', '', 'primary')) + '</article>' : '') +
-    '<div class="card">' + (queue.map(n => btn('<span><b>' + esc(n.name) + '</b><small>' + esc(sub(n.sid).name) + ' · ' + fmt(n.due) + '</small></span>', 'reviewOne', n.id, 'agendaRow')).join('') || empty('Bạn đã hoàn thành các bài đến hạn.')) + '</div>';
-
   return head(
     'Trung tâm ôn tập',
     'Tải file Markdown (.md chuẩn MarkItDown), Word bảng 4 cột hoặc PDF — tự động tách câu hỏi, chuẩn hóa chú thích & đồng bộ nhóm.',
@@ -1827,8 +1821,7 @@ function renderQuizListScreen() {
   '<div class="card" style="padding:14px 18px;margin-bottom:16px"><div class="spread row"><span class="sync-pill ' + ((configured && currentUser) ? '' : 'off') + '">' + syncLabel + '</span>' +
     '<div class="filters" style="margin:0">' + [['', 'Tất cả môn'], ...pairs(S.subjects)].map(([id, t]) => btn(esc(t), 'quizSubFilter', id, 'chip ' + (quizState.subFilter === id ? 'on' : ''))).join('') + '</div>' +
   '</div></div>' +
-  cardsHtml +
-  flashHtml;
+  cardsHtml;
 }
 
 // --- Screen 2: Quiz Taking View (Matching Approved Mockup 2 + Embedded Stem Images) ---
