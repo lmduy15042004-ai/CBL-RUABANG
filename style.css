@@ -499,27 +499,14 @@ body.auth-locked>header,body.auth-locked>nav,body.auth-locked>main{display:none!
 .nb-block.is-multi-sel{background:rgba(28,89,201,.14)!important;border-color:rgba(28,89,201,.32)!important;border-radius:8px}
 body.dark .nb-block.is-multi-sel{background:rgba(59,130,246,.24)!important;border-color:rgba(96,165,250,.45)!important}
 
-/* === v1.8.0 Unified Library (Toggles, Chapter Files, Notion Due Review) === */
-.lib-due-card{border-color:rgba(28,89,201,.24);background:linear-gradient(180deg,rgba(28,89,201,.045),var(--surface) 72px)}
-body.dark .lib-due-card{background:linear-gradient(180deg,rgba(59,130,246,.12),var(--surface) 72px)}
-.lib-due-active{margin-top:12px;padding:16px 18px;border-radius:14px;border:1px solid var(--line);background:var(--surface);box-shadow:0 4px 18px rgba(15,23,42,.05)}
-.lib-due-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}
-.lib-due-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);flex-wrap:wrap;transition:border-color .15s,background .15s}
-.lib-due-row:hover{border-color:rgba(28,89,201,.36);background:rgba(28,89,201,.03)}
-.lib-due-row.is-active{border-color:var(--primary);background:rgba(28,89,201,.06)}
-.lib-notion-review{margin-top:12px;padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);max-height:68vh;overflow-y:auto;line-height:1.68}
+/* === v1.8.1 Unified Library (Original Layout + Toggles + Chapter Files + Notion Due Review) === */
+.lib-due-active{margin-bottom:14px;padding:16px 18px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
+.lib-notion-review{margin-top:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);max-height:68vh;overflow-y:auto;line-height:1.68}
 .lib-notion-review img{max-width:100%;height:auto;border-radius:10px}
-.lib-toggle-btn{display:inline-flex;align-items:center;gap:8px;background:transparent;border:none;padding:4px 6px;margin:-4px -6px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;text-align:left;transition:background .15s}
+.lib-toggle-btn{display:inline-flex;align-items:center;gap:8px;background:transparent;border:none;padding:3px 6px;margin:-3px -6px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;text-align:left;transition:background .15s}
 .lib-toggle-btn:hover{background:rgba(15,23,42,.05)}
 body.dark .lib-toggle-btn:hover{background:rgba(255,255,255,.07)}
-.lib-toggle-caret{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;background:rgba(28,89,201,.1);color:var(--primary);font-size:11px;font-weight:700;flex-shrink:0;transition:transform .15s}
-.lib-sub-card{border-radius:16px;border:1px solid var(--line);background:var(--surface);margin-bottom:12px;overflow:hidden}
-.lib-sub-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;flex-wrap:wrap;background:rgba(15,23,42,.018)}
-body.dark .lib-sub-head{background:rgba(255,255,255,.025)}
-.lib-sub-body{padding:10px 14px 14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
-.lib-chap-card{border-radius:13px;border:1px solid var(--line);background:var(--bg);overflow:hidden}
-.lib-chap-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;flex-wrap:wrap}
-.lib-chap-files{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px;border-top:1px dashed var(--line);background:rgba(28,89,201,.035)}
-.lib-chap-file-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(28,89,201,.24);background:var(--surface);font-size:12.5px;color:var(--ink);cursor:pointer;max-width:100%;transition:border-color .15s,transform .12s}
-.lib-chap-file-chip:hover{border-color:var(--primary);transform:translateY(-1px)}
-.lib-chap-lessons{padding:8px 12px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--surface)}
+.lib-toggle-caret{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;background:rgba(28,89,201,.09);color:var(--primary);font-size:11px;font-weight:700;flex-shrink:0}
+.lib-chap-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.lib-chap-file-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(28,89,201,.24);background:var(--surface);font-size:12.5px;color:var(--ink);cursor:pointer;max-width:100%;transition:border-color .15s}
+.lib-chap-file-chip:hover{border-color:var(--primary)}
