@@ -1018,10 +1018,44 @@ function openNotionNoteEditor(n = {}) {
     autoSaveTimer = setTimeout(() => { saveAndSync(true); }, 1400);
   }
 
+  function getTopicGroupsForSub(sid) {
+    const groupTopics = S.topics.filter(t => t.sid === sid && !String(t.id).includes('-topic-lesson-') && !String(t.id).startsWith('topic-note-'));
+    const groupNames = new Set(groupTopics.map(t => normalize(t.name)));
+    const lessonTopics = [];
+    const seen = new Set();
+    const m = String(sid || '').match(/^bsnt26-(.+)$/);
+    if (m && typeof syllabi !== 'undefined') {
+      const bk = syllabi.find(b => b.key === m[1]);
+      if (bk && Array.isArray(bk.lessons)) {
+        bk.lessons.forEach((ls, i) => {
+          const nm = String(ls.name || '').trim();
+          const k = normalize(nm);
+          if (nm && !seen.has(k)) {
+            seen.add(k);
+            lessonTopics.push({ id: sid + '-topic-lesson-' + (i + 1), name: nm });
+          }
+        });
+      }
+    }
+    S.notes.filter(x => x.sid === sid && x.name).forEach(x => {
+      const nm = String(x.name || '').trim();
+      const k = normalize(nm);
+      if (nm && !seen.has(k) && !groupNames.has(k)) {
+        seen.add(k);
+        lessonTopics.push({ id: 'topic-note-' + x.id, name: nm });
+      }
+    });
+    return { groupTopics, lessonTopics };
+  }
+
   function renderSidebar() {
     workspaceEl.classList.toggle('no-sidebar', !sidebarOpen);
     const st = getNoteStats(state.blocks);
-    const topicsForSub = S.topics.filter(t => t.sid === state.sid);
+    const { groupTopics, lessonTopics } = getTopicGroupsForSub(state.sid);
+    const tidOptsHtml =
+      '<option value=""' + (!state.tid ? ' selected' : '') + '>Không chọn</option>' +
+      (groupTopics.length ? '<optgroup label="Nhóm / Chương">' + opts(pairs(groupTopics), state.tid) + '</optgroup>' : '') +
+      (lessonTopics.length ? '<optgroup label="Chủ đề theo tên bài (' + lessonTopics.length + ' bài)">' + opts(pairs(lessonTopics), state.tid) + '</optgroup>' : '');
     const pct = st.todos ? Math.round(st.todosDone * 100 / st.todos) : 0;
 
     sidebarEl.innerHTML =
@@ -1048,7 +1082,7 @@ function openNotionNoteEditor(n = {}) {
       '<div class="nb-side-sec">' +
         '<h4>Phân loại bài</h4>' +
         '<label>Môn học<select id="nbSidSel">' + opts(pairs(S.subjects), state.sid) + '</select></label>' +
-        '<label>Chủ đề<select id="nbTidSel">' + opts([['', 'Không chọn'], ...pairs(topicsForSub)], state.tid) + '</select></label>' +
+        '<label>Chủ đề<select id="nbTidSel">' + tidOptsHtml + '</select></label>' +
         '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
       '</div>';
 
@@ -1059,7 +1093,12 @@ function openNotionNoteEditor(n = {}) {
       scheduleAutoSave();
     };
     sidebarEl.querySelector('#nbTidSel').onchange = e => {
-      state.tid = e.target.value;
+      const val = e.target.value;
+      state.tid = val;
+      if (val && !S.topics.some(t => t.id === val)) {
+        const lbl = e.target.selectedOptions?.[0]?.textContent?.trim();
+        if (lbl) S.topics.push({ id: val, sid: state.sid, name: lbl });
+      }
       scheduleAutoSave();
     };
     sidebarEl.querySelector('#nbTagsInp').oninput = e => {
