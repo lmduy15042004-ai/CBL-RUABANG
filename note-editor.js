@@ -1338,6 +1338,62 @@ function openNotionNoteEditor(n = {}) {
   }
 
   let slashSelIdx = 0;
+  let multiSel = null; // { anchor: number, focus: number } | null
+  let dragSelectAnchor = -1;
+
+  function getMultiSelRange() {
+    if (!multiSel) return null;
+    const a = Math.max(0, Math.min(state.blocks.length - 1, multiSel.anchor));
+    const b = Math.max(0, Math.min(state.blocks.length - 1, multiSel.focus));
+    return { start: Math.min(a, b), end: Math.max(a, b) };
+  }
+  function syncMultiSelClasses() {
+    const rng = getMultiSelRange();
+    blocksEl.querySelectorAll('.nb-block').forEach((el, i) => {
+      el.classList.toggle('is-multi-sel', Boolean(rng && i >= rng.start && i <= rng.end));
+    });
+  }
+  function clearMultiSel() {
+    if (!multiSel) return;
+    multiSel = null;
+    syncMultiSelClasses();
+  }
+  function setMultiSel(anchorIdx, focusIdx) {
+    multiSel = { anchor: anchorIdx, focus: focusIdx };
+    syncMultiSelClasses();
+  }
+  function getSelectedBlocksPlainAndHtml() {
+    const rng = getMultiSelRange();
+    if (!rng) return { text: '', html: '' };
+    const slice = state.blocks.slice(rng.start, rng.end + 1);
+    const html = blocksToHtml(slice);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const text = slice.map(b => {
+      if (b.type === 'math') return b.formula || '';
+      if (b.type === 'divider') return '---';
+      if (b.type === 'table') return (b.rows || []).map(r => r.map(c => String(c).replace(/<[^>]+>/g, '')).join('\t')).join('\n');
+      const d = document.createElement('div');
+      d.innerHTML = b.html || '';
+      const body = b.bodyHtml ? ('\n' + b.bodyHtml.replace(/<[^>]+>/g, '')) : '';
+      return (d.textContent || '') + body;
+    }).join('\n');
+    return { text, html };
+  }
+  function deleteMultiSelectedBlocks(replaceChar = '') {
+    const rng = getMultiSelRange();
+    if (!rng) return false;
+    pushUndoSnapshot();
+    const count = rng.end - rng.start + 1;
+    const rep = nbDefaultBlock('p', { html: replaceChar ? esc(replaceChar) : '' });
+    state.blocks.splice(rng.start, count, rep);
+    activeBlockId = rep.id;
+    multiSel = null;
+    renderBlocks(rng.start, replaceChar ? 'end' : 'start');
+    scheduleSidebarRefresh();
+    scheduleAutoSave();
+    return true;
+  }
   const undoStack = [];
   const redoStack = [];
   let lastSnapJson = JSON.stringify(state.blocks);
@@ -1391,6 +1447,25 @@ function openNotionNoteEditor(n = {}) {
     scheduleAutoSave();
   }
   function convertActiveBlockType(newType, toggleBackToP = true) {
+    const rng = getMultiSelRange();
+    if (rng) {
+      pushUndoSnapshot();
+      for (let i = rng.start; i <= rng.end; i++) {
+        const cur = state.blocks[i];
+        if (!cur || ['image', 'cols', 'table', 'divider', 'math'].includes(cur.type)) continue;
+        const nb = nbDefaultBlock(newType);
+        nb.id = cur.id;
+        nb.html = cur.html || '';
+        nb.align = cur.align || 'left';
+        if (cur.level && ['p', 'bullet', 'numbered', 'todo'].includes(newType)) nb.level = cur.level;
+        state.blocks[i] = nb;
+      }
+      renderBlocks();
+      syncMultiSelClasses();
+      scheduleSidebarRefresh();
+      scheduleAutoSave();
+      return;
+    }
     const idx = state.blocks.findIndex(b => b.id === activeBlockId);
     if (idx < 0) return;
     const cur = state.blocks[idx];
@@ -1434,6 +1509,24 @@ function openNotionNoteEditor(n = {}) {
   }
 
   function adjustBlockIndent(delta, preserveOffset = null) {
+    const rng = getMultiSelRange();
+    if (rng) {
+      pushUndoSnapshot();
+      let any = false;
+      for (let i = rng.start; i <= rng.end; i++) {
+        const b = state.blocks[i];
+        if (b && ['p', 'bullet', 'numbered', 'todo'].includes(b.type)) {
+          b.level = Math.max(0, Math.min(3, (Number(b.level) || 0) + delta));
+          any = true;
+        }
+      }
+      if (any) {
+        renderBlocks();
+        syncMultiSelClasses();
+        scheduleAutoSave();
+      }
+      return any;
+    }
     const idx = state.blocks.findIndex(b => b.id === activeBlockId);
     if (idx < 0) return false;
     const b = state.blocks[idx];
@@ -1742,14 +1835,63 @@ function openNotionNoteEditor(n = {}) {
   dlg.addEventListener('close', () => document.removeEventListener('selectionchange', onSelUpdate), { once: true });
   canvasWrap.addEventListener('scroll', () => { if (floatBar) floatBar.hidden = true; }, { passive: true });
 
-  // Global editor keyboard shortcuts: Ctrl+Z / Ctrl+Y / Ctrl+K / Ctrl+] / Ctrl+[
+  // Global editor keyboard shortcuts: Ctrl+A (all blocks), Ctrl+Z / Ctrl+Y / Ctrl+K / Ctrl+] / Ctrl+[, Delete/Backspace on multi-selection
   dlg.addEventListener('keydown', ev => {
+    const activeTag = document.activeElement?.tagName;
+    const isPlainInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+    const rng = getMultiSelRange();
+
+    if (rng && !isPlainInput) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        clearMultiSel();
+        return;
+      }
+      if (ev.key === 'Backspace' || ev.key === 'Delete') {
+        ev.preventDefault();
+        deleteMultiSelectedBlocks();
+        return;
+      }
+      if (ev.key === 'Tab') {
+        ev.preventDefault();
+        adjustBlockIndent(ev.shiftKey ? -1 : 1);
+        return;
+      }
+      if (ev.shiftKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+        ev.preventDefault();
+        const nextFocus = Math.max(0, Math.min(state.blocks.length - 1, multiSel.focus + (ev.key === 'ArrowDown' ? 1 : -1)));
+        setMultiSel(multiSel.anchor, nextFocus);
+        blocksEl.querySelector('[data-nb-idx="' + nextFocus + '"]')?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.length === 1) {
+        ev.preventDefault();
+        deleteMultiSelectedBlocks(ev.key);
+        return;
+      }
+    }
+
     if (!(ev.ctrlKey || ev.metaKey)) return;
     const k = ev.key.toLowerCase();
+    if (k === 'a' && !isPlainInput && blocksEl.contains(document.activeElement || blocksEl)) {
+      const ed = document.activeElement?.closest?.('[data-nb-edit]');
+      const sel = window.getSelection();
+      const edTxt = (ed?.textContent || '').trim();
+      const selTxt = (sel?.toString() || '').trim();
+      // If block has text and isn't already fully selected, 1st Ctrl+A selects block text; 2nd Ctrl+A (or empty block) selects ALL blocks!
+      if (ed && edTxt && selTxt.length < edTxt.length && !rng) {
+        return;
+      }
+      ev.preventDefault();
+      if (sel) sel.removeAllRanges();
+      setMultiSel(0, state.blocks.length - 1);
+      toast('Đã chọn tất cả ' + state.blocks.length + ' khối (Ctrl+C sao chép, Backspace xóa, hoặc bấm H1/H2/B/Tab)');
+      return;
+    }
     if (k === 'z' && !ev.shiftKey) {
-      if (undoStack.length) { ev.preventDefault(); performUndo(); }
+      if (undoStack.length) { ev.preventDefault(); clearMultiSel(); performUndo(); }
     } else if (k === 'y' || (k === 'z' && ev.shiftKey)) {
-      if (redoStack.length) { ev.preventDefault(); performRedo(); }
+      if (redoStack.length) { ev.preventDefault(); clearMultiSel(); performRedo(); }
     } else if (k === 'k') {
       ev.preventDefault();
       applyInlineFormat('link');
@@ -1759,6 +1901,60 @@ function openNotionNoteEditor(n = {}) {
     } else if (ev.key === '[') {
       ev.preventDefault();
       adjustBlockIndent(-1);
+    }
+  });
+
+  // Mouse drag across multiple blocks & Clipboard copy/cut for multi-selected blocks
+  blocksEl.addEventListener('mousedown', ev => {
+    if (ev.button !== 0 || ev.target.closest('.nb-drag, .nb-btools, .nb-gbtn, button, input, select')) return;
+    const blk = ev.target.closest('.nb-block');
+    if (!blk) return;
+    const idx = Number(blk.dataset.nbIdx);
+    if (ev.shiftKey) {
+      const anchor = Math.max(0, state.blocks.findIndex(b => b.id === activeBlockId));
+      if (idx !== anchor) {
+        ev.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        setMultiSel(anchor, idx);
+        return;
+      }
+    }
+    clearMultiSel();
+    dragSelectAnchor = idx;
+  });
+  blocksEl.addEventListener('mousemove', ev => {
+    if (dragSelectAnchor < 0 || (ev.buttons & 1) === 0) return;
+    const blk = ev.target.closest('.nb-block');
+    if (!blk) return;
+    const idx = Number(blk.dataset.nbIdx);
+    if (idx !== dragSelectAnchor) {
+      window.getSelection()?.removeAllRanges();
+      setMultiSel(dragSelectAnchor, idx);
+    } else if (multiSel) {
+      clearMultiSel();
+    }
+  });
+  window.addEventListener('mouseup', () => { dragSelectAnchor = -1; });
+
+  dlg.addEventListener('copy', ev => {
+    if (!getMultiSelRange()) return;
+    const { text, html } = getSelectedBlocksPlainAndHtml();
+    if (ev.clipboardData) {
+      ev.preventDefault();
+      ev.clipboardData.setData('text/plain', text);
+      ev.clipboardData.setData('text/html', html);
+      toast('Đã sao chép các khối đang chọn!');
+    }
+  });
+  dlg.addEventListener('cut', ev => {
+    if (!getMultiSelRange()) return;
+    const { text, html } = getSelectedBlocksPlainAndHtml();
+    if (ev.clipboardData) {
+      ev.preventDefault();
+      ev.clipboardData.setData('text/plain', text);
+      ev.clipboardData.setData('text/html', html);
+      deleteMultiSelectedBlocks();
+      toast('Đã cắt các khối đang chọn!');
     }
   });
 
@@ -1780,6 +1976,17 @@ function openNotionNoteEditor(n = {}) {
     const btnAlign = ev.target.closest('[data-align]');
     if (btnAlign) {
       const val = btnAlign.dataset.align;
+      const rng = getMultiSelRange();
+      if (rng) {
+        pushUndoSnapshot();
+        for (let i = rng.start; i <= rng.end; i++) {
+          if (state.blocks[i]) state.blocks[i].align = val;
+        }
+        renderBlocks();
+        syncMultiSelClasses();
+        scheduleAutoSave();
+        return;
+      }
       const idx = state.blocks.findIndex(b => b.id === activeBlockId);
       if (idx >= 0) {
         const b = state.blocks[idx];
@@ -2134,7 +2341,22 @@ function openNotionNoteEditor(n = {}) {
       }
     }
 
-    // 7. ArrowUp / ArrowDown across blocks cleanly
+    // 7. Shift+ArrowUp / Shift+ArrowDown across blocks -> multi-block selection; plain ArrowUp/Down -> move focus
+    if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && ev.shiftKey && slashMenu.hidden) {
+      const info = getCaretOffsetInfo(t);
+      if (ev.key === 'ArrowDown' && info.atEnd && idx + 1 < state.blocks.length) {
+        ev.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        setMultiSel(idx, idx + 1);
+        return;
+      }
+      if (ev.key === 'ArrowUp' && info.atStart && idx > 0) {
+        ev.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        setMultiSel(idx, idx - 1);
+        return;
+      }
+    }
     if (ev.key === 'ArrowUp' && slashMenu.hidden) {
       const info = getCaretOffsetInfo(t);
       if (info.atStart && idx > 0) {

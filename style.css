@@ -494,3 +494,7 @@ body.auth-locked>header,body.auth-locked>nav,body.auth-locked>main{display:none!
 .nb-img-stage>div,.nb-v-fig>div{max-width:100%;transition:width .15s ease}
 .nb-img-stage>div>img,.nb-v-fig>div>img{width:100%;height:auto;display:block}
 .nb-col-img{width:100%;height:auto;display:inline-block}
+
+/* === v1.6.4 Multi-Block Selection (Drag / Shift+Arrow / Ctrl+A) === */
+.nb-block.is-multi-sel{background:rgba(28,89,201,.14)!important;border-color:rgba(28,89,201,.32)!important;border-radius:8px}
+body.dark .nb-block.is-multi-sel{background:rgba(59,130,246,.24)!important;border-color:rgba(96,165,250,.45)!important}
