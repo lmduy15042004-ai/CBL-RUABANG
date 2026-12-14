@@ -1558,6 +1558,31 @@ function openNotionNoteEditor(n = {}) {
     return true;
   }
   function applyInlineFormat(f) {
+    const rng = getMultiSelRange();
+    if (rng) {
+      pushUndoSnapshot();
+      const wrapMap = { bold: 'b', italic: 'i', underline: 'u', strikeThrough: 's', hilite: 'mark' };
+      for (let i = rng.start; i <= rng.end; i++) {
+        const b = state.blocks[i];
+        if (!b || typeof b.html !== 'string') continue;
+        if (f === 'clear') {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = b.html;
+          b.html = esc(tmp.textContent || '');
+        } else if (wrapMap[f]) {
+          const tag = wrapMap[f];
+          b.html = '<' + tag + '>' + b.html + '</' + tag + '>';
+        } else if (f === 'red') {
+          b.html = '<span style="color:#d32f45">' + b.html + '</span>';
+        } else if (f === 'blue') {
+          b.html = '<span style="color:#1d4ed8">' + b.html + '</span>';
+        }
+      }
+      renderBlocks();
+      syncMultiSelClasses();
+      scheduleAutoSave();
+      return;
+    }
     if (savedSelectionRange) {
       const sc = savedSelectionRange.startContainer;
       const host = (sc.nodeType === 1 ? sc : sc.parentElement)?.closest?.('[contenteditable="true"]');
@@ -1873,19 +1898,12 @@ function openNotionNoteEditor(n = {}) {
 
     if (!(ev.ctrlKey || ev.metaKey)) return;
     const k = ev.key.toLowerCase();
-    if (k === 'a' && !isPlainInput && blocksEl.contains(document.activeElement || blocksEl)) {
-      const ed = document.activeElement?.closest?.('[data-nb-edit]');
-      const sel = window.getSelection();
-      const edTxt = (ed?.textContent || '').trim();
-      const selTxt = (sel?.toString() || '').trim();
-      // If block has text and isn't already fully selected, 1st Ctrl+A selects block text; 2nd Ctrl+A (or empty block) selects ALL blocks!
-      if (ed && edTxt && selTxt.length < edTxt.length && !rng) {
-        return;
-      }
+    if (k === 'a' && !isPlainInput) {
       ev.preventDefault();
+      const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
       setMultiSel(0, state.blocks.length - 1);
-      toast('Đã chọn tất cả ' + state.blocks.length + ' khối (Ctrl+C sao chép, Backspace xóa, hoặc bấm H1/H2/B/Tab)');
+      toast('Đã chọn tất cả ' + state.blocks.length + ' khối (Ctrl+C sao chép, Backspace xóa, hoặc bấm H1/H2/B/I/Tab)');
       return;
     }
     if (k === 'z' && !ev.shiftKey) {
