@@ -895,6 +895,12 @@ function openNotionNoteEditor(n = {}) {
           '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
           '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
         '</div>' +
+        '<span class="nb-tb-sep"></span>' +
+        '<div class="nb-tb-group">' +
+          '<button type="button" id="nbFontDecBtn" title="Giảm cỡ chữ bài soạn">A−</button>' +
+          '<button type="button" id="nbFontResetBtn" data-nb-fontsize-lbl title="Nhấn để về mặc định 17px">' + (typeof getNoteFontSize === 'function' ? getNoteFontSize() : 17) + 'px</button>' +
+          '<button type="button" id="nbFontIncBtn" title="Tăng cỡ chữ bài soạn">A+</button>' +
+        '</div>' +
       '</div>' +
 
       '<div class="nb-workspace" id="nbWorkspace">' +
@@ -2015,6 +2021,12 @@ function openNotionNoteEditor(n = {}) {
 
   if (undoBtn) undoBtn.onclick = performUndo;
   if (redoBtn) redoBtn.onclick = performRedo;
+  const fontDecBtn = dlg.querySelector('#nbFontDecBtn');
+  const fontIncBtn = dlg.querySelector('#nbFontIncBtn');
+  const fontResetBtn = dlg.querySelector('#nbFontResetBtn');
+  if (fontDecBtn && typeof setNoteFontSize === 'function') fontDecBtn.onclick = () => setNoteFontSize(getNoteFontSize() - 1);
+  if (fontIncBtn && typeof setNoteFontSize === 'function') fontIncBtn.onclick = () => setNoteFontSize(getNoteFontSize() + 1);
+  if (fontResetBtn && typeof setNoteFontSize === 'function') fontResetBtn.onclick = () => setNoteFontSize(17);
   const indentBtn = dlg.querySelector('#nbIndentBtn');
   const outdentBtn = dlg.querySelector('#nbOutdentBtn');
   if (indentBtn) indentBtn.onclick = () => adjustBlockIndent(1);
