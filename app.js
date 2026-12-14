@@ -789,6 +789,28 @@ function renderDueNotesReviewSection(){
     (isOpen?('<div class="card">'+activeHtml+listHtml+'</div>'):'');
 }
 
+function renderLessonRow(n,showOrder=true){
+  const attached=filesForNote(n.id);
+  const written=hasWrittenNote(n);
+  const prefix=showOrder&&n.order?(n.order+'. '):'';
+  const noteMeta=written
+    ? '<button type="button" class="lib-subpill is-note" data-a="note" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>'+(n.updatedBy?esc(n.updatedBy)+' · ':'')+fmt(n.updated)+'</span></button>'
+    : '<button type="button" class="lib-subpill is-empty" data-a="editNote" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>Chưa soạn · Bấm để viết</span></button>';
+  const filesMeta=attached.length
+    ? '<div class="lib-subpill is-files"><b>📎 Tài liệu ('+attached.length+')</b><div class="lib-subpill-chips">'+attached.map(f=>'<button type="button" class="lib-mini-file" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</button>').join('')+'<button type="button" class="lib-mini-add" data-a="uploadForNote" data-id="'+esc(n.id)+'">+ Thêm</button></div></div>'
+    : '<button type="button" class="lib-subpill is-empty" data-a="uploadForNote" data-id="'+esc(n.id)+'"><b>📎 Tài liệu đính kèm</b><span>Chưa có · + Thêm tài liệu</span></button>';
+  return '<div class="lib-lesson-item">'+
+    '<div class="syllabus-lesson">'+
+      btn(prefix+esc(n.name),'note',n.id,'lesson-name')+
+      '<div class="row">'+
+        btn('Soạn bài','editNote',n.id,'link')+
+        btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+
+      '</div>'+
+    '</div>'+
+    '<div class="lib-lesson-sub">'+noteMeta+filesMeta+'</div>'+
+  '</div>';
+}
+
 function renderUnifiedOutlineSection(nq){
   const subjects=libSub?S.subjects.filter(s=>s.id===libSub):S.subjects;
   const blocks=subjects.map(s=>{
@@ -811,17 +833,7 @@ function renderUnifiedOutlineSection(nq){
         ? '<div class="lib-chap-files">'+chapFiles.map(f=>'<button type="button" class="chip lib-chap-file-chip" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</button>').join('')+'</div>'
         : '';
       const lessonsHtml=isChapOpen
-        ? (chapNotes.map(n=>{
-            const fc=filesForNote(n.id).length;
-            const prefix=n.order?(n.order+'. '):'';
-            return '<div class="syllabus-lesson">'+
-              btn(prefix+esc(n.name)+(hasWrittenNote(n)?' <span class="lib-note-badge">✦ Bài soạn</span>':'')+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
-              '<div class="row">'+
-                btn('Soạn bài','editNote',n.id,'link')+
-                btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+
-              '</div>'+
-            '</div>';
-          }).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
+        ? (chapNotes.map(n=>renderLessonRow(n,true)).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
         : '';
       return '<div class="outline-group spread row">'+
           '<button type="button" class="lib-toggle-btn" data-a="toggleLibChap" data-id="'+esc(t.id)+'">'+
@@ -840,13 +852,7 @@ function renderUnifiedOutlineSection(nq){
 
     const isSubOpen=Boolean(nq)||!libCollapsedSubs.has(s.id);
     const ungroupedHtml=ungrouped.length
-      ? ungrouped.map(n=>{
-          const fc=filesForNote(n.id).length;
-          return '<div class="syllabus-lesson">'+
-            btn(esc(n.name)+(hasWrittenNote(n)?' <span class="lib-note-badge">✦ Bài soạn</span>':'')+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
-            '<div class="row">'+btn('Soạn bài','editNote',n.id,'link')+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+'</div>'+
-          '</div>';
-        }).join('')
+      ? ungrouped.map(n=>renderLessonRow(n,false)).join('')
       : '';
 
     return '<section class="card" style="margin-bottom:14px">'+

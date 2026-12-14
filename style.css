@@ -510,6 +510,27 @@ body.dark .lib-toggle-btn:hover{background:rgba(255,255,255,.07)}
 .lib-toggle-btn:hover .lib-toggle-caret{background:rgba(28,89,201,.18);border-color:var(--primary)}
 .lib-note-badge{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:rgba(22,163,74,.12);color:#15803d;border:1px solid rgba(22,163,74,.25);vertical-align:middle}
 body.dark .lib-note-badge{background:rgba(34,197,94,.18);color:#86efac;border-color:rgba(34,197,94,.32)}
+.lib-lesson-item{padding:6px 0 10px;border-bottom:1px solid var(--line)}
+.lib-lesson-item:last-child{border-bottom:none}
+.lib-lesson-item .syllabus-lesson{border-bottom:none;padding-bottom:4px}
+.lib-lesson-sub{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:4px;padding-left:2px}
+.lib-subpill{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:13px;text-align:left;cursor:pointer;color:var(--ink);transition:border-color .15s,background .15s}
+.lib-subpill b{font-size:12.5px;white-space:nowrap}
+.lib-subpill span{font-size:12px;color:var(--muted)}
+.lib-subpill.is-note{border-color:rgba(22,163,74,.38);background:rgba(22,163,74,.08)}
+.lib-subpill.is-note b{color:#15803d}
+.lib-subpill.is-note:hover{border-color:#16a34a;background:rgba(22,163,74,.13)}
+body.dark .lib-subpill.is-note{background:rgba(34,197,94,.14);border-color:rgba(34,197,94,.35)}
+body.dark .lib-subpill.is-note b{color:#86efac}
+.lib-subpill.is-files{cursor:default;border-color:rgba(28,89,201,.34);background:rgba(28,89,201,.06)}
+.lib-subpill.is-files b{color:var(--primary)}
+.lib-subpill.is-empty{border-style:dashed;opacity:.78}
+.lib-subpill.is-empty:hover{opacity:1;border-color:var(--primary)}
+.lib-subpill-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.lib-mini-file,.lib-mini-add{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;font-size:12px;cursor:pointer;border:1px solid rgba(28,89,201,.28);background:var(--surface);color:var(--ink);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-mini-file:hover{border-color:var(--primary);color:var(--primary)}
+.lib-mini-add{border-style:dashed;color:var(--primary);font-weight:600}
+.lib-mini-add:hover{background:rgba(28,89,201,.1)}
 .lib-chap-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .lib-chap-file-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(28,89,201,.24);background:var(--surface);font-size:12.5px;color:var(--ink);cursor:pointer;max-width:100%;transition:border-color .15s}
 .lib-chap-file-chip:hover{border-color:var(--primary)}
