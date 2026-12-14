@@ -276,7 +276,7 @@ function renderNoteBlocksView(n) {
       const rows = Array.isArray(b.rows) ? b.rows : [];
       return '<div class="nb-v-table-wrap"><table>' + rows.map((r, ri) => '<tr>' + r.map(c => (ri === 0 ? '<th>' : '<td>') + nbCleanInline(c) + (ri === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</table></div>';
     }
-    return '<p class="nb-v-p" style="' + al + '">' + nbCleanInline(b.html) + '</p>';
+    return '<p class="nb-v-p" style="' + al + indStyle + '">' + nbCleanInline(b.html) + '</p>';
   }).join('') + '</div>';
 }
 
@@ -847,8 +847,10 @@ function openNotionNoteEditor(n = {}) {
 
       '<div class="nb-toolbar" id="nbToolbar">' +
         '<div class="nb-tb-group">' +
-          '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
-          '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
+          '<button type="button" data-turn="p" title="Đoạn văn thường">¶</button>' +
+          '<button type="button" data-turn="h1" title="Tiêu đề lớn (H1)"><b>H1</b></button>' +
+          '<button type="button" data-turn="h2" title="Tiêu đề vừa (H2)"><b>H2</b></button>' +
+          '<button type="button" data-turn="h3" title="Tiêu đề nhỏ (H3)"><b>H3</b></button>' +
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
@@ -857,41 +859,41 @@ function openNotionNoteEditor(n = {}) {
           '<button type="button" data-fmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>' +
           '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
           '<button type="button" data-fmt="hilite" title="Tô sáng vàng">🖍</button>' +
-          '<button type="button" data-fmt="red" title="Chữ đỏ nhấn mạnh" style="color:#d32f45;font-weight:800">A</button>' +
+          '<button type="button" data-fmt="red" title="Chữ đỏ" style="color:#d32f45;font-weight:800">A</button>' +
           '<button type="button" data-fmt="blue" title="Chữ xanh" style="color:#1d4ed8;font-weight:800">A</button>' +
           '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗</button>' +
           '<button type="button" data-fmt="clear" title="Xóa định dạng">✕</button>' +
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
-          '<button type="button" data-align="left" title="Căn trái">◧ Trái</button>' +
-          '<button type="button" data-align="center" title="Căn giữa ngang">◫ Giữa</button>' +
-          '<button type="button" data-align="right" title="Căn phải">◨ Phải</button>' +
-          '<button type="button" data-align="justify" title="Căn đều 2 bên">☰ Đều</button>' +
+          '<button type="button" data-align="left" title="Căn trái"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h8V8H2zm0 3.5h12v1.5H2zm0 3.5h8V15H2z"/></svg></button>' +
+          '<button type="button" data-align="center" title="Căn giữa"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm2 3.5h8V8H4zm-2 3.5h12v1.5H2zm2 3.5h8V15H4z"/></svg></button>' +
+          '<button type="button" data-align="right" title="Căn phải"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm-4 3.5h12v1.5H2zm4 3.5h8V15H6z"/></svg></button>' +
+          '<button type="button" data-align="justify" title="Căn đều"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12v1.5H2zm0 3.5h12V8H2zm0 3.5h12v1.5H2zm0 3.5h12V15H2z"/></svg></button>' +
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
-          '<button type="button" data-valign="top" title="Căn dọc trên (khối 2 cột)">⬆ Trên</button>' +
-          '<button type="button" data-valign="center" title="Căn dọc giữa (khối 2 cột)">⬌ Giữa dọc</button>' +
-          '<button type="button" data-valign="bottom" title="Căn dọc dưới (khối 2 cột)">⬇ Dưới</button>' +
+          '<button type="button" data-turn="bullet" title="Gạch đầu dòng (gõ - )">•</button>' +
+          '<button type="button" data-turn="numbered" title="Danh sách số (gõ 1. )">1.</button>' +
+          '<button type="button" data-turn="todo" title="Checklist (gõ [] )">☑</button>' +
+          '<button type="button" data-turn="toggle" title="Mục thu gọn Toggle (gõ >> )">▸</button>' +
+          '<button type="button" data-turn="callout" title="Hộp nhấn mạnh Callout">💡</button>' +
+          '<button type="button" data-turn="quote" title="Trích dẫn (gõ > )">❝</button>' +
+          '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Shift+Tab)">⇤</button>' +
+          '<button type="button" id="nbIndentBtn" title="Thụt lề / gom vào dưới mục trên (Tab)">⇥</button>' +
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
-          '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Ctrl+[)">⇤</button>' +
-          '<button type="button" id="nbIndentBtn" title="Thụt lề cấp con (Ctrl+])">⇥</button>' +
+          '<button type="button" data-ins="math" title="Chèn công thức Y khoa / LaTeX">∑</button>' +
+          '<button type="button" data-ins="image" class="img-add-btn" title="Chèn hình ảnh (hoặc kéo thả / Ctrl+V)">🖼</button>' +
+          '<button type="button" data-ins="cols" title="Chèn khối 2 cột Chữ & Hình">◫</button>' +
+          '<button type="button" data-ins="table" title="Chèn bảng so sánh">▦</button>' +
+          '<button type="button" data-ins="divider" title="Đường kẻ phân cách">―</button>' +
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
-          '<button type="button" data-ins="h2" title="Thêm tiêu đề">+ H2</button>' +
-          '<button type="button" data-ins="numbered" title="Danh sách đánh số">+ 1.</button>' +
-          '<button type="button" data-ins="toggle" title="Mục thu gọn Toggle">+ ▸</button>' +
-          '<button type="button" data-ins="todo" title="Thêm checklist">+ ☑</button>' +
-          '<button type="button" data-ins="math" title="Công thức Y khoa / LaTeX">+ ∑</button>' +
-          '<button type="button" data-ins="callout" title="Thêm hộp nhấn mạnh">+ 💡</button>' +
-          '<button type="button" data-ins="cols" title="Thêm khối 2 cột Chữ & Hình">+ ◫ 2 cột</button>' +
-          '<button type="button" data-ins="image" class="img-add-btn" title="Thêm hình ảnh (hoặc kéo thả / Ctrl+V)">🖼 Thêm ảnh</button>' +
-          '<button type="button" data-ins="table" title="Thêm bảng">+ ▦ Bảng</button>' +
-          '<button type="button" data-ins="divider" title="Đường kẻ ngang">+ ―</button>' +
+          '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
+          '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
         '</div>' +
       '</div>' +
 
@@ -1241,8 +1243,9 @@ function openNotionNoteEditor(n = {}) {
       return '<div class="nb-quote-edit"><div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Trích dẫn guideline / nguyên tắc…">' + nbCleanInline(b.html) + '</div></div>';
     }
     const cls = b.type === 'h1' ? 'nb-h1' : (b.type === 'h2' ? 'nb-h2' : (b.type === 'h3' ? 'nb-h3' : 'nb-p'));
-    const ph = b.type.startsWith('h') ? 'Tiêu đề mục…' : 'Gõ nội dung, hoặc gõ "/" để chèn khối mới…';
-    return '<div class="nb-edit ' + cls + '" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="' + ph + '">' + nbCleanInline(b.html) + '</div>';
+    const ph = b.type.startsWith('h') ? 'Tiêu đề mục…' : 'Gõ nội dung (Tab để thụt vào dưới mục trên, hoặc "/" chèn khối)…';
+    const pInd = b.type === 'p' && indPx ? indPx : '';
+    return '<div class="nb-edit ' + cls + '" contenteditable="true" data-nb-edit="' + idx + '" style="' + pInd + al + '" data-placeholder="' + ph + '">' + nbCleanInline(b.html) + '</div>';
   }
 
   function focusEditableEl(el, pos = 'end') {
@@ -1384,15 +1387,79 @@ function openNotionNoteEditor(n = {}) {
     renderBlocks();
     scheduleAutoSave();
   }
-  function adjustBlockIndent(delta) {
+  function convertActiveBlockType(newType, toggleBackToP = true) {
     const idx = state.blocks.findIndex(b => b.id === activeBlockId);
     if (idx < 0) return;
-    const b = state.blocks[idx];
-    if (!['bullet', 'numbered', 'todo'].includes(b.type)) return;
+    const cur = state.blocks[idx];
+    if (['image', 'cols', 'table', 'divider', 'math'].includes(cur.type)) {
+      insertOrConvertBlock(idx, newType, false);
+      return;
+    }
+    const targetType = (toggleBackToP && cur.type === newType && newType !== 'p') ? 'p' : newType;
+    if (cur.type === targetType) return;
     pushUndoSnapshot();
-    b.level = Math.max(0, Math.min(3, (Number(b.level) || 0) + delta));
+    const activeEd = blocksEl.querySelector('[data-nb-edit="' + idx + '"]');
+    const curHtml = activeEd ? activeEd.innerHTML : (cur.html || '');
+    const nb = nbDefaultBlock(targetType);
+    nb.id = cur.id;
+    nb.html = curHtml;
+    nb.align = cur.align || 'left';
+    if (cur.level && ['p', 'bullet', 'numbered', 'todo'].includes(targetType)) nb.level = cur.level;
+    state.blocks[idx] = nb;
     renderBlocks(idx, 'end');
+    if (targetType.startsWith('h') || cur.type.startsWith('h')) scheduleSidebarRefresh();
     scheduleAutoSave();
+  }
+
+  function updateToolbarActiveState() {
+    const tb = dlg.querySelector('#nbToolbar');
+    if (!tb) return;
+    const cur = state.blocks.find(b => b.id === activeBlockId);
+    tb.querySelectorAll('[data-turn]').forEach(btn => {
+      btn.classList.toggle('on', Boolean(cur && cur.type === btn.dataset.turn));
+    });
+    tb.querySelectorAll('[data-align]').forEach(btn => {
+      const a = cur?.align || 'left';
+      btn.classList.toggle('on', Boolean(cur && a === btn.dataset.align));
+    });
+    tb.querySelectorAll('[data-fmt]').forEach(btn => {
+      const cmd = btn.dataset.fmt;
+      if (['bold', 'italic', 'underline', 'strikeThrough'].includes(cmd)) {
+        try { btn.classList.toggle('on', document.queryCommandState(cmd)); } catch {}
+      }
+    });
+  }
+
+  function adjustBlockIndent(delta, preserveOffset = null) {
+    const idx = state.blocks.findIndex(b => b.id === activeBlockId);
+    if (idx < 0) return false;
+    const b = state.blocks[idx];
+    // If pressing Tab on a plain paragraph directly below a Toggle block, nest it inside that Toggle's body!
+    if (delta > 0 && b.type === 'p' && idx > 0 && state.blocks[idx - 1].type === 'toggle') {
+      const tg = state.blocks[idx - 1];
+      const activeEd = blocksEl.querySelector('[data-nb-edit="' + idx + '"]');
+      const curHtml = (activeEd ? activeEd.innerHTML : (b.html || '')).trim();
+      pushUndoSnapshot();
+      tg.open = true;
+      tg.bodyHtml = tg.bodyHtml && tg.bodyHtml.trim()
+        ? (tg.bodyHtml + (curHtml ? '<br>' + curHtml : ''))
+        : curHtml;
+      state.blocks.splice(idx, 1);
+      activeBlockId = tg.id;
+      renderBlocks();
+      const bodyEl = blocksEl.querySelector('[data-toggle-body="' + (idx - 1) + '"]');
+      if (bodyEl) focusEditableEl(bodyEl, 'end');
+      scheduleAutoSave();
+      return true;
+    }
+    if (!['p', 'bullet', 'numbered', 'todo'].includes(b.type)) return false;
+    const nextLvl = Math.max(0, Math.min(3, (Number(b.level) || 0) + delta));
+    if (nextLvl === (Number(b.level) || 0)) return false;
+    pushUndoSnapshot();
+    b.level = nextLvl;
+    renderBlocks(idx, preserveOffset !== null ? preserveOffset : 'end');
+    scheduleAutoSave();
+    return true;
   }
   function applyInlineFormat(f) {
     if (savedSelectionRange) {
@@ -1469,6 +1536,7 @@ function openNotionNoteEditor(n = {}) {
     ).join('');
 
     renderSidebar();
+    updateToolbarActiveState();
 
     if (focusIdx >= 0) {
       focusBlockAt(focusIdx, focusPos);
@@ -1666,8 +1734,9 @@ function openNotionNoteEditor(n = {}) {
       scheduleAutoSave();
     };
   }
-  document.addEventListener('selectionchange', updateFloatBar);
-  dlg.addEventListener('close', () => document.removeEventListener('selectionchange', updateFloatBar), { once: true });
+  const onSelUpdate = () => { updateFloatBar(); updateToolbarActiveState(); };
+  document.addEventListener('selectionchange', onSelUpdate);
+  dlg.addEventListener('close', () => document.removeEventListener('selectionchange', onSelUpdate), { once: true });
   canvasWrap.addEventListener('scroll', () => { if (floatBar) floatBar.hidden = true; }, { passive: true });
 
   // Global editor keyboard shortcuts: Ctrl+Z / Ctrl+Y / Ctrl+K / Ctrl+] / Ctrl+[
@@ -1694,9 +1763,15 @@ function openNotionNoteEditor(n = {}) {
   const toolbar = dlg.querySelector('#nbToolbar');
   toolbar.onmousedown = e => e.preventDefault();
   toolbar.addEventListener('click', ev => {
+    const btnTurn = ev.target.closest('[data-turn]');
+    if (btnTurn) {
+      convertActiveBlockType(btnTurn.dataset.turn, true);
+      return;
+    }
     const btnFmt = ev.target.closest('[data-fmt]');
     if (btnFmt) {
       applyInlineFormat(btnFmt.dataset.fmt);
+      updateToolbarActiveState();
       return;
     }
     const btnAlign = ev.target.closest('[data-align]');
@@ -1749,6 +1824,7 @@ function openNotionNoteEditor(n = {}) {
     let actH = 0;
     st.headings.forEach((h, i) => { if (h.idx <= curIdx) actH = i; });
     sidebarEl.querySelectorAll('.nb-toc-item').forEach((el, i) => el.classList.toggle('active', i === actH));
+    updateToolbarActiveState();
   });
 
   blocksEl.addEventListener('input', ev => {
@@ -1950,21 +2026,16 @@ function openNotionNoteEditor(n = {}) {
       }
     }
 
-    // 4. Tab / Shift+Tab: jump smoothly to next/previous block (or create next block at end)
+    // 4. Tab / Shift+Tab: indent or nest under the item/heading/toggle above!
     if (ev.key === 'Tab') {
       ev.preventDefault();
       if (!slashMenu.hidden) closeSlashMenu();
       b.html = t.innerHTML;
-      if (!ev.shiftKey) {
-        if (idx + 1 < state.blocks.length) {
-          focusBlockAt(idx + 1, 'start');
-        } else {
-          const nextType = (b.type === 'bullet' || b.type === 'todo') && t.textContent.trim() ? b.type : 'p';
-          insertOrConvertBlock(idx, nextType, false);
-        }
-      } else {
-        if (idx > 0) focusBlockAt(idx - 1, 'end');
-        else titleInput?.focus();
+      const info = getCaretOffsetInfo(t);
+      const changed = adjustBlockIndent(ev.shiftKey ? -1 : 1, info.offset);
+      if (!changed) {
+        if (!ev.shiftKey && idx + 1 < state.blocks.length) focusBlockAt(idx + 1, 'start');
+        else if (ev.shiftKey && idx > 0) focusBlockAt(idx - 1, 'end');
       }
       return;
     }

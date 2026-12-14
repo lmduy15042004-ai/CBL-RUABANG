@@ -480,3 +480,12 @@ body.auth-locked>header,body.auth-locked>nav,body.auth-locked>main{display:none!
 .nb-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 3px;line-height:1.1;font-size:.88em}
 .nb-frac-num{border-bottom:1.5px solid currentColor;padding:0 4px 1px}
 .nb-frac-den{padding:1px 4px 0}
+
+/* === v1.6.2 Compact Clear Toolbar & Seamless Tab-Indent === */
+.nb-toolbar{gap:4px;padding:6px 8px;background:var(--panel);border:1px solid var(--line);box-shadow:0 2px 10px rgba(15,28,70,.05)}
+.nb-tb-group{gap:2px}
+.nb-tb-group button{min-width:30px;height:30px;padding:0 7px;font-size:13px;font-weight:700;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
+.nb-tb-group button:hover:not(:disabled){background:var(--pale);border-color:var(--line)}
+.nb-tb-group button.on{background:var(--blue);color:#fff!important;border-color:var(--blue)}
+.nb-tb-group button:disabled{opacity:.38;cursor:default}
+.nb-tb-sep{height:18px;margin:0 3px}
