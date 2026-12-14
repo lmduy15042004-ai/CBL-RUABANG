@@ -7,6 +7,40 @@ let S,db,page='home', libTab='files', focus=today(), year=fy(focus),view='Năm h
 let libCollapsedSubs=new Set(), libCollapsedChaps=new Set(), libDueCollapsed=false;
 function getNoteFontSize(){try{const v=Number(localStorage.getItem('co_ba_la_note_font_size'));return (v>=13&&v<=26)?v:17}catch{return 17}}
 function setNoteFontSize(px){const v=Math.max(13,Math.min(26,Math.round(Number(px)||17)));try{localStorage.setItem('co_ba_la_note_font_size',String(v))}catch{}document.documentElement.style.setProperty('--nb-font-size',v+'px');document.querySelectorAll('[data-nb-fontsize-lbl]').forEach(el=>{el.textContent=v+'px'});return v}
+const NOTE_FONT_SIZES=[13,14,15,16,17,18,19,20,22,24,26];
+function closeNoteFontMenu(){document.getElementById('nbFontSizeMenu')?.remove()}
+function toggleNoteFontMenu(anchor){
+  const existing=document.getElementById('nbFontSizeMenu');
+  if(existing){const same=existing._anchor===anchor;closeNoteFontMenu();if(same)return}
+  if(!anchor)return;
+  const cur=getNoteFontSize();
+  const menu=document.createElement('div');
+  menu.id='nbFontSizeMenu';
+  menu.className='nb-fs-menu';
+  menu._anchor=anchor;
+  menu.innerHTML=NOTE_FONT_SIZES.map(sz=>'<button type="button" class="nb-fs-opt'+(sz===cur?' on':'')+'" data-sz="'+sz+'"><span>'+sz+'px'+(sz===17?' <small>(Mặc định)</small>':'')+'</span>'+(sz===cur?'<b>✓</b>':'')+'</button>').join('');
+  const host=(dlg&&dlg.open)?dlg:document.body;
+  host.appendChild(menu);
+  const r=anchor.getBoundingClientRect();
+  const mw=menu.offsetWidth||165;
+  const mh=menu.offsetHeight||280;
+  const left=Math.max(8,Math.min(r.left,window.innerWidth-mw-8));
+  const top=(r.bottom+6+mh<=window.innerHeight)?(r.bottom+6):Math.max(8,r.top-mh-6);
+  menu.style.left=left+'px';
+  menu.style.top=top+'px';
+  menu.addEventListener('click',ev=>{
+    ev.stopPropagation();
+    const opt=ev.target.closest('[data-sz]');
+    if(!opt)return;
+    setNoteFontSize(Number(opt.dataset.sz));
+    closeNoteFontMenu();
+  });
+  setTimeout(()=>{
+    const onOut=ev=>{if(!menu.contains(ev.target)&&ev.target!==anchor&&!anchor.contains(ev.target)){closeNoteFontMenu();document.removeEventListener('click',onOut,true);window.removeEventListener('resize',closeNoteFontMenu)}};
+    document.addEventListener('click',onOut,true);
+    window.addEventListener('resize',closeNoteFontMenu,{once:true});
+  },0);
+}
 setNoteFontSize(getNoteFontSize());
 const DOC_CATS=[
   {id:'Tự soạn · AI',label:'✦ Tự soạn · AI',full:'✦ Tự soạn · AI (Gõ tay / Script thu âm AI)',cls:'cat-ai'},
@@ -1175,7 +1209,7 @@ function noteDetail(n){
     (attached.length?'<div class="shelf compact">'+attached.map(docCard).join('')+'</div>':'<div class="card">'+empty('Chưa có tài liệu nào được gắn vào bài học này. Bấm “Tải tài liệu vào bài này” để thêm bài tự soạn, tài liệu khóa trước hoặc file bộ môn.')+'</div>');
   return btn('‹ Quay lại Thư viện','allNotes','','link')+
     '<div class="head"><p>'+esc(sub(n.sid).name)+' / '+esc(topic(n.tid))+'</p><div class="spread row"><h1>'+esc(n.name)+'</h1>'+syncBadge+'</div></div>'+
-    '<div class="filters" style="margin-bottom:14px">'+btn('✦ Soạn bài (Notion)','editNote',n.id,'primary')+btn('Đánh dấu đã học','learn',n.id)+btn('Lên lịch ôn tập','schedule',n.id)+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'primary')+btn('Xóa bài','delNote',n.id)+'<span class="nb-fs-ctrl" title="Chỉnh cỡ chữ bài soạn"><button type="button" class="chip" data-a="noteFontDec">A−</button><button type="button" class="chip nb-fs-val" data-a="noteFontReset" data-nb-fontsize-lbl title="Nhấn để về mặc định 17px">'+getNoteFontSize()+'px</button><button type="button" class="chip" data-a="noteFontInc">A+</button></span></div>'+
+    '<div class="filters" style="margin-bottom:14px">'+btn('✦ Soạn bài (Notion)','editNote',n.id,'primary')+btn('Đánh dấu đã học','learn',n.id)+btn('Lên lịch ôn tập','schedule',n.id)+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'primary')+btn('Xóa bài','delNote',n.id)+'<span class="nb-fs-ctrl" title="Chỉnh cỡ chữ bài soạn"><button type="button" class="chip" data-a="noteFontDec">A−</button><button type="button" class="chip nb-fs-val nb-fs-pick" data-a="noteFontMenu" title="Chọn cỡ chữ bài soạn"><span data-nb-fontsize-lbl>'+getNoteFontSize()+'px</span> ▾</button><button type="button" class="chip" data-a="noteFontInc">A+</button></span></div>'+
     '<div class="note-toc-layout">'+tocPanel+'<article class="card notecontent">'+bodyHtml+(n.sourceFile&&S.files.some(f=>f.id===n.sourceFile)?'<div class="filters">'+btn(ic('book')+' Mở đề cương PDF','file',n.sourceFile)+'</div>':'')+'</article></div>'+
     attachSection+(typeof renderNoteQuizzesSection==='function'?renderNoteQuizzesSection(n):'');
 }
@@ -1200,7 +1234,7 @@ case 'aiSummarize':return aiSummarizeEvent(id);
 case 'saveEventNote':{let e=eventBy(id);if(!e)return;e.studyNote=clean($('#eventStudyEditor')?.innerHTML||'');await persist();toast('Đã lưu bài soạn buổi học (kèm hình ảnh)');return}
 case 'syncEventNoteToLesson':{let e=eventBy(id);if(!e)return;let html=clean($('#eventStudyEditor')?.innerHTML||'');e.studyNote=html;let linked=note(e.nid);if(linked&&html){linked.body=clean((linked.body||'')+'<h3>📝 Cập nhật từ buổi học '+fmt(e.date)+'</h3>'+html);linked.updated=today();linked.learned=true}await persist();toast('Đã lưu và chép nội dung sang bài học!');return}
 case 'saveTranscript':{let e=eventBy(id);if(!e)return;e.transcript=$('#eventTranscriptInput')?.value||'';await persist();toast('Đã lưu script buổi học');return}
-case 'appendAiToNote':{let e=eventBy(id);if(!e)return;let cur=clean($('#eventStudyEditor')?.innerHTML||studyNoteToHtml(e.studyNote||''));let add='';if(e.summaryRows?.length){add+='<h3>Bảng tóm tắt AI</h3><table><tr><th>Chủ đề</th><th>Trọng tâm</th><th>Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic)+'</b></td><td>'+esc(r.keyPoints)+'</td><td>'+esc(r.action)+'</td></tr>').join('')+'</table>'}if(e.transcript){add+='<h3>Script buổi học</h3><p>'+esc(e.transcript).replace(/\n/g,'<br>')+'</p>'}e.studyNote=clean(cur+add);await persist();toast('Đã chèn vào bài soạn');eventDetail(id);return}case 'noteFontDec':setNoteFontSize(getNoteFontSize()-1);return;case 'noteFontInc':setNoteFontSize(getNoteFontSize()+1);return;case 'noteFontReset':setNoteFontSize(17);return;
+case 'appendAiToNote':{let e=eventBy(id);if(!e)return;let cur=clean($('#eventStudyEditor')?.innerHTML||studyNoteToHtml(e.studyNote||''));let add='';if(e.summaryRows?.length){add+='<h3>Bảng tóm tắt AI</h3><table><tr><th>Chủ đề</th><th>Trọng tâm</th><th>Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic)+'</b></td><td>'+esc(r.keyPoints)+'</td><td>'+esc(r.action)+'</td></tr>').join('')+'</table>'}if(e.transcript){add+='<h3>Script buổi học</h3><p>'+esc(e.transcript).replace(/\n/g,'<br>')+'</p>'}e.studyNote=clean(cur+add);await persist();toast('Đã chèn vào bài soạn');eventDetail(id);return}case 'noteFontDec':setNoteFontSize(getNoteFontSize()-1);return;case 'noteFontInc':setNoteFontSize(getNoteFontSize()+1);return;case 'noteFontReset':setNoteFontSize(17);return;case 'noteFontMenu':toggleNoteFontMenu(document.querySelector('[data-a="noteFontMenu"]'));return;
 case 'note':activeNote=id;libTab='notes';dlg.close();return go('lib');case 'allNotes':activeNote='';break;case 'notesMode':notesMode=id;break;case 'notesBook':notesBook=id;break;case 'newNote':return noteForm(notesMode==='syllabus'&&page==='notes'&&S.subjects.some(s=>s.id==='bsnt26-'+notesBook)?{sid:'bsnt26-'+notesBook}:{});case 'editNote':return noteForm(n);case 'format':return format(id);case 'delNote':return removeItem('notes',id);case 'schedule':return schedule(n);case 'linkCal':return eventForm({},today(),n);case 'learn':n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);return saved();case 'newSubject':return subjectForm();case 'editSubject':return subjectForm(id);case 'delSubject':return removeItem('subjects',id);case 'newTopic':return topicForm(id);case 'editTopic':return topicForm(null,id);case 'delTopic':return removeItem('topics',id);case 'moveTopic':{let i=S.topics.findIndex(t=>t.id===id),j=S.topics.slice(0,i).findLastIndex(t=>t.sid===S.topics[i].sid);if(j<0)return toast('Đây là chủ đề đầu tiên.');[S.topics[j],S.topics[i]]=[S.topics[i],S.topics[j]];return saved()}
 case 'reviewOne':reviewId=id;showAnswer=false;libDueCollapsed=false;activeNote='';dlg.close();return go('lib');case 'answer':showAnswer=true;break;case 'rate':return rate(+id);case 'dark':S.dark=!S.dark;return saved();case 'intervals':return form('Khoảng cách ôn tập',field('Các mốc ngày, cách nhau bằng dấu phẩy','days',S.intervals.join(', '),'text',true),async v=>{let arr=v.days.split(',').map(Number);if(!arr.every((n,i)=>Number.isInteger(n)&&n>0&&n<3651&&(!i||n>arr[i-1])))throw Error('Nhập số ngày nguyên dương theo thứ tự tăng dần.');S.intervals=arr;S.notes.forEach(n=>n.step=Math.min(n.step,arr.length-1));await saved()});
 case 'export':return download(JSON.stringify({version:1,data:S}),'co-ba-la-'+today()+'.json');case 'import':return form('Khôi phục bản sao','<p>Bản sao sẽ thay thế dữ liệu hiện tại trên thiết bị.</p><label>Tệp JSON<input name="backup" type="file" required accept=".json"></label>',async(v,f)=>{let b=JSON.parse(await f.backup.files[0].text());if(b.version!==1||!validBackup(b.data))throw Error('Bản sao không hợp lệ.');installSyllabi(b.data);prepareNoteBodies(b.data);b.data.rev=S.rev;S=b.data;activeNote=reviewId='';await saved('Đã khôi phục')});case 'clearDemo':return clearDemo()}

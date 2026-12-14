@@ -898,7 +898,7 @@ function openNotionNoteEditor(n = {}) {
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
           '<button type="button" id="nbFontDecBtn" title="Giảm cỡ chữ bài soạn">A−</button>' +
-          '<button type="button" id="nbFontResetBtn" data-nb-fontsize-lbl title="Nhấn để về mặc định 17px">' + (typeof getNoteFontSize === 'function' ? getNoteFontSize() : 17) + 'px</button>' +
+          '<button type="button" id="nbFontSizeBtn" class="nb-fs-pick" title="Chọn cỡ chữ bài soạn"><span data-nb-fontsize-lbl>' + (typeof getNoteFontSize === 'function' ? getNoteFontSize() : 17) + 'px</span> ▾</button>' +
           '<button type="button" id="nbFontIncBtn" title="Tăng cỡ chữ bài soạn">A+</button>' +
         '</div>' +
       '</div>' +
@@ -2023,10 +2023,10 @@ function openNotionNoteEditor(n = {}) {
   if (redoBtn) redoBtn.onclick = performRedo;
   const fontDecBtn = dlg.querySelector('#nbFontDecBtn');
   const fontIncBtn = dlg.querySelector('#nbFontIncBtn');
-  const fontResetBtn = dlg.querySelector('#nbFontResetBtn');
+  const fontSizeBtn = dlg.querySelector('#nbFontSizeBtn');
   if (fontDecBtn && typeof setNoteFontSize === 'function') fontDecBtn.onclick = () => setNoteFontSize(getNoteFontSize() - 1);
   if (fontIncBtn && typeof setNoteFontSize === 'function') fontIncBtn.onclick = () => setNoteFontSize(getNoteFontSize() + 1);
-  if (fontResetBtn && typeof setNoteFontSize === 'function') fontResetBtn.onclick = () => setNoteFontSize(17);
+  if (fontSizeBtn && typeof toggleNoteFontMenu === 'function') fontSizeBtn.onclick = ev => { ev.stopPropagation(); toggleNoteFontMenu(fontSizeBtn); };
   const indentBtn = dlg.querySelector('#nbIndentBtn');
   const outdentBtn = dlg.querySelector('#nbOutdentBtn');
   if (indentBtn) indentBtn.onclick = () => adjustBlockIndent(1);
