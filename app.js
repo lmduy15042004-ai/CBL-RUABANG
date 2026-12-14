@@ -794,18 +794,18 @@ function renderLessonRow(n,showOrder=true){
   const written=hasWrittenNote(n);
   const prefix=showOrder&&n.order?(n.order+'. '):'';
   const noteMeta=written
-    ? '<button type="button" class="lib-subpill is-note" data-a="note" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>'+(n.updatedBy?esc(n.updatedBy)+' · ':'')+fmt(n.updated)+'</span></button>'
+    ? '<div class="lib-subpill is-note">'+
+        '<button type="button" class="lib-subpill-main" data-a="note" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>'+(n.updatedBy?esc(n.updatedBy)+' · ':'')+fmt(n.updated)+'</span></button>'+
+        '<button type="button" class="lib-mini-edit" data-a="editNote" data-id="'+esc(n.id)+'">✎ Chỉnh sửa</button>'+
+      '</div>'
     : '<button type="button" class="lib-subpill is-empty" data-a="editNote" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>Chưa soạn · Bấm để viết</span></button>';
   const filesMeta=attached.length
-    ? '<div class="lib-subpill is-files"><b>📎 Tài liệu ('+attached.length+')</b><div class="lib-subpill-chips">'+attached.map(f=>'<button type="button" class="lib-mini-file" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</button>').join('')+'<button type="button" class="lib-mini-add" data-a="uploadForNote" data-id="'+esc(n.id)+'">+ Thêm</button></div></div>'
+    ? '<div class="lib-subpill is-files"><b>📎 Tài liệu đính kèm ('+attached.length+')</b><div class="lib-subpill-chips">'+attached.map(f=>'<button type="button" class="lib-mini-file" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</button>').join('')+'<button type="button" class="lib-mini-add" data-a="uploadForNote" data-id="'+esc(n.id)+'">+ Thêm</button></div></div>'
     : '<button type="button" class="lib-subpill is-empty" data-a="uploadForNote" data-id="'+esc(n.id)+'"><b>📎 Tài liệu đính kèm</b><span>Chưa có · + Thêm tài liệu</span></button>';
   return '<div class="lib-lesson-item">'+
     '<div class="syllabus-lesson">'+
       btn(prefix+esc(n.name),'note',n.id,'lesson-name')+
-      '<div class="row">'+
-        btn('Soạn bài','editNote',n.id,'link')+
-        btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+
-      '</div>'+
+      '<div class="row">'+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan lib-plan-btn')+'</div>'+
     '</div>'+
     '<div class="lib-lesson-sub">'+noteMeta+filesMeta+'</div>'+
   '</div>';
