@@ -8,10 +8,13 @@ const NB_BLOCK_TYPES = [
   { type: 'h1', icon: 'H1', label: 'Tiêu đề lớn', desc: 'Mục lớn (tự thêm vào Mục lục)' },
   { type: 'h2', icon: 'H2', label: 'Tiêu đề vừa', desc: 'Mục chính (tự thêm vào Mục lục)' },
   { type: 'h3', icon: 'H3', label: 'Tiêu đề nhỏ', desc: 'Mục con (tự thêm vào Mục lục)' },
-  { type: 'bullet', icon: '•', label: 'Danh sách gạch đầu dòng', desc: 'Ý liệt kê ngắn gọn' },
+  { type: 'bullet', icon: '•', label: 'Danh sách gạch đầu dòng', desc: 'Ý liệt kê (hỗ trợ thụt lề đa cấp)' },
+  { type: 'numbered', icon: '1.', label: 'Danh sách đánh số', desc: 'Đánh số 1. 2. 3. tự động & thụt lề nhiều cấp' },
   { type: 'todo', icon: '☑', label: 'Checklist / To-do', desc: 'Ô tích theo dõi tiến độ ôn tập' },
+  { type: 'toggle', icon: '▸', label: 'Mục thu gọn (Toggle)', desc: 'Ẩn/hiện chi tiết dài, tiêu chuẩn hoặc đáp án' },
   { type: 'callout', icon: '💡', label: 'Hộp nhấn mạnh (Callout)', desc: 'Lưu ý lâm sàng, bẫy đề thi, chẩn đoán' },
   { type: 'quote', icon: '❝', label: 'Trích dẫn (Quote)', desc: 'Trích dẫn guideline hoặc nguyên tắc' },
+  { type: 'math', icon: '∑', label: 'Công thức (LaTeX / Y khoa)', desc: 'Hiển thị công thức đẹp (vd: \\beta-hCG, eGFR, Na^+)' },
   { type: 'image', icon: '🖼', label: 'Hình ảnh', desc: 'Tải lên, kéo thả hoặc dán Ctrl+V + chỉnh cỡ/căn' },
   { type: 'cols', icon: '◫', label: '2 cột (Chữ + Hình)', desc: 'Đặt chữ & hình song song, căn dọc & ngang' },
   { type: 'table', icon: '▦', label: 'Bảng so sánh', desc: 'Bảng nhiều dòng/cột để so sánh bệnh học' },
@@ -24,7 +27,11 @@ function nbUid() {
 
 function nbDefaultBlock(type = 'p', extra = {}) {
   const base = { id: nbUid(), type, align: 'left' };
-  if (type === 'todo') return { ...base, html: '', checked: false, ...extra };
+  if (type === 'bullet') return { ...base, html: '', level: 0, ...extra };
+  if (type === 'numbered') return { ...base, html: '', level: 0, ...extra };
+  if (type === 'todo') return { ...base, html: '', checked: false, level: 0, ...extra };
+  if (type === 'toggle') return { ...base, html: '', bodyHtml: '', open: true, ...extra };
+  if (type === 'math') return { ...base, formula: '', ...extra };
   if (type === 'callout') return { ...base, icon: '💡', tone: 'blue', html: '', ...extra };
   if (type === 'image') return { ...base, src: '', caption: '', align: 'center', width: 80, ...extra };
   if (type === 'cols') {
@@ -42,6 +49,44 @@ function nbDefaultBlock(type = 'p', extra = {}) {
   }
   if (type === 'divider') return { id: nbUid(), type: 'divider' };
   return { ...base, html: '', ...extra };
+}
+
+
+function getNumberedLabel(blocks, idx) {
+  const b = blocks[idx];
+  const lvl = Math.max(0, Math.min(3, Number(b?.level) || 0));
+  let count = 1;
+  for (let i = idx - 1; i >= 0; i--) {
+    const prev = blocks[i];
+    if (prev.type !== 'numbered') break;
+    const pl = Math.max(0, Math.min(3, Number(prev.level) || 0));
+    if (pl < lvl) break;
+    if (pl === lvl) count++;
+  }
+  if (lvl === 1) return String.fromCharCode(96 + ((count - 1) % 26) + 1) + '.';
+  if (lvl === 2) {
+    const rom = ['i','ii','iii','iv','v','vi','vii','viii','ix','x','xi','xii'];
+    return (rom[count - 1] || count) + '.';
+  }
+  return count + '.';
+}
+
+function renderMathPretty(raw) {
+  let s = esc(String(raw || '').trim());
+  if (!s) return '<span class="muted">Nhập công thức (vd: \\beta-hCG, eGFR = 142 \\times (Scr/\\kappa)^\\alpha, CO_2)…</span>';
+  const sym = [
+    [/\\alpha\b/g, 'α'], [/\\beta\b/g, 'β'], [/\\gamma\b/g, 'γ'], [/\\delta\b/g, 'δ'],
+    [/\\Delta\b/g, 'Δ'], [/\\mu\b/g, 'μ'], [/\\kappa\b/g, 'κ'], [/\\lambda\b/g, 'λ'],
+    [/\\sigma\b/g, 'σ'], [/\\pi\b/g, 'π'], [/\\Omega\b/g, 'Ω'], [/\\times\b/g, '×'],
+    [/\\div\b/g, '÷'], [/\\pm\b/g, '±'], [/\\le\b/g, '≤'], [/\\ge\b/g, '≥'],
+    [/\\neq\b/g, '≠'], [/\\approx\b/g, '≈'], [/\\rightarrow\b|\\to\b/g, '→'],
+    [/\\leftarrow\b/g, '←'], [/\\leftrightarrow\b/g, '↔'], [/\\infty\b/g, '∞'], [/\\cdot\b/g, '·']
+  ];
+  for (const [reSym, rep] of sym) s = s.replace(reSym, rep);
+  s = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '<span class="nb-frac"><span class="nb-frac-num">$1</span><span class="nb-frac-den">$2</span></span>');
+  s = s.replace(/\^\{([^}]+)\}/g, '<sup>$1</sup>').replace(/\^([A-Za-z0-9+\-αβγδ]+)/g, '<sup>$1</sup>');
+  s = s.replace(/_\{([^}]+)\}/g, '<sub>$1</sub>').replace(/_([A-Za-z0-9+\-]+)/g, '<sub>$1</sub>');
+  return s;
 }
 
 function htmlToBlocks(htmlStr) {
@@ -63,6 +108,12 @@ function htmlToBlocks(htmlStr) {
     if (tag === 'H1' || tag === 'H2' || tag === 'H3') {
       const t = tag.toLowerCase();
       out.push(nbDefaultBlock(t, { html: node.innerHTML.trim(), align: node.style?.textAlign || 'left' }));
+    } else if (tag === 'DETAILS') {
+      const sum = node.querySelector(':scope > summary');
+      const titleH = sum ? sum.innerHTML.trim() : '';
+      const clone = node.cloneNode(true);
+      clone.querySelector(':scope > summary')?.remove();
+      out.push(nbDefaultBlock('toggle', { html: titleH, bodyHtml: clone.innerHTML.trim(), open: node.hasAttribute('open') }));
     } else if (tag === 'HR') {
       out.push(nbDefaultBlock('divider'));
     } else if (tag === 'BLOCKQUOTE') {
@@ -78,7 +129,7 @@ function htmlToBlocks(htmlStr) {
           clone.querySelectorAll('input[type="checkbox"]').forEach(c => c.remove());
           out.push(nbDefaultBlock('todo', { html: clone.innerHTML.trim(), checked: cb.hasAttribute('checked') || cb.checked }));
         } else {
-          out.push(nbDefaultBlock('bullet', { html: li.innerHTML.trim() }));
+          out.push(nbDefaultBlock(tag === 'OL' ? 'numbered' : 'bullet', { html: li.innerHTML.trim() }));
         }
       }
     } else if (tag === 'TABLE') {
@@ -151,6 +202,9 @@ function blocksToHtml(blocks) {
     if (b.type === 'h2') return '<h3' + alignStyle + '>' + nbCleanInline(b.html) + '</h3>';
     if (b.type === 'h3') return '<h3' + alignStyle + '>' + nbCleanInline(b.html) + '</h3>';
     if (b.type === 'bullet') return '<ul><li' + alignStyle + '>' + nbCleanInline(b.html) + '</li></ul>';
+    if (b.type === 'numbered') return '<ol><li' + alignStyle + '>' + nbCleanInline(b.html) + '</li></ol>';
+    if (b.type === 'toggle') return '<details open><summary>' + nbCleanInline(b.html) + '</summary><div>' + nbCleanInline(b.bodyHtml || '') + '</div></details>';
+    if (b.type === 'math') return '<p class="nb-v-math">' + renderMathPretty(b.formula || '') + '</p>';
     if (b.type === 'todo') return '<p' + alignStyle + '><input type="checkbox"' + (b.checked ? ' checked' : '') + '> ' + nbCleanInline(b.html) + '</p>';
     if (b.type === 'callout') return '<p' + alignStyle + '><b>' + esc(b.icon || '💡') + '</b> ' + nbCleanInline(b.html) + '</p>';
     if (b.type === 'quote') return '<p' + alignStyle + '><em>“' + nbCleanInline(b.html) + '”</em></p>';
@@ -179,9 +233,18 @@ function renderNoteBlocksView(n) {
     if (b.type === 'h1') return '<h1 class="nb-v-h1" id="nb-hd-' + idx + '" style="' + al + '">' + nbCleanInline(b.html) + '</h1>';
     if (b.type === 'h2') return '<h2 class="nb-v-h2" id="nb-hd-' + idx + '" style="' + al + '">' + nbCleanInline(b.html) + '</h2>';
     if (b.type === 'h3') return '<h3 class="nb-v-h3" id="nb-hd-' + idx + '" style="' + al + '">' + nbCleanInline(b.html) + '</h3>';
-    if (b.type === 'bullet') return '<div class="nb-v-bullet" style="' + al + '"><span class="nb-dot">•</span><div>' + nbCleanInline(b.html) + '</div></div>';
+    const ind = Math.max(0, Math.min(3, Number(b.level) || 0));
+    const indStyle = ind ? ';margin-left:' + (ind * 24) + 'px' : '';
+    if (b.type === 'bullet') return '<div class="nb-v-bullet" style="' + al + indStyle + '"><span class="nb-dot">' + (ind === 1 ? '◦' : (ind >= 2 ? '▪' : '•')) + '</span><div>' + nbCleanInline(b.html) + '</div></div>';
+    if (b.type === 'numbered') return '<div class="nb-v-bullet nb-v-num" style="' + al + indStyle + '"><span class="nb-num-lbl">' + esc(getNumberedLabel(blocks, idx)) + '</span><div>' + nbCleanInline(b.html) + '</div></div>';
+    if (b.type === 'toggle') {
+      return '<details class="nb-v-toggle" ' + (b.open !== false ? 'open' : '') + '><summary>' + nbCleanInline(b.html || 'Mục thu gọn') + '</summary><div class="nb-v-toggle-body">' + nbCleanInline(b.bodyHtml || '') + '</div></details>';
+    }
+    if (b.type === 'math') {
+      return '<div class="nb-v-math">' + renderMathPretty(b.formula || '') + '</div>';
+    }
     if (b.type === 'todo') {
-      return '<label class="nb-v-todo ' + (b.checked ? 'done' : '') + '" style="' + al + '"><input type="checkbox" data-nb-view-todo="' + esc(b.id) + '" ' + (b.checked ? 'checked' : '') + '><span>' + nbCleanInline(b.html) + '</span></label>';
+      return '<label class="nb-v-todo ' + (b.checked ? 'done' : '') + '" style="' + al + indStyle + '"><input type="checkbox" data-nb-view-todo="' + esc(b.id) + '" ' + (b.checked ? 'checked' : '') + '><span>' + nbCleanInline(b.html) + '</span></label>';
     }
     if (b.type === 'callout') {
       return '<div class="nb-v-callout nb-tone-' + esc(b.tone || 'blue') + '" style="' + al + '"><span class="nb-v-ico">' + esc(b.icon || '💡') + '</span><div class="nb-v-body">' + nbCleanInline(b.html) + '</div></div>';
@@ -784,6 +847,11 @@ function openNotionNoteEditor(n = {}) {
 
       '<div class="nb-toolbar" id="nbToolbar">' +
         '<div class="nb-tb-group">' +
+          '<button type="button" id="nbUndoBtn" title="Hoàn tác (Ctrl+Z)" disabled>↶</button>' +
+          '<button type="button" id="nbRedoBtn" title="Làm lại (Ctrl+Y)" disabled>↷</button>' +
+        '</div>' +
+        '<span class="nb-tb-sep"></span>' +
+        '<div class="nb-tb-group">' +
           '<button type="button" data-fmt="bold" title="In đậm (Ctrl+B)"><b>B</b></button>' +
           '<button type="button" data-fmt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>' +
           '<button type="button" data-fmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>' +
@@ -791,6 +859,7 @@ function openNotionNoteEditor(n = {}) {
           '<button type="button" data-fmt="hilite" title="Tô sáng vàng">🖍</button>' +
           '<button type="button" data-fmt="red" title="Chữ đỏ nhấn mạnh" style="color:#d32f45;font-weight:800">A</button>' +
           '<button type="button" data-fmt="blue" title="Chữ xanh" style="color:#1d4ed8;font-weight:800">A</button>' +
+          '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗</button>' +
           '<button type="button" data-fmt="clear" title="Xóa định dạng">✕</button>' +
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
@@ -808,8 +877,16 @@ function openNotionNoteEditor(n = {}) {
         '</div>' +
         '<span class="nb-tb-sep"></span>' +
         '<div class="nb-tb-group">' +
+          '<button type="button" id="nbOutdentBtn" title="Giảm thụt lề (Ctrl+[)">⇤</button>' +
+          '<button type="button" id="nbIndentBtn" title="Thụt lề cấp con (Ctrl+])">⇥</button>' +
+        '</div>' +
+        '<span class="nb-tb-sep"></span>' +
+        '<div class="nb-tb-group">' +
           '<button type="button" data-ins="h2" title="Thêm tiêu đề">+ H2</button>' +
+          '<button type="button" data-ins="numbered" title="Danh sách đánh số">+ 1.</button>' +
+          '<button type="button" data-ins="toggle" title="Mục thu gọn Toggle">+ ▸</button>' +
           '<button type="button" data-ins="todo" title="Thêm checklist">+ ☑</button>' +
+          '<button type="button" data-ins="math" title="Công thức Y khoa / LaTeX">+ ∑</button>' +
           '<button type="button" data-ins="callout" title="Thêm hộp nhấn mạnh">+ 💡</button>' +
           '<button type="button" data-ins="cols" title="Thêm khối 2 cột Chữ & Hình">+ ◫ 2 cột</button>' +
           '<button type="button" data-ins="image" class="img-add-btn" title="Thêm hình ảnh (hoặc kéo thả / Ctrl+V)">🖼 Thêm ảnh</button>' +
@@ -836,6 +913,28 @@ function openNotionNoteEditor(n = {}) {
       '</div>' +
 
       '<div class="nb-slash-menu" id="nbSlashMenu" hidden></div>' +
+      '<div class="nb-float-bar" id="nbFloatBar" hidden>' +
+        '<select id="nbFloatTurnInto" title="Đổi loại khối (Turn Into)">' +
+          '<option value="p">¶ Đoạn văn</option>' +
+          '<option value="h1">H1 Tiêu đề lớn</option>' +
+          '<option value="h2">H2 Tiêu đề vừa</option>' +
+          '<option value="h3">H3 Tiêu đề nhỏ</option>' +
+          '<option value="bullet">• Gạch đầu dòng</option>' +
+          '<option value="numbered">1. Đánh số</option>' +
+          '<option value="todo">☑ Checklist</option>' +
+          '<option value="toggle">▸ Toggle</option>' +
+          '<option value="callout">💡 Callout</option>' +
+          '<option value="quote">❝ Trích dẫn</option>' +
+        '</select>' +
+        '<button type="button" data-fmt="bold" title="In đậm"><b>B</b></button>' +
+        '<button type="button" data-fmt="italic" title="In nghiêng"><i>I</i></button>' +
+        '<button type="button" data-fmt="underline" title="Gạch dưới"><u>U</u></button>' +
+        '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
+        '<button type="button" data-fmt="hilite" title="Tô sáng">🖍</button>' +
+        '<button type="button" data-fmt="red" title="Chữ đỏ" style="color:#d32f45;font-weight:800">A</button>' +
+        '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">🔗</button>' +
+        '<button type="button" data-fmt="clear" title="Xóa định dạng">✕</button>' +
+      '</div>' +
       '<input hidden style="display:none" type="file" id="nbImgPicker" accept="image/*" multiple>' +
       '<input hidden style="display:none" type="file" id="nbDocxPicker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">' +
     '</div>'
@@ -1056,15 +1155,41 @@ function openNotionNoteEditor(n = {}) {
         '</table></div>' +
       '</div>';
     }
+    const ind = Math.max(0, Math.min(3, Number(b.level) || 0));
+    const indPx = ind ? 'margin-left:' + (ind * 24) + 'px;' : '';
     if (b.type === 'todo') {
-      return '<div class="nb-todo-row ' + (b.checked ? 'done' : '') + '">' +
+      return '<div class="nb-todo-row ' + (b.checked ? 'done' : '') + '" style="' + indPx + '">' +
         '<input type="checkbox" class="nb-todo-cb" data-nb-todo="' + idx + '" ' + (b.checked ? 'checked' : '') + '>' +
         '<div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Mục cần làm / cần ôn…">' + nbCleanInline(b.html) + '</div>' +
       '</div>';
     }
     if (b.type === 'bullet') {
-      return '<div class="nb-bullet-row"><span class="nb-dot">•</span>' +
+      const dotChar = ind === 1 ? '◦' : (ind >= 2 ? '▪' : '•');
+      return '<div class="nb-bullet-row" style="' + indPx + '"><span class="nb-dot">' + dotChar + '</span>' +
         '<div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Nội dung gạch đầu dòng…">' + nbCleanInline(b.html) + '</div>' +
+      '</div>';
+    }
+    if (b.type === 'numbered') {
+      return '<div class="nb-bullet-row nb-num-row" style="' + indPx + '"><span class="nb-num-lbl">' + esc(getNumberedLabel(state.blocks, idx)) + '</span>' +
+        '<div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Mục đánh số…">' + nbCleanInline(b.html) + '</div>' +
+      '</div>';
+    }
+    if (b.type === 'toggle') {
+      const isOpen = b.open !== false;
+      return '<div class="nb-toggle-edit ' + (isOpen ? 'is-open' : '') + '">' +
+        '<div class="nb-toggle-head">' +
+          '<button type="button" class="nb-toggle-arrow" data-nb-act="toggleOpen" data-nb-idx="' + idx + '" title="Đóng / mở nội dung">' + (isOpen ? '▾' : '▸') + '</button>' +
+          '<div class="nb-edit nb-toggle-title" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Tiêu đề mục thu gọn…">' + nbCleanInline(b.html) + '</div>' +
+        '</div>' +
+        (isOpen
+          ? '<div class="nb-edit nb-toggle-body" contenteditable="true" data-toggle-body="' + idx + '" data-placeholder="Nhập nội dung ẩn bên trong (tiêu chuẩn, đáp án, giải thích)…">' + nbCleanInline(b.bodyHtml || '') + '</div>'
+          : '') +
+      '</div>';
+    }
+    if (b.type === 'math') {
+      return '<div class="nb-math-edit">' +
+        '<div class="nb-math-preview" data-math-prev="' + idx + '">' + renderMathPretty(b.formula || '') + '</div>' +
+        '<input type="text" class="nb-math-inp" data-nb-math="' + idx + '" value="' + esc(b.formula || '') + '" placeholder="Gõ công thức: vd \\beta-hCG, eGFR = 142 \\times (Scr/\\kappa)^\\alpha, \\frac{a}{b}, CO_2…">' +
       '</div>';
     }
     if (b.type === 'callout') {
@@ -1168,6 +1293,124 @@ function openNotionNoteEditor(n = {}) {
   }
 
   let slashSelIdx = 0;
+  const undoStack = [];
+  const redoStack = [];
+  let lastSnapJson = JSON.stringify(state.blocks);
+  let snapTimer = null;
+  const undoBtn = dlg.querySelector('#nbUndoBtn');
+  const redoBtn = dlg.querySelector('#nbRedoBtn');
+  const floatBar = dlg.querySelector('#nbFloatBar');
+  const floatTurnInto = dlg.querySelector('#nbFloatTurnInto');
+
+  function updateUndoButtons() {
+    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+    if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+  }
+  function pushUndoSnapshot() {
+    const curJson = JSON.stringify(state.blocks);
+    if (curJson === lastSnapJson) return;
+    undoStack.push(lastSnapJson);
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+    lastSnapJson = curJson;
+    updateUndoButtons();
+  }
+  function scheduleTypingSnapshot() {
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(pushUndoSnapshot, 650);
+  }
+  function performUndo() {
+    clearTimeout(snapTimer);
+    const curJson = JSON.stringify(state.blocks);
+    if (curJson !== lastSnapJson) {
+      undoStack.push(lastSnapJson);
+      lastSnapJson = curJson;
+    }
+    if (!undoStack.length) return;
+    redoStack.push(JSON.stringify(state.blocks));
+    const prev = undoStack.pop();
+    state.blocks = JSON.parse(prev);
+    lastSnapJson = prev;
+    updateUndoButtons();
+    renderBlocks();
+    scheduleAutoSave();
+  }
+  function performRedo() {
+    if (!redoStack.length) return;
+    undoStack.push(JSON.stringify(state.blocks));
+    const next = redoStack.pop();
+    state.blocks = JSON.parse(next);
+    lastSnapJson = next;
+    updateUndoButtons();
+    renderBlocks();
+    scheduleAutoSave();
+  }
+  function adjustBlockIndent(delta) {
+    const idx = state.blocks.findIndex(b => b.id === activeBlockId);
+    if (idx < 0) return;
+    const b = state.blocks[idx];
+    if (!['bullet', 'numbered', 'todo'].includes(b.type)) return;
+    pushUndoSnapshot();
+    b.level = Math.max(0, Math.min(3, (Number(b.level) || 0) + delta));
+    renderBlocks(idx, 'end');
+    scheduleAutoSave();
+  }
+  function applyInlineFormat(f) {
+    if (savedSelectionRange) {
+      const sc = savedSelectionRange.startContainer;
+      const host = (sc.nodeType === 1 ? sc : sc.parentElement)?.closest?.('[contenteditable="true"]');
+      if (host) host.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(savedSelectionRange);
+      }
+    }
+    if (f === 'link') {
+      const url = prompt('Nhập đường dẫn liên kết (https://…):', 'https://');
+      if (url && /^https?:\/\//i.test(url.trim())) {
+        document.execCommand('createLink', false, url.trim());
+      }
+    } else if (f === 'hilite') document.execCommand('hiliteColor', false, '#fef08a');
+    else if (f === 'red') document.execCommand('foreColor', false, '#d32f45');
+    else if (f === 'blue') document.execCommand('foreColor', false, '#1d4ed8');
+    else if (f === 'clear') document.execCommand('removeFormat', false, null);
+    else document.execCommand(f, false, null);
+    // Sync innerHTML of active block immediately
+    const activeEd = blocksEl.querySelector('[data-nb-edit].is-focused, [contenteditable="true"]:focus');
+    if (activeEd && activeEd.matches('[data-nb-edit]')) {
+      const i = Number(activeEd.dataset.nbEdit);
+      if (state.blocks[i]) state.blocks[i].html = activeEd.innerHTML;
+    } else if (activeEd && activeEd.matches('[data-toggle-body]')) {
+      const i = Number(activeEd.dataset.toggleBody);
+      if (state.blocks[i]) state.blocks[i].bodyHtml = activeEd.innerHTML;
+    }
+    scheduleTypingSnapshot();
+    scheduleAutoSave();
+  }
+  function updateFloatBar() {
+    if (!floatBar) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !blocksEl.contains(sel.anchorNode) || !sel.toString().trim()) {
+      floatBar.hidden = true;
+      return;
+    }
+    const r = sel.getRangeAt(0);
+    const rect = r.getBoundingClientRect();
+    const dlgRect = dlg.getBoundingClientRect();
+    if (!rect.width && !rect.height) { floatBar.hidden = true; return; }
+    // Sync Turn Into dropdown to active block type
+    const curBlk = state.blocks.find(b => b.id === activeBlockId);
+    if (floatTurnInto && curBlk && [...floatTurnInto.options].some(o => o.value === curBlk.type)) {
+      floatTurnInto.value = curBlk.type;
+    }
+    floatBar.hidden = false;
+    const barW = floatBar.offsetWidth || 340;
+    const topPos = Math.max(54, rect.top - dlgRect.top - 48);
+    const leftPos = Math.max(12, Math.min(dlgRect.width - barW - 12, rect.left - dlgRect.left + rect.width / 2 - barW / 2));
+    floatBar.style.top = topPos + 'px';
+    floatBar.style.left = leftPos + 'px';
+  }
 
   function renderBlocks(focusIdx = -1, focusPos = 'end') {
     blocksEl.innerHTML = state.blocks.map((b, idx) =>
@@ -1223,6 +1466,7 @@ function openNotionNoteEditor(n = {}) {
   }
 
   function insertOrConvertBlock(idx, type, replaceEmpty = false) {
+    pushUndoSnapshot();
     const cur = state.blocks[idx];
     const isCurrentEmpty = replaceEmpty && cur && (cur.type === 'p' || cur.type === 'bullet') && !String(cur.html || '').replace(/<[^>]+>/g, '').replace(/^\/.*$/, '').trim();
     const nb = nbDefaultBlock(type);
@@ -1347,29 +1591,73 @@ function openNotionNoteEditor(n = {}) {
   document.addEventListener('selectionchange', captureSelection);
   dlg.addEventListener('close', () => document.removeEventListener('selectionchange', captureSelection), { once: true });
 
+  if (undoBtn) undoBtn.onclick = performUndo;
+  if (redoBtn) redoBtn.onclick = performRedo;
+  const indentBtn = dlg.querySelector('#nbIndentBtn');
+  const outdentBtn = dlg.querySelector('#nbOutdentBtn');
+  if (indentBtn) indentBtn.onclick = () => adjustBlockIndent(1);
+  if (outdentBtn) outdentBtn.onclick = () => adjustBlockIndent(-1);
+
+  if (floatBar) {
+    floatBar.onmousedown = e => { if (e.target.tagName !== 'SELECT') e.preventDefault(); };
+    floatBar.addEventListener('click', ev => {
+      const btnFmt = ev.target.closest('[data-fmt]');
+      if (btnFmt) {
+        applyInlineFormat(btnFmt.dataset.fmt);
+        return;
+      }
+    });
+  }
+  if (floatTurnInto) {
+    floatTurnInto.onchange = () => {
+      const idx = state.blocks.findIndex(b => b.id === activeBlockId);
+      if (idx < 0) return;
+      const cur = state.blocks[idx];
+      const newType = floatTurnInto.value;
+      if (cur.type === newType) return;
+      pushUndoSnapshot();
+      const nb = nbDefaultBlock(newType);
+      nb.id = cur.id;
+      nb.html = cur.html || '';
+      nb.align = cur.align || 'left';
+      if (cur.level) nb.level = cur.level;
+      state.blocks[idx] = nb;
+      floatBar.hidden = true;
+      renderBlocks(idx, 'end');
+      scheduleAutoSave();
+    };
+  }
+  document.addEventListener('selectionchange', updateFloatBar);
+  dlg.addEventListener('close', () => document.removeEventListener('selectionchange', updateFloatBar), { once: true });
+  canvasWrap.addEventListener('scroll', () => { if (floatBar) floatBar.hidden = true; }, { passive: true });
+
+  // Global editor keyboard shortcuts: Ctrl+Z / Ctrl+Y / Ctrl+K / Ctrl+] / Ctrl+[
+  dlg.addEventListener('keydown', ev => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    const k = ev.key.toLowerCase();
+    if (k === 'z' && !ev.shiftKey) {
+      if (undoStack.length) { ev.preventDefault(); performUndo(); }
+    } else if (k === 'y' || (k === 'z' && ev.shiftKey)) {
+      if (redoStack.length) { ev.preventDefault(); performRedo(); }
+    } else if (k === 'k') {
+      ev.preventDefault();
+      applyInlineFormat('link');
+    } else if (ev.key === ']') {
+      ev.preventDefault();
+      adjustBlockIndent(1);
+    } else if (ev.key === '[') {
+      ev.preventDefault();
+      adjustBlockIndent(-1);
+    }
+  });
+
   // Formatting, alignment & insert toolbar
   const toolbar = dlg.querySelector('#nbToolbar');
   toolbar.onmousedown = e => e.preventDefault();
   toolbar.addEventListener('click', ev => {
     const btnFmt = ev.target.closest('[data-fmt]');
     if (btnFmt) {
-      if (savedSelectionRange) {
-        const sc = savedSelectionRange.startContainer;
-        const host = (sc.nodeType === 1 ? sc : sc.parentElement)?.closest?.('[contenteditable="true"]');
-        if (host) host.focus({ preventScroll: true });
-        const sel = window.getSelection();
-        if (sel) {
-          sel.removeAllRanges();
-          sel.addRange(savedSelectionRange);
-        }
-      }
-      const f = btnFmt.dataset.fmt;
-      if (f === 'hilite') document.execCommand('hiliteColor', false, '#fef08a');
-      else if (f === 'red') document.execCommand('foreColor', false, '#d32f45');
-      else if (f === 'blue') document.execCommand('foreColor', false, '#1d4ed8');
-      else if (f === 'clear') document.execCommand('removeFormat', false, null);
-      else document.execCommand(f, false, null);
-      scheduleAutoSave();
+      applyInlineFormat(btnFmt.dataset.fmt);
       return;
     }
     const btnAlign = ev.target.closest('[data-align]');
@@ -1434,13 +1722,15 @@ function openNotionNoteEditor(n = {}) {
       const plain = t.textContent || '';
       // Auto-convert Word/Markdown typing shortcuts at start of paragraph
       if (b.type === 'p') {
-        const normP = plain.replace(/ /g, ' ');
+        const normP = plain.replace(/\u00a0/g, ' ');
         const shortcuts = [
           [/^###\s/, 'h3'],
           [/^##\s/, 'h2'],
           [/^#\s/, 'h1'],
           [/^[-*•]\s/, 'bullet'],
+          [/^1\.\s/, 'numbered'],
           [/^\[\s?\]\s/, 'todo'],
+          [/^>>\s/, 'toggle'],
           [/^>\s/, 'quote']
         ];
         for (const [re, newType] of shortcuts) {
@@ -1489,6 +1779,20 @@ function openNotionNoteEditor(n = {}) {
       const idx = Number(t.dataset.nbIdx);
       const side = t.dataset.colCaption;
       if (state.blocks[idx]?.[side]) state.blocks[idx][side].caption = t.value;
+      scheduleAutoSave();
+    } else if (t.matches('[data-toggle-body]')) {
+      const idx = Number(t.dataset.toggleBody);
+      if (state.blocks[idx]) state.blocks[idx].bodyHtml = t.innerHTML;
+      scheduleTypingSnapshot();
+      scheduleAutoSave();
+    } else if (t.matches('[data-nb-math]')) {
+      const idx = Number(t.dataset.nbMath);
+      if (state.blocks[idx]) {
+        state.blocks[idx].formula = t.value;
+        const prevEl = blocksEl.querySelector('[data-math-prev="' + idx + '"]');
+        if (prevEl) prevEl.innerHTML = renderMathPretty(t.value);
+      }
+      scheduleTypingSnapshot();
       scheduleAutoSave();
     } else if (t.matches('[data-tbl-r]')) {
       const idx = Number(t.dataset.nbIdx);
@@ -1638,7 +1942,7 @@ function openNotionNoteEditor(n = {}) {
         }
       }
       const isEmpty = !t.textContent.trim();
-      if (isEmpty && (b.type === 'bullet' || b.type === 'todo' || b.type === 'quote' || b.type === 'callout')) {
+      if (isEmpty && (b.type === 'bullet' || b.type === 'numbered' || b.type === 'todo' || b.type === 'quote' || b.type === 'callout')) {
         // Pressing Enter on an empty list/quote item exits format to plain paragraph
         const pBlock = nbDefaultBlock('p');
         pBlock.id = b.id;
@@ -1650,9 +1954,11 @@ function openNotionNoteEditor(n = {}) {
       // Split current block HTML at cursor position
       const { before, after } = splitHtmlAtCaret(t);
       b.html = before;
-      const nextType = (b.type === 'bullet' || b.type === 'todo') && !isEmpty ? b.type : 'p';
+      pushUndoSnapshot();
+      const nextType = (b.type === 'bullet' || b.type === 'numbered' || b.type === 'todo') && !isEmpty ? b.type : 'p';
       const nb = nbDefaultBlock(nextType);
       nb.html = after;
+      if (nextType === b.type && b.level) nb.level = b.level;
       state.blocks.splice(idx + 1, 0, nb);
       activeBlockId = nb.id;
       closeSlashMenu();
@@ -1728,6 +2034,12 @@ function openNotionNoteEditor(n = {}) {
     const b = state.blocks[idx];
     if (!b) return;
 
+    if (act === 'toggleOpen') {
+      b.open = b.open === false ? true : false;
+      renderBlocks();
+      scheduleAutoSave();
+      return;
+    }
     if (act === 'openSlash') {
       openSlashMenu(idx, el, '');
     } else if (act === 'moveUp' && idx > 0) {
@@ -1739,6 +2051,7 @@ function openNotionNoteEditor(n = {}) {
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'dup') {
+      pushUndoSnapshot();
       const copy = JSON.parse(JSON.stringify(b));
       copy.id = nbUid();
       state.blocks.splice(idx + 1, 0, copy);
@@ -1746,6 +2059,7 @@ function openNotionNoteEditor(n = {}) {
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'del') {
+      pushUndoSnapshot();
       if (state.blocks.length <= 1) state.blocks[0] = nbDefaultBlock('p');
       else state.blocks.splice(idx, 1);
       activeBlockId = state.blocks[Math.max(0, idx - 1)].id;

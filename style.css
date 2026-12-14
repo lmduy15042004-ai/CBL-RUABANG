@@ -453,3 +453,30 @@ body.auth-locked>header,body.auth-locked>nav,body.auth-locked>main{display:none!
   .auth-gate-card{padding:22px 18px;border-radius:16px}
   #authGateForm input{font-size:16px}
 }
+
+/* === v1.6.0 AppFlowy / Notion Pro Editor (Floating Toolbar, Toggle, Numbered, Math) === */
+.nb-float-bar{position:absolute;z-index:40;display:flex;align-items:center;gap:3px;padding:5px 7px;background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 12px 30px rgba(15,28,70,.18)}
+.nb-float-bar[hidden]{display:none!important}
+.nb-float-bar select{padding:4px 6px;font-size:12.5px;font-weight:700;border-radius:7px;border:1px solid var(--line);background:var(--pale);color:var(--ink);width:auto;max-width:136px}
+.nb-float-bar button{border:0;background:transparent;padding:5px 8px;border-radius:7px;font-size:13px;color:var(--ink);cursor:pointer}
+.nb-float-bar button:hover{background:var(--pale)}
+.nb-num-lbl{min-width:22px;font-weight:700;color:var(--blue);padding-top:3px;flex-shrink:0;font-variant-numeric:tabular-nums}
+.nb-toggle-edit{border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:color-mix(in srgb,var(--pale) 45%,transparent)}
+.nb-toggle-head{display:flex;align-items:flex-start;gap:6px}
+.nb-toggle-arrow{border:0;background:transparent;font-size:16px;line-height:1.4;color:var(--blue);cursor:pointer;padding:2px 4px;border-radius:6px;flex-shrink:0}
+.nb-toggle-arrow:hover{background:var(--pale)}
+.nb-toggle-title{font-weight:700;flex:1}
+.nb-toggle-body{margin:4px 0 2px 26px;padding:6px 10px;border-left:2px solid var(--line);font-size:14.5px;min-height:28px}
+.nb-v-toggle{margin:8px 0;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--pale)}
+.nb-v-toggle summary{cursor:pointer;font-weight:700;color:var(--ink);list-style:none;display:flex;align-items:center;gap:8px}
+.nb-v-toggle summary::-webkit-details-marker{display:none}
+.nb-v-toggle summary:before{content:'▸';color:var(--blue);font-size:14px;transition:transform .15s}
+.nb-v-toggle[open] summary:before{transform:rotate(90deg)}
+.nb-v-toggle-body{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);line-height:1.65}
+.nb-math-edit{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--pale)}
+.nb-math-preview,.nb-v-math{font-family:'Cambria Math','Times New Roman',Georgia,serif;font-size:18px;text-align:center;padding:8px 10px;color:var(--ink);letter-spacing:.2px}
+.nb-v-math{margin:10px 0;background:var(--pale);border:1px solid var(--line);border-radius:10px}
+.nb-math-inp{width:100%;margin-top:6px;font-family:ui-monospace,monospace;font-size:13px!important;background:var(--panel)}
+.nb-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 3px;line-height:1.1;font-size:.88em}
+.nb-frac-num{border-bottom:1.5px solid currentColor;padding:0 4px 1px}
+.nb-frac-den{padding:1px 4px 0}
