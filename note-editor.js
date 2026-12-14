@@ -883,6 +883,7 @@ function openNotionNoteEditor(n = {}) {
           '<button type="button" class="chip" id="nbFindToggleBtn" title="Tìm &amp; Thay thế (Ctrl+F)">' + WC_ICONS.find + ' Tìm</button>' +
           '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx)">' + WC_ICONS.page + ' Nhập Word</button>' +
           '<button type="button" class="chip" id="nbSyncNowBtn">↻ Đồng bộ</button>' +
+          '<button type="button" class="chip nb-del-note-btn" id="nbDeleteNoteBtn" title="Xóa bài soạn này">🗑 Xóa bài</button>' +
           '<button type="button" class="primary" id="nbSaveCloseBtn">✓ Lưu &amp; Đóng</button>' +
         '</div>' +
       '</div>' +
@@ -1086,9 +1087,13 @@ function openNotionNoteEditor(n = {}) {
     if (!attachStrip) return;
     const attached = typeof filesForNote === 'function' ? filesForNote(state.id) : [];
     const chipsHtml = attached.length
-      ? attached.map(f =>
-          '<button type="button" class="nb-attach-chip" data-nb-open-file="' + esc(f.id) + '" title="' + esc(f.name) + '">📄 ' + esc(f.name) + '</button>'
-        ).join('')
+      ? attached.map(f => {
+          const canDel = !/^bsnt26-.*-pdf$/.test(String(f.id)) && (!f.shared || (typeof canDeleteShared === 'function' && canDeleteShared(f)));
+          return '<div class="nb-attach-item">' +
+            '<button type="button" class="nb-attach-chip" data-nb-open-file="' + esc(f.id) + '" title="' + esc(f.name) + '">📄 ' + esc(f.name) + '</button>' +
+            (canDel ? '<button type="button" class="nb-attach-del" data-nb-del-file="' + esc(f.id) + '" title="Xóa tệp đính kèm">✕</button>' : '') +
+          '</div>';
+        }).join('')
       : '<small class="muted">Chưa có tài liệu đính kèm</small>';
     const linkFormHtml = attachLinkOpen
       ? '<div class="nb-attach-link-form">' +
@@ -1117,6 +1122,21 @@ function openNotionNoteEditor(n = {}) {
           await saveAndSync(true);
           if (typeof fileDetail === 'function') fileDetail(fid);
         }
+      };
+    });
+    attachStrip.querySelectorAll('[data-nb-del-file]').forEach(b => {
+      b.onclick = async ev => {
+        ev.stopPropagation();
+        const fid = b.dataset.nbDelFile;
+        const f = attached.find(x => x.id === fid);
+        if (!f) return;
+        let ok = false;
+        if (f.shared && typeof deleteSharedFileById === 'function') {
+          ok = await deleteSharedFileById(fid, true);
+        } else if (typeof deleteLocalFileById === 'function') {
+          ok = await deleteLocalFileById(fid, true);
+        }
+        if (ok) renderAttachStrip();
       };
     });
     const linkToggle = attachStrip.querySelector('#nbAttachLinkToggle');
@@ -2136,6 +2156,20 @@ function openNotionNoteEditor(n = {}) {
     await syncSharedNotes(false);
     renderAttachStrip();
   };
+  const delNoteBtn = dlg.querySelector('#nbDeleteNoteBtn');
+  if (delNoteBtn) {
+    delNoteBtn.onclick = async () => {
+      clearTimeout(autoSaveTimer);
+      const exists = S.notes.some(x => x.id === state.id);
+      if (!exists) {
+        if (confirm('Hủy bài soạn mới chưa lưu này?')) dlg.close();
+        return;
+      }
+      if (typeof deleteNoteById === 'function') {
+        await deleteNoteById(state.id);
+      }
+    };
+  }
   dlg.querySelector('#nbSaveCloseBtn').onclick = async () => {
     clearTimeout(autoSaveTimer);
     await saveAndSync(true);

@@ -604,3 +604,21 @@ body.dark .nb-canvas-wrap.wc-page-mode{background:#0f172a}
   .wc-tabs{overflow-x:auto;max-width:100%}
   .wc-find-bar input{width:130px}
 }
+
+/* === v1.9.5 Delete Controls for Notes & Files === */
+div.card.doc{cursor:pointer}
+.doc-del-btn{position:absolute;top:8px;right:8px;z-index:3;width:28px;height:28px;padding:0;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(15,23,42,.58);color:#fff;font-size:13px;display:inline-flex;align-items:center;justify-content:center;opacity:.85;transition:background .15s,opacity .15s}
+.doc-del-btn:hover{background:#d32f45;border-color:#d32f45;opacity:1;transform:none}
+.lib-mini-del{display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid rgba(211,47,69,.32);background:var(--surface);color:#d32f45;white-space:nowrap;transition:background .15s,border-color .15s}
+.lib-mini-del:hover{background:rgba(211,47,69,.1);border-color:#d32f45}
+body.dark .lib-mini-del{color:#fda4af;border-color:rgba(253,164,175,.35)}
+.lib-mini-file-wrap{display:inline-flex;align-items:center;gap:3px;max-width:100%}
+.lib-chip-del{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:999px;border:1px solid rgba(211,47,69,.3);background:var(--surface);color:#d32f45;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0}
+.lib-chip-del:hover{background:#d32f45;color:#fff;border-color:#d32f45;transform:none}
+.nb-attach-item{display:flex;align-items:center;gap:5px;width:100%}
+.nb-attach-item .nb-attach-chip{flex:1;min-width:0}
+.nb-attach-del{display:inline-flex;align-items:center;justify-content:center;width:26px;height:28px;padding:0;border-radius:8px;border:1px solid rgba(211,47,69,.3);background:var(--surface);color:#d32f45;font-size:11.5px;font-weight:700;cursor:pointer;flex-shrink:0}
+.nb-attach-del:hover{background:#d32f45;color:#fff;border-color:#d32f45;transform:none}
+.nb-del-note-btn,.danger-btn{color:#d32f45!important;border-color:rgba(211,47,69,.36)!important}
+.nb-del-note-btn:hover,.danger-btn:hover{background:rgba(211,47,69,.1)!important;border-color:#d32f45!important}
+body.dark .nb-del-note-btn,body.dark .danger-btn{color:#fda4af!important;border-color:rgba(253,164,175,.38)!important}
