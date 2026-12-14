@@ -818,7 +818,7 @@ function renderUnifiedOutlineSection(nq){
               btn(prefix+esc(n.name)+(hasWrittenNote(n)?' <span class="lib-note-badge">✦ Bài soạn</span>':'')+(fc?'<span class="attach-count">📎 '+fc+'</span>':''),'note',n.id,'lesson-name')+
               '<div class="row">'+
                 btn('Soạn bài','editNote',n.id,'link')+
-                btn(ic('cal')+' Lên lịch h��c','linkCal',n.id,'lesson-plan')+
+                btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan')+
               '</div>'+
             '</div>';
           }).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
