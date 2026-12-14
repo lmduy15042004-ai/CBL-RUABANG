@@ -1,0 +1,1605 @@
+// note-editor.js — Trình soạn bài theo khối kiểu Notion / AppFlowy (kéo thả, ảnh, căn dọc/ngang, mục lục & tự động đồng bộ đa tài khoản)
+let sharedNotesOnline = false;
+let sharedNotesMissingTable = false;
+let sbNotesChannel = null;
+
+const NB_BLOCK_TYPES = [
+  { type: 'p', icon: '¶', label: 'Đoạn văn bản', desc: 'Văn bản thường có định dạng đậm/nghiêng/màu' },
+  { type: 'h1', icon: 'H1', label: 'Tiêu đề lớn', desc: 'Mục lớn (tự thêm vào Mục lục)' },
+  { type: 'h2', icon: 'H2', label: 'Tiêu đề vừa', desc: 'Mục chính (tự thêm vào Mục lục)' },
+  { type: 'h3', icon: 'H3', label: 'Tiêu đề nhỏ', desc: 'Mục con (tự thêm vào Mục lục)' },
+  { type: 'bullet', icon: '•', label: 'Danh sách gạch đầu dòng', desc: 'Ý liệt kê ngắn gọn' },
+  { type: 'todo', icon: '☑', label: 'Checklist / To-do', desc: 'Ô tích theo dõi tiến độ ôn tập' },
+  { type: 'callout', icon: '💡', label: 'Hộp nhấn mạnh (Callout)', desc: 'Lưu ý lâm sàng, bẫy đề thi, chẩn đoán' },
+  { type: 'quote', icon: '❝', label: 'Trích dẫn (Quote)', desc: 'Trích dẫn guideline hoặc nguyên tắc' },
+  { type: 'image', icon: '🖼', label: 'Hình ảnh', desc: 'Tải lên, kéo thả hoặc dán Ctrl+V + chỉnh cỡ/căn' },
+  { type: 'cols', icon: '◫', label: '2 cột (Chữ + Hình)', desc: 'Đặt chữ & hình song song, căn dọc & ngang' },
+  { type: 'table', icon: '▦', label: 'Bảng so sánh', desc: 'Bảng nhiều dòng/cột để so sánh bệnh học' },
+  { type: 'divider', icon: '―', label: 'Đường kẻ phân cách', desc: 'Ngăn cách rõ giữa các phần' }
+];
+
+function nbUid() {
+  return 'blk-' + Math.random().toString(36).slice(2, 9);
+}
+
+function nbDefaultBlock(type = 'p', extra = {}) {
+  const base = { id: nbUid(), type, align: 'left' };
+  if (type === 'todo') return { ...base, html: '', checked: false, ...extra };
+  if (type === 'callout') return { ...base, icon: '💡', tone: 'blue', html: '', ...extra };
+  if (type === 'image') return { ...base, src: '', caption: '', align: 'center', width: 80, ...extra };
+  if (type === 'cols') {
+    return {
+      ...base,
+      valign: 'center',
+      ratio: '50-50',
+      left: { kind: 'text', html: '', src: '', caption: '', align: 'left' },
+      right: { kind: 'image', html: '', src: '', caption: '', align: 'center' },
+      ...extra
+    };
+  }
+  if (type === 'table') {
+    return { ...base, rows: [['Tiêu chí', 'Đặc điểm'], ['', '']], ...extra };
+  }
+  if (type === 'divider') return { id: nbUid(), type: 'divider' };
+  return { ...base, html: '', ...extra };
+}
+
+function htmlToBlocks(htmlStr) {
+  const raw = String(htmlStr || '').trim();
+  if (!raw) return [nbDefaultBlock('p')];
+  const tpl = document.createElement('template');
+  tpl.innerHTML = raw;
+  const out = [];
+
+  function walkNode(node) {
+    if (node.nodeType === 3) {
+      const txt = node.textContent.trim();
+      if (txt) out.push(nbDefaultBlock('p', { html: esc(txt) }));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toUpperCase();
+
+    if (tag === 'H1' || tag === 'H2' || tag === 'H3') {
+      const t = tag.toLowerCase();
+      out.push(nbDefaultBlock(t, { html: node.innerHTML.trim(), align: node.style?.textAlign || 'left' }));
+    } else if (tag === 'HR') {
+      out.push(nbDefaultBlock('divider'));
+    } else if (tag === 'BLOCKQUOTE') {
+      out.push(nbDefaultBlock('quote', { html: node.innerHTML.trim(), align: node.style?.textAlign || 'left' }));
+    } else if (tag === 'IMG') {
+      const src = node.getAttribute('src') || '';
+      if (src) out.push(nbDefaultBlock('image', { src, caption: node.getAttribute('alt') || '' }));
+    } else if (tag === 'UL' || tag === 'OL') {
+      for (const li of node.querySelectorAll(':scope > li')) {
+        const cb = li.querySelector('input[type="checkbox"]');
+        if (cb) {
+          const clone = li.cloneNode(true);
+          clone.querySelectorAll('input[type="checkbox"]').forEach(c => c.remove());
+          out.push(nbDefaultBlock('todo', { html: clone.innerHTML.trim(), checked: cb.hasAttribute('checked') || cb.checked }));
+        } else {
+          out.push(nbDefaultBlock('bullet', { html: li.innerHTML.trim() }));
+        }
+      }
+    } else if (tag === 'TABLE') {
+      const rows = [];
+      for (const tr of node.querySelectorAll('tr')) {
+        const cells = [...tr.querySelectorAll('th,td')].map(c => c.innerHTML.trim());
+        if (cells.length) rows.push(cells);
+      }
+      if (rows.length) out.push(nbDefaultBlock('table', { rows }));
+    } else if (tag === 'P' || tag === 'DIV') {
+      const imgs = [...node.querySelectorAll(':scope > img')];
+      if (imgs.length && !node.textContent.trim()) {
+        imgs.forEach(img => out.push(nbDefaultBlock('image', { src: img.getAttribute('src') || '', caption: img.getAttribute('alt') || '' })));
+        return;
+      }
+      const cb = node.querySelector(':scope > input[type="checkbox"]');
+      if (cb) {
+        const clone = node.cloneNode(true);
+        clone.querySelectorAll('input[type="checkbox"]').forEach(c => c.remove());
+        out.push(nbDefaultBlock('todo', { html: clone.innerHTML.trim(), checked: cb.hasAttribute('checked') || cb.checked }));
+        return;
+      }
+      if (node.querySelector('h1,h2,h3,ul,ol,table,hr')) {
+        for (const ch of node.childNodes) walkNode(ch);
+        return;
+      }
+      const inner = node.innerHTML.trim();
+      if (inner && inner !== '<br>') {
+        out.push(nbDefaultBlock('p', { html: inner, align: node.style?.textAlign || 'left' }));
+      }
+    } else {
+      const inner = node.innerHTML?.trim();
+      if (inner) out.push(nbDefaultBlock('p', { html: inner }));
+    }
+  }
+
+  for (const ch of tpl.content.childNodes) walkNode(ch);
+  return out.length ? out : [nbDefaultBlock('p')];
+}
+
+function nbCleanInline(html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = String(html || '');
+  const allowed = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'MARK', 'SPAN', 'A', 'CODE', 'BR', 'SUB', 'SUP']);
+  for (const el of [...tpl.content.querySelectorAll('*')]) {
+    if (!allowed.has(el.tagName)) {
+      el.replaceWith(...el.childNodes);
+      continue;
+    }
+    const href = el.getAttribute('href') || '';
+    const color = el.style?.color || '';
+    const bg = el.style?.backgroundColor || '';
+    for (const a of [...el.attributes]) el.removeAttribute(a.name);
+    if (el.tagName === 'A' && /^https?:\/\//i.test(href)) {
+      el.href = href;
+      el.target = '_blank';
+      el.rel = 'noopener noreferrer';
+    }
+    if (color) el.style.color = color;
+    if (bg) el.style.backgroundColor = bg;
+  }
+  return tpl.innerHTML;
+}
+
+function blocksToHtml(blocks) {
+  if (!Array.isArray(blocks) || !blocks.length) return '';
+  return blocks.map(b => {
+    const alignStyle = b.align && b.align !== 'left' ? ' style="text-align:' + esc(b.align) + '"' : '';
+    if (b.type === 'h1') return '<h2' + alignStyle + '>' + nbCleanInline(b.html) + '</h2>';
+    if (b.type === 'h2') return '<h3' + alignStyle + '>' + nbCleanInline(b.html) + '</h3>';
+    if (b.type === 'h3') return '<h3' + alignStyle + '>' + nbCleanInline(b.html) + '</h3>';
+    if (b.type === 'bullet') return '<ul><li' + alignStyle + '>' + nbCleanInline(b.html) + '</li></ul>';
+    if (b.type === 'todo') return '<p' + alignStyle + '><input type="checkbox"' + (b.checked ? ' checked' : '') + '> ' + nbCleanInline(b.html) + '</p>';
+    if (b.type === 'callout') return '<p' + alignStyle + '><b>' + esc(b.icon || '💡') + '</b> ' + nbCleanInline(b.html) + '</p>';
+    if (b.type === 'quote') return '<p' + alignStyle + '><em>“' + nbCleanInline(b.html) + '”</em></p>';
+    if (b.type === 'image') return b.src ? '<p><img src="' + esc(b.src) + '" alt="' + esc(b.caption || 'Hình minh họa') + '"></p>' : '';
+    if (b.type === 'cols') {
+      const renderSide = side => side?.kind === 'image'
+        ? (side.src ? '<p><img src="' + esc(side.src) + '" alt="' + esc(side.caption || '') + '"></p>' : '')
+        : '<p>' + nbCleanInline(side?.html || '') + '</p>';
+      return '<div>' + renderSide(b.left) + renderSide(b.right) + '</div>';
+    }
+    if (b.type === 'table') {
+      const rows = Array.isArray(b.rows) ? b.rows : [];
+      return '<table>' + rows.map((r, ri) => '<tr>' + r.map(c => (ri === 0 ? '<th>' : '<td>') + nbCleanInline(c) + (ri === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</table>';
+    }
+    if (b.type === 'divider') return '<p>———</p>';
+    return '<p' + alignStyle + '>' + nbCleanInline(b.html) + '</p>';
+  }).join('');
+}
+
+function renderNoteBlocksView(n) {
+  const blocks = Array.isArray(n.blocks) && n.blocks.length ? n.blocks : null;
+  if (!blocks) return clean(n.body || '');
+
+  return '<div class="nb-view">' + blocks.map((b, idx) => {
+    const al = 'text-align:' + (b.align || 'left');
+    if (b.type === 'h1') return '<h1 class="nb-v-h1" id="nb-hd-' + idx + '" style="' + al + '">' + nbCleanInline(b.html) + '</h1>';
+    if (b.type === 'h2') return '<h2 class="nb-v-h2" id="nb-hd-' + idx + '" style="' + al + '">' + nbCleanInline(b.html) + '</h2>';
+    if (b.type === 'h3') return '<h3 class="nb-v-h3" id="nb-hd-' + idx + '" style="' + al + '">' + nbCleanInline(b.html) + '</h3>';
+    if (b.type === 'bullet') return '<div class="nb-v-bullet" style="' + al + '"><span class="nb-dot">•</span><div>' + nbCleanInline(b.html) + '</div></div>';
+    if (b.type === 'todo') {
+      return '<label class="nb-v-todo ' + (b.checked ? 'done' : '') + '" style="' + al + '"><input type="checkbox" data-nb-view-todo="' + esc(b.id) + '" ' + (b.checked ? 'checked' : '') + '><span>' + nbCleanInline(b.html) + '</span></label>';
+    }
+    if (b.type === 'callout') {
+      return '<div class="nb-v-callout nb-tone-' + esc(b.tone || 'blue') + '" style="' + al + '"><span class="nb-v-ico">' + esc(b.icon || '💡') + '</span><div class="nb-v-body">' + nbCleanInline(b.html) + '</div></div>';
+    }
+    if (b.type === 'quote') return '<blockquote class="nb-v-quote" style="' + al + '">' + nbCleanInline(b.html) + '</blockquote>';
+    if (b.type === 'divider') return '<hr class="nb-v-hr">';
+    if (b.type === 'image') {
+      if (!b.src) return '';
+      const jc = b.align === 'left' ? 'flex-start' : (b.align === 'right' ? 'flex-end' : 'center');
+      const w = Math.max(25, Math.min(100, Number(b.width) || 80));
+      return '<figure class="nb-v-fig" style="justify-content:' + jc + '"><div style="width:' + w + '%"><img src="' + esc(b.src) + '" alt="' + esc(b.caption || '') + '" onclick="window.open(this.src,\'_blank\')">' + (b.caption ? '<figcaption>' + esc(b.caption) + '</figcaption>' : '') + '</div></figure>';
+    }
+    if (b.type === 'cols') {
+      const va = b.valign === 'top' ? 'flex-start' : (b.valign === 'bottom' ? 'flex-end' : 'center');
+      const colsCss = b.ratio === '60-40' ? '1.5fr 1fr' : (b.ratio === '40-60' ? '1fr 1.5fr' : '1fr 1fr');
+      const sideHtml = side => {
+        if (!side) return '<div></div>';
+        if (side.kind === 'image') {
+          return '<div class="nb-v-col-img" style="text-align:' + esc(side.align || 'center') + '">' +
+            (side.src ? '<img src="' + esc(side.src) + '" alt="' + esc(side.caption || '') + '" onclick="window.open(this.src,\'_blank\')">' : '<small class="muted">(Chưa có ảnh)</small>') +
+            (side.caption ? '<small class="muted" style="display:block;margin-top:4px">' + esc(side.caption) + '</small>' : '') +
+          '</div>';
+        }
+        return '<div class="nb-v-col-txt" style="text-align:' + esc(side.align || 'left') + '">' + nbCleanInline(side.html || '') + '</div>';
+      };
+      return '<div class="nb-v-cols" style="grid-template-columns:' + colsCss + ';align-items:' + va + '">' + sideHtml(b.left) + sideHtml(b.right) + '</div>';
+    }
+    if (b.type === 'table') {
+      const rows = Array.isArray(b.rows) ? b.rows : [];
+      return '<div class="nb-v-table-wrap"><table>' + rows.map((r, ri) => '<tr>' + r.map(c => (ri === 0 ? '<th>' : '<td>') + nbCleanInline(c) + (ri === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</table></div>';
+    }
+    return '<p class="nb-v-p" style="' + al + '">' + nbCleanInline(b.html) + '</p>';
+  }).join('') + '</div>';
+}
+
+
+function extractNoteHeadings(n) {
+  if (Array.isArray(n?.blocks) && n.blocks.length) {
+    return getNoteStats(n.blocks).headings;
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean(n?.body || '');
+  const out = [];
+  let i = 0;
+  tpl.content.querySelectorAll('h1,h2,h3').forEach(el => {
+    const txt = (el.textContent || '').trim();
+    if (txt) out.push({ idx: i++, level: el.tagName.toLowerCase(), text: txt });
+  });
+  return out;
+}
+
+function renderNoteBodyWithAnchors(n) {
+  if (Array.isArray(n?.blocks) && n.blocks.length) {
+    return renderNoteBlocksView(n);
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean(n?.body || '');
+  let i = 0;
+  tpl.content.querySelectorAll('h1,h2,h3').forEach(el => {
+    if ((el.textContent || '').trim()) {
+      el.id = 'nb-hd-' + i++;
+      el.classList.add('nb-toc-target');
+    }
+  });
+  return tpl.innerHTML;
+}
+
+function renderTocTreeHtml(headings, activeIdx = 0, mode = 'view') {
+  if (!headings.length) {
+    return '<div class="nb-toc-empty muted">Thêm tiêu đề H1, H2 hoặc H3 để tự động tạo mục lục bài soạn.</div>';
+  }
+  const minLvl = Math.min(...headings.map(h => h.level === 'h1' ? 1 : (h.level === 'h2' ? 2 : 3)));
+  return '<div class="nb-toc-list">' + headings.map((h, i) => {
+    const lvlNum = h.level === 'h1' ? 1 : (h.level === 'h2' ? 2 : 3);
+    const depth = Math.max(0, lvlNum - minLvl);
+    const isAct = i === activeIdx;
+    const cls = 'nb-toc-item nb-toc-d' + depth + (isAct ? ' active' : '');
+    if (mode === 'edit') {
+      return '<button type="button" class="' + cls + '" data-jump-idx="' + h.idx + '" title="' + esc(h.text) + '">' + esc(h.text) + '</button>';
+    }
+    return '<a class="' + cls + '" href="javascript:void(0)" data-nb-jump="nb-hd-' + h.idx + '" title="' + esc(h.text) + '">' + esc(h.text) + '</a>';
+  }).join('') + '</div>';
+}
+
+function bindNoteViewScrollSpy() {
+  const tocLinks = [...document.querySelectorAll('.nb-toc-panel [data-nb-jump]')];
+  if (!tocLinks.length) return;
+  const targets = tocLinks.map(a => document.getElementById(a.dataset.nbJump)).filter(Boolean);
+  if (!targets.length) return;
+  const setActive = id => {
+    tocLinks.forEach(a => a.classList.toggle('active', a.dataset.nbJump === id));
+  };
+  if (window._nbSpyCleanup) window._nbSpyCleanup();
+  const onScroll = () => {
+    let cur = targets[0].id;
+    for (const el of targets) {
+      if (el.getBoundingClientRect().top <= 160) cur = el.id;
+    }
+    setActive(cur);
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window._nbSpyCleanup = () => window.removeEventListener('scroll', onScroll);
+  onScroll();
+}
+
+function getNoteStats(blocks) {
+  const arr = Array.isArray(blocks) ? blocks : [];
+  let todos = 0, todosDone = 0, images = 0, words = 0;
+  const headings = [];
+  arr.forEach((b, idx) => {
+    if (b.type === 'h1' || b.type === 'h2' || b.type === 'h3') {
+      const txt = String(b.html || '').replace(/<[^>]+>/g, '').trim();
+      if (txt) headings.push({ idx, id: b.id, level: b.type, text: txt });
+    }
+    if (b.type === 'todo') {
+      todos++;
+      if (b.checked) todosDone++;
+    }
+    if (b.type === 'image' && b.src) images++;
+    if (b.type === 'cols') {
+      if (b.left?.kind === 'image' && b.left.src) images++;
+      if (b.right?.kind === 'image' && b.right.src) images++;
+    }
+    const rawTxt = [b.html, b.caption, b.left?.html, b.right?.html, ...(b.rows || []).flat()].filter(Boolean).join(' ').replace(/<[^>]+>/g, ' ');
+    words += rawTxt.trim().split(/\s+/).filter(Boolean).length;
+  });
+  return { count: arr.length, todos, todosDone, images, words, headings };
+}
+
+async function uploadNoteImageFile(file) {
+  const compressedDataUrl = await compressImage(file, 1100);
+  const client = getSbClient();
+  if (client && currentUser) {
+    try {
+      const cfg = getSbConfig();
+      const blob = await (await fetch(compressedDataUrl)).blob();
+      const path = currentUser.id + '/note-imgs/nimg-' + uid() + '.jpg';
+      const { error } = await client.storage.from(cfg.bucket).upload(path, blob, {
+        contentType: 'image/jpeg',
+        upsert: false
+      });
+      if (!error) {
+        return client.storage.from(cfg.bucket).getPublicUrl(path).data.publicUrl;
+      }
+    } catch {}
+  }
+  return compressedDataUrl;
+}
+
+// === Supabase Multi-Account Real-Time Note Sync ===
+async function syncSharedNotes(silent = true) {
+  const client = getSbClient();
+  if (!client || !currentUser) {
+    sharedNotesOnline = false;
+    return;
+  }
+  try {
+    const { data, error } = await client.from('shared_notes').select('*').order('updated_at', { ascending: false });
+    if (error) {
+      if (/relation.*shared_notes|does not exist|schema cache/i.test(error.message || '')) {
+        sharedNotesMissingTable = true;
+        sharedNotesOnline = false;
+        return;
+      }
+      throw error;
+    }
+    sharedNotesMissingTable = false;
+    sharedNotesOnline = true;
+    let changed = false;
+    for (const row of (data || [])) {
+      const existing = S.notes.find(x => x.id === row.id);
+      const cloudTs = row.updated_at ? Date.parse(row.updated_at) : 0;
+      const incoming = {
+        id: row.id,
+        sid: row.sid || (existing?.sid || S.subjects[0]?.id || ''),
+        tid: row.tid || (existing?.tid || ''),
+        name: row.name || (existing?.name || 'Bài soạn'),
+        tags: row.tags || '',
+        body: row.body || '',
+        blocks: Array.isArray(row.blocks) && row.blocks.length ? row.blocks : (existing?.blocks || null),
+        updatedBy: row.updated_by || 'Thành viên',
+        updated: row.updated || today(),
+        updatedAtMs: cloudTs || Date.now()
+      };
+      if (existing) {
+        if (!existing.updatedAtMs || cloudTs >= existing.updatedAtMs) {
+          Object.assign(existing, incoming);
+          changed = true;
+        }
+      } else {
+        S.notes.push({
+          ...incoming,
+          created: row.updated || today(),
+          step: 0,
+          mastery: 0,
+          due: ''
+        });
+        changed = true;
+      }
+    }
+    if (changed) {
+      await persist();
+      if (!dlg.open) render();
+    }
+    if (!silent) toast('Đã đồng bộ bài soạn nhóm (' + (data || []).length + ' bài).');
+  } catch (err) {
+    sharedNotesOnline = false;
+    if (!silent) toast('Lỗi đồng bộ bài soạn: ' + (err.message || 'Kiểm tra kết nối Supabase'));
+  }
+}
+
+async function pushNoteToCloud(noteObj, silent = true) {
+  const client = getSbClient();
+  if (!client || !currentUser || !noteObj) return false;
+  try {
+    const payload = {
+      id: noteObj.id,
+      user_id: currentUser.id,
+      sid: noteObj.sid || '',
+      tid: noteObj.tid || '',
+      name: noteObj.name || 'Bài soạn',
+      tags: noteObj.tags || '',
+      body: noteObj.body || '',
+      blocks: Array.isArray(noteObj.blocks) ? noteObj.blocks : [],
+      updated_by: getMemberName(),
+      updated: noteObj.updated || today(),
+      updated_at: new Date().toISOString()
+    };
+    const { error } = await client.from('shared_notes').upsert(payload, { onConflict: 'id' });
+    if (error) {
+      if (/relation.*shared_notes|does not exist|schema cache/i.test(error.message || '')) {
+        sharedNotesMissingTable = true;
+        sharedNotesOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    sharedNotesMissingTable = false;
+    sharedNotesOnline = true;
+    noteObj.updatedBy = payload.updated_by;
+    noteObj.updatedAtMs = Date.now();
+    return true;
+  } catch (err) {
+    if (!silent) toast('Chưa đồng bộ được lên đám mây: ' + (err.message || 'lỗi mạng'));
+    return false;
+  }
+}
+
+function connectNotesStream() {
+  const client = getSbClient();
+  if (!client || !currentUser) return;
+  if (sbNotesChannel) {
+    try { client.removeChannel(sbNotesChannel); } catch {}
+    sbNotesChannel = null;
+  }
+  try {
+    sbNotesChannel = client.channel('cobala-shared-notes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shared_notes' }, () => {
+        syncSharedNotes(true);
+      })
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') sharedNotesOnline = true;
+      });
+  } catch {}
+}
+
+
+// === Chuyển đổi tệp Word (.docx) sang các khối bài soạn kiểu Notion / AppFlowy ===
+async function ensureNoteJsZip() {
+  if (window.JSZip) return window.JSZip;
+  await new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Không tải được thư viện đọc tệp Word (JSZip). Kiểm tra kết nối mạng.'));
+    document.head.appendChild(s);
+  });
+  return window.JSZip;
+}
+
+async function parseDocxToNotionBlocks(arrayBuffer) {
+  const JSZipLib = await ensureNoteJsZip();
+  const zip = await JSZipLib.loadAsync(arrayBuffer);
+  const docFile = zip.file('word/document.xml');
+  if (!docFile) throw new Error('Tệp .docx không hợp lệ hoặc không có nội dung văn bản.');
+  const xmlText = await docFile.async('text');
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(xmlText, 'application/xml');
+
+  // Map rId -> image data URL / uploaded URL
+  const relMap = {};
+  const relsFile = zip.file('word/_rels/document.xml.rels');
+  if (relsFile) {
+    const relsDoc = parser.parseFromString(await relsFile.async('text'), 'application/xml');
+    for (const rel of relsDoc.getElementsByTagName('Relationship')) {
+      const rId = rel.getAttribute('Id');
+      const target = rel.getAttribute('Target') || '';
+      if (rId && /media\//i.test(target)) {
+        relMap[rId] = target.startsWith('/') ? target.slice(1) : ('word/' + target.replace(/^\.\//, ''));
+      }
+    }
+  }
+
+  const uploadedCache = {};
+  async function resolveRelImg(rId) {
+    if (!rId || !relMap[rId]) return '';
+    if (uploadedCache[rId]) return uploadedCache[rId];
+    const zf = zip.file(relMap[rId]);
+    if (!zf) return '';
+    try {
+      const blob = await zf.async('blob');
+      const ext = (relMap[rId].split('.').pop() || 'png').toLowerCase();
+      const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : (ext === 'gif' ? 'image/gif' : 'image/png');
+      const f = new File([blob], 'word-img.' + ext, { type: mime });
+      const url = await uploadNoteImageFile(f);
+      uploadedCache[rId] = url;
+      return url;
+    } catch {
+      return '';
+    }
+  }
+
+  function extractParaInlineHtml(pNode) {
+    let html = '';
+    const runs = pNode.getElementsByTagNameNS('*', 'r');
+    for (const r of runs) {
+      let txt = '';
+      for (const ch of r.childNodes) {
+        const ln = ch.localName;
+        if (ln === 't') txt += ch.textContent || '';
+        else if (ln === 'tab') txt += ' ';
+        else if (ln === 'br') txt += '\n';
+      }
+      if (!txt) continue;
+      let piece = esc(txt).replace(/\n/g, '<br>');
+      const rPr = r.getElementsByTagNameNS('*', 'rPr')[0];
+      if (rPr) {
+        const hasTag = name => {
+          const el = rPr.getElementsByTagNameNS('*', name)[0];
+          if (!el) return false;
+          const val = el.getAttribute('w:val') || el.getAttribute('val');
+          return val !== '0' && val !== 'false' && val !== 'none';
+        };
+        if (hasTag('b')) piece = '<b>' + piece + '</b>';
+        if (hasTag('i')) piece = '<i>' + piece + '</i>';
+        if (hasTag('u')) piece = '<u>' + piece + '</u>';
+        if (hasTag('highlight')) piece = '<mark>' + piece + '</mark>';
+      }
+      html += piece;
+    }
+    return html.trim();
+  }
+
+  function extractParaEmbedIds(pNode) {
+    const ids = [];
+    for (const blip of pNode.getElementsByTagNameNS('*', 'blip')) {
+      const rId = blip.getAttribute('r:embed') || blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+      if (rId && !ids.includes(rId)) ids.push(rId);
+    }
+    return ids;
+  }
+
+  function detectBlockType(pNode, plainText, html) {
+    const pPr = pNode.getElementsByTagNameNS('*', 'pPr')[0];
+    let styleVal = '';
+    let isList = false;
+    let align = 'left';
+    if (pPr) {
+      const pStyle = pPr.getElementsByTagNameNS('*', 'pStyle')[0];
+      styleVal = (pStyle?.getAttribute('w:val') || pStyle?.getAttribute('val') || '').toLowerCase();
+      if (pPr.getElementsByTagNameNS('*', 'numPr').length) isList = true;
+      const jc = pPr.getElementsByTagNameNS('*', 'jc')[0];
+      const jv = (jc?.getAttribute('w:val') || jc?.getAttribute('val') || '').toLowerCase();
+      if (jv === 'center') align = 'center';
+      else if (jv === 'right') align = 'right';
+      else if (jv === 'both') align = 'justify';
+    }
+
+    if (/^(title|heading1|heading 1|toc1)$/.test(styleVal)) return { type: 'h1', align };
+    if (/^(subtitle|heading2|heading 2|toc2)$/.test(styleVal)) return { type: 'h2', align };
+    if (/^(heading3|heading 3|heading4|heading 4)$/.test(styleVal)) return { type: 'h3', align };
+
+    const t = plainText.trim();
+    if (/^(☐|☑|\[ \]|\[x\]|\[X\])/.test(t)) return { type: 'todo', align, checked: /^(☑|\[x\]|\[X\])/.test(t) };
+    if (/^(Lưu ý|Chú ý|Ghi nhớ|Bẫy đề|Bẫy thi|Quan trọng|Tiêu chuẩn vàng)\s*[:\-–]/i.test(t)) return { type: 'callout', align };
+    if (isList || /^[•\-–+▪▫●○]\s+/.test(t)) return { type: 'bullet', align };
+
+    // Heuristic heading detection for Word docs without Heading styles
+    const isAllBold = html.startsWith('<b>') && html.endsWith('</b>') && t.length <= 115;
+    if (t.length <= 105 && /^(PHẦN\s+[IVX0-9]+|CHƯƠNG\s+[IVX0-9]+|[IVX]+\.\s+\S)/i.test(t)) return { type: 'h1', align };
+    if (t.length <= 100 && /^\d+\.\d+\.\d+\.?\s+\S/.test(t)) return { type: 'h3', align };
+    if (t.length <= 100 && /^\d+\.\d+\.?\s+\S/.test(t)) return { type: 'h2', align };
+    if (t.length <= 95 && /^\d+\.\s+[A-ZÀ-Ỹ]/.test(t) && (isAllBold || !t.endsWith('.'))) return { type: 'h1', align };
+    if (isAllBold && t.length >= 4 && t.length <= 85 && !t.endsWith('.')) return { type: 'h2', align };
+
+    return { type: 'p', align };
+  }
+
+  const body = doc.getElementsByTagNameNS('*', 'body')[0];
+  if (!body) return [nbDefaultBlock('p')];
+  const blocks = [];
+
+  for (const child of body.childNodes) {
+    const ln = child.localName;
+    if (ln === 'p') {
+      const embedIds = extractParaEmbedIds(child);
+      const html = extractParaInlineHtml(child);
+      const plain = html.replace(/<[^>]+>/g, '').trim();
+
+      if (plain) {
+        const meta = detectBlockType(child, plain, html);
+        let cleanHtml = html;
+        if (meta.type === 'bullet') cleanHtml = cleanHtml.replace(/^(\s*<b>)?[•\-–+▪▫●○]\s+/, '$1');
+        if (meta.type === 'todo') cleanHtml = cleanHtml.replace(/^(☐|☑|\[ \]|\[x\]|\[X\])\s*/, '');
+        blocks.push(nbDefaultBlock(meta.type, {
+          html: cleanHtml,
+          align: meta.align,
+          ...(meta.type === 'todo' ? { checked: Boolean(meta.checked) } : {}),
+          ...(meta.type === 'callout' ? { icon: '🩺', tone: 'green' } : {})
+        }));
+      }
+      for (const rId of embedIds) {
+        const src = await resolveRelImg(rId);
+        if (src) blocks.push(nbDefaultBlock('image', { src, align: 'center', width: 80 }));
+      }
+    } else if (ln === 'tbl') {
+      const rows = [];
+      for (const tr of child.getElementsByTagNameNS('*', 'tr')) {
+        const rowCells = [];
+        for (const tc of tr.getElementsByTagNameNS('*', 'tc')) {
+          const ps = [...tc.getElementsByTagNameNS('*', 'p')];
+          const cellHtml = ps.map(p => extractParaInlineHtml(p)).filter(Boolean).join('<br>');
+          rowCells.push(cellHtml);
+        }
+        if (rowCells.length) rows.push(rowCells);
+      }
+      if (rows.length) blocks.push(nbDefaultBlock('table', { rows }));
+    }
+  }
+
+  return blocks.length ? blocks : [nbDefaultBlock('p')];
+}
+
+async function convertStoredWordFileToNotion(fileId) {
+  const f = sharedFiles.find(x => x.id === fileId) || S.files.find(x => x.id === fileId);
+  if (!f) return toast('Không tìm thấy tệp Word.');
+  toast('Đang chuyển đổi tệp Word sang bài soạn Notion…');
+  try {
+    let ab;
+    if (f.data) {
+      const b64 = f.data.slice(f.data.indexOf(',') + 1);
+      const bin = atob(b64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      ab = u8.buffer;
+    } else if (f.publicUrl) {
+      const res = await fetch(f.publicUrl);
+      if (!res.ok) throw new Error('Không tải được tệp Word từ Supabase.');
+      ab = await res.arrayBuffer();
+    } else {
+      throw new Error('Không có dữ liệu tệp Word để chuyển đổi.');
+    }
+
+    const blocks = await parseDocxToNotionBlocks(ab);
+    const bodyHtml = blocksToHtml(blocks);
+    const cleanTitle = String(f.name || 'Bài soạn từ Word').replace(/\.docx$/i, '').normalize('NFC');
+    const linked = f.nid ? note(f.nid) : null;
+    let targetNote = null;
+
+    if (linked && confirm('Tệp này đang gắn với bài "' + linked.name + '". Bấm OK để cập nhật trực tiếp vào bài đó (bấm Cancel để tạo bài soạn Notion mới riêng biệt).')) {
+      linked.blocks = blocks;
+      linked.body = bodyHtml;
+      linked.updated = today();
+      linked.updatedBy = getMemberName();
+      linked.updatedAtMs = Date.now();
+      targetNote = linked;
+    } else {
+      const newId = uid();
+      targetNote = {
+        id: newId,
+        sid: f.sid || S.subjects[0]?.id || '',
+        tid: f.tid || '',
+        name: cleanTitle,
+        tags: (f.tags || '').replace(/\s*\[?#[A-Za-z0-9_-]{2,24}\]?/g, '').trim(),
+        body: bodyHtml,
+        blocks,
+        created: today(),
+        updated: today(),
+        updatedBy: getMemberName(),
+        updatedAtMs: Date.now(),
+        step: 0,
+        mastery: 0,
+        due: ''
+      };
+      S.notes.push(targetNote);
+      if (!f.nid) f.nid = newId;
+    }
+
+    await persist();
+    if (getSbClient() && currentUser) await pushNoteToCloud(targetNote, true);
+    activeNote = targetNote.id;
+    libTab = 'notes';
+    dlg.close();
+    render();
+    openNotionNoteEditor(targetNote);
+    toast('Đã chuyển đổi Word thành ' + blocks.length + ' khối bài soạn Notion!');
+  } catch (err) {
+    toast('Lỗi chuyển đổi Word: ' + (err?.message || 'Vui lòng thử lại.'));
+  }
+}
+
+function importLocalWordToNewNotionNote() {
+  if (!needSub()) return;
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  inp.onchange = async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    toast('Đang đọc và tách cấu trúc tệp Word…');
+    try {
+      const ab = await file.arrayBuffer();
+      const blocks = await parseDocxToNotionBlocks(ab);
+      const bodyHtml = blocksToHtml(blocks);
+      const cleanTitle = file.name.replace(/\.docx$/i, '').normalize('NFC');
+      const matched = typeof autoMatchLessonForFile === 'function' ? autoMatchLessonForFile(file.name, S.subjects[0]?.id || '') : { sid: S.subjects[0]?.id || '', tid: '', nid: '' };
+      const newNote = {
+        id: uid(),
+        sid: matched.sid || S.subjects[0]?.id || '',
+        tid: matched.tid || '',
+        name: cleanTitle,
+        tags: 'Nhập từ Word',
+        body: bodyHtml,
+        blocks,
+        created: today(),
+        updated: today(),
+        updatedBy: getMemberName(),
+        updatedAtMs: Date.now(),
+        step: 0,
+        mastery: 0,
+        due: ''
+      };
+      S.notes.push(newNote);
+      await persist();
+      if (getSbClient() && currentUser) await pushNoteToCloud(newNote, true);
+      activeNote = newNote.id;
+      libTab = 'notes';
+      render();
+      openNotionNoteEditor(newNote);
+      toast('Đã tạo bài soạn Notion (' + blocks.length + ' khối) từ tệp Word!');
+    } catch (err) {
+      toast('Lỗi nhập tệp Word: ' + (err?.message || 'Chỉ hỗ trợ tệp .docx'));
+    }
+  };
+  inp.click();
+}
+
+// === Notion / AppFlowy Block Editor Modal ===
+function openNotionNoteEditor(n = {}) {
+  if (!needSub()) return;
+  const isNew = !n.id;
+  const noteId = n.id || uid();
+  let state = {
+    id: noteId,
+    name: n.name || '',
+    sid: n.sid || S.subjects[0]?.id || '',
+    tid: n.tid || '',
+    tags: n.tags || '',
+    blocks: (Array.isArray(n.blocks) && n.blocks.length)
+      ? JSON.parse(JSON.stringify(n.blocks))
+      : htmlToBlocks(n.body || ''),
+    _linkEventId: n._linkEventId || ''
+  };
+
+  let activeBlockId = state.blocks[0]?.id || '';
+  let activeColSide = null; // 'left' | 'right' | null
+  let dragIdx = -1;
+  let slashTargetIdx = -1;
+  let slashQuery = '';
+  let sidebarOpen = window.innerWidth > 900;
+  let autoSaveTimer = null;
+  let syncStatusText = sharedNotesOnline
+    ? '● Sẵn sàng tự động đồng bộ · ' + getMemberName()
+    : (sharedNotesMissingTable ? '○ Lưu cục bộ (chạy SQL bảng shared_notes để đồng bộ nhóm)' : '○ Đang kết nối đồng bộ…');
+
+  modal(
+    isNew ? 'Viết bài soạn · Notion Workspace' : 'Soạn bài · Notion Workspace',
+    '<div class="nb-shell">' +
+      '<div class="nb-topbar">' +
+        '<div class="row">' +
+          '<button type="button" class="chip" id="nbToggleSide" title="Ẩn/hiện Mục lục & Theo dõi">☰ Mục lục</button>' +
+          '<span class="nb-sync-pill" id="nbSyncPill">' + esc(syncStatusText) + '</span>' +
+        '</div>' +
+        '<div class="row">' +
+          '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx) thành các khối Notion">📄 Nhập Word</button>' +
+          '<button type="button" class="chip" id="nbSyncNowBtn">↻ Đồng bộ</button>' +
+          '<button type="button" class="primary" id="nbSaveCloseBtn">✓ Lưu &amp; Đóng</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="nb-toolbar" id="nbToolbar">' +
+        '<div class="nb-tb-group">' +
+          '<button type="button" data-fmt="bold" title="In đậm (Ctrl+B)"><b>B</b></button>' +
+          '<button type="button" data-fmt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>' +
+          '<button type="button" data-fmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>' +
+          '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>S</s></button>' +
+          '<button type="button" data-fmt="hilite" title="Tô sáng vàng">🖍</button>' +
+          '<button type="button" data-fmt="red" title="Chữ đỏ nhấn mạnh" style="color:#d32f45;font-weight:800">A</button>' +
+          '<button type="button" data-fmt="blue" title="Chữ xanh" style="color:#1d4ed8;font-weight:800">A</button>' +
+          '<button type="button" data-fmt="clear" title="Xóa định dạng">✕</button>' +
+        '</div>' +
+        '<span class="nb-tb-sep"></span>' +
+        '<div class="nb-tb-group">' +
+          '<button type="button" data-align="left" title="Căn trái">◧ Trái</button>' +
+          '<button type="button" data-align="center" title="Căn giữa ngang">◫ Giữa</button>' +
+          '<button type="button" data-align="right" title="Căn phải">◨ Phải</button>' +
+          '<button type="button" data-align="justify" title="Căn đều 2 bên">☰ Đều</button>' +
+        '</div>' +
+        '<span class="nb-tb-sep"></span>' +
+        '<div class="nb-tb-group">' +
+          '<button type="button" data-valign="top" title="Căn dọc trên (khối 2 cột)">⬆ Trên</button>' +
+          '<button type="button" data-valign="center" title="Căn dọc giữa (khối 2 cột)">⬌ Giữa dọc</button>' +
+          '<button type="button" data-valign="bottom" title="Căn dọc dưới (khối 2 cột)">⬇ Dưới</button>' +
+        '</div>' +
+        '<span class="nb-tb-sep"></span>' +
+        '<div class="nb-tb-group">' +
+          '<button type="button" data-ins="h2" title="Thêm tiêu đề">+ H2</button>' +
+          '<button type="button" data-ins="todo" title="Thêm checklist">+ ☑</button>' +
+          '<button type="button" data-ins="callout" title="Thêm hộp nhấn mạnh">+ 💡</button>' +
+          '<button type="button" data-ins="cols" title="Thêm khối 2 cột Chữ & Hình">+ ◫ 2 cột</button>' +
+          '<button type="button" data-ins="image" class="img-add-btn" title="Thêm hình ảnh (hoặc kéo thả / Ctrl+V)">🖼 Thêm ảnh</button>' +
+          '<button type="button" data-ins="table" title="Thêm bảng">+ ▦ Bảng</button>' +
+          '<button type="button" data-ins="divider" title="Đường kẻ ngang">+ ―</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="nb-workspace" id="nbWorkspace">' +
+        '<aside class="nb-sidebar" id="nbSidebar"></aside>' +
+        '<div class="nb-canvas-wrap" id="nbCanvasWrap">' +
+          '<div class="nb-drop-overlay" id="nbDropOverlay">🖼 Thả hình ảnh vào đây để chèn ngay vào bài soạn</div>' +
+          '<div class="nb-page">' +
+            '<input type="text" class="nb-title-input" id="nbTitleInput" value="' + esc(state.name) + '" placeholder="Tiêu đề bài soạn (vd: Ung thư gan nguyên phát)…">' +
+            '<div class="nb-blocks" id="nbBlocks"></div>' +
+            '<div class="nb-add-bottom">' +
+              '<button type="button" class="chip" id="nbAddParaBtn">+ Thêm đoạn văn</button>' +
+              '<button type="button" class="chip" id="nbOpenSlashBottom">/ Mở menu khối</button>' +
+              '<button type="button" class="chip img-add-btn" id="nbAddImgBottom">🖼 Chèn ảnh</button>' +
+              '<button type="button" class="chip" id="nbAddColsBottom">◫ Khối 2 cột (Chữ + Hình)</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="nb-slash-menu" id="nbSlashMenu" hidden></div>' +
+      '<input hidden style="display:none" type="file" id="nbImgPicker" accept="image/*" multiple>' +
+      '<input hidden style="display:none" type="file" id="nbDocxPicker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">' +
+    '</div>'
+  );
+  dlg.classList.add('fullscreen-dialog');
+
+  const syncPill = dlg.querySelector('#nbSyncPill');
+  const sidebarEl = dlg.querySelector('#nbSidebar');
+  const workspaceEl = dlg.querySelector('#nbWorkspace');
+  const canvasWrap = dlg.querySelector('#nbCanvasWrap');
+  const dropOverlay = dlg.querySelector('#nbDropOverlay');
+  const titleInput = dlg.querySelector('#nbTitleInput');
+  const blocksEl = dlg.querySelector('#nbBlocks');
+  const slashMenu = dlg.querySelector('#nbSlashMenu');
+  const imgPicker = dlg.querySelector('#nbImgPicker');
+
+  let pendingImgTarget = null; // { idx, side: null|'left'|'right' }
+
+  function setSyncPill(text, isOk = false) {
+    if (!syncPill) return;
+    syncPill.textContent = text;
+    syncPill.classList.toggle('ok', isOk);
+  }
+
+  function persistStateToMemory() {
+    const renderedHtml = blocksToHtml(state.blocks);
+    const existing = S.notes.find(x => x.id === state.id);
+    const data = {
+      id: state.id,
+      name: (state.name || '').trim() || 'Bài soạn chưa đặt tên',
+      sid: state.sid,
+      tid: state.tid || '',
+      tags: state.tags || '',
+      body: renderedHtml,
+      blocks: JSON.parse(JSON.stringify(state.blocks)),
+      updated: today(),
+      updatedBy: getMemberName(),
+      updatedAtMs: Date.now()
+    };
+    if (existing) {
+      Object.assign(existing, data);
+      return existing;
+    } else {
+      const created = { ...data, created: today(), step: 0, mastery: 0, due: '' };
+      S.notes.push(created);
+      if (state._linkEventId) {
+        const ev = eventBy(state._linkEventId);
+        if (ev) ev.nid = state.id;
+      }
+      return created;
+    }
+  }
+
+  async function saveAndSync(forceCloud = true) {
+    setSyncPill('○ Đang lưu & đồng bộ…', false);
+    const noteObj = persistStateToMemory();
+    await persist();
+    if (forceCloud && getSbClient() && currentUser) {
+      const ok = await pushNoteToCloud(noteObj, true);
+      if (ok) {
+        const hm = new Date().toTimeString().slice(0, 5);
+        setSyncPill('● Đã tự động đồng bộ · ' + hm + ' · ' + getMemberName(), true);
+      } else if (sharedNotesMissingTable) {
+        setSyncPill('● Đã lưu cục bộ (chạy SQL shared_notes để đồng bộ nhóm)', false);
+      } else {
+        setSyncPill('● Đã lưu trên máy (chưa có mạng)', false);
+      }
+    } else {
+      setSyncPill('● Đã lưu trên máy (đăng nhập để đồng bộ nhóm)', false);
+    }
+  }
+
+  function scheduleAutoSave() {
+    setSyncPill('○ Đang chỉnh sửa…', false);
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => { saveAndSync(true); }, 1400);
+  }
+
+  function renderSidebar() {
+    workspaceEl.classList.toggle('no-sidebar', !sidebarOpen);
+    const st = getNoteStats(state.blocks);
+    const topicsForSub = S.topics.filter(t => t.sid === state.sid);
+    const pct = st.todos ? Math.round(st.todosDone * 100 / st.todos) : 0;
+
+    sidebarEl.innerHTML =
+      '<div class="nb-side-sec nb-toc-sec">' +
+        '<div class="nb-toc-head"><span>☰ MỤC LỤC BÀI SOẠN</span><small>' + st.headings.length + ' mục</small></div>' +
+        (() => {
+          const curIdx = state.blocks.findIndex(x => x.id === activeBlockId);
+          let actH = 0;
+          st.headings.forEach((h, i) => { if (h.idx <= curIdx) actH = i; });
+          return renderTocTreeHtml(st.headings, actH, 'edit');
+        })() +
+      '</div>' +
+      '<div class="nb-side-sec">' +
+        '<h4>Theo dõi bài soạn</h4>' +
+        '<div class="nb-stat-grid">' +
+          '<div><b>' + st.count + '</b><small>Khối</small></div>' +
+          '<div><b>' + st.images + '</b><small>Hình ảnh</small></div>' +
+          '<div><b>' + st.words + '</b><small>Từ</small></div>' +
+        '</div>' +
+        (st.todos
+          ? '<div style="margin-top:8px"><small>Checklist: <b>' + st.todosDone + '/' + st.todos + '</b> (' + pct + '%)</small>' + progress(pct) + '</div>'
+          : '') +
+      '</div>' +
+      '<div class="nb-side-sec">' +
+        '<h4>Phân loại bài</h4>' +
+        '<label>Môn học<select id="nbSidSel">' + opts(pairs(S.subjects), state.sid) + '</select></label>' +
+        '<label>Chủ đề<select id="nbTidSel">' + opts([['', 'Không chọn'], ...pairs(topicsForSub)], state.tid) + '</select></label>' +
+        '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
+      '</div>';
+
+    sidebarEl.querySelector('#nbSidSel').onchange = e => {
+      state.sid = e.target.value;
+      state.tid = '';
+      renderSidebar();
+      scheduleAutoSave();
+    };
+    sidebarEl.querySelector('#nbTidSel').onchange = e => {
+      state.tid = e.target.value;
+      scheduleAutoSave();
+    };
+    sidebarEl.querySelector('#nbTagsInp').oninput = e => {
+      state.tags = e.target.value;
+      scheduleAutoSave();
+    };
+    sidebarEl.querySelectorAll('[data-jump-idx]').forEach(btnEl => {
+      btnEl.onclick = () => {
+        const target = blocksEl.querySelector('[data-nb-idx="' + btnEl.dataset.jumpIdx + '"]');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (window.innerWidth <= 900) {
+          sidebarOpen = false;
+          workspaceEl.classList.add('no-sidebar');
+        }
+      };
+    });
+  }
+
+  function renderBlockInner(b, idx) {
+    const al = 'text-align:' + (b.align || 'left');
+    if (b.type === 'divider') {
+      return '<hr class="nb-hr">';
+    }
+    if (b.type === 'image') {
+      const jc = b.align === 'left' ? 'flex-start' : (b.align === 'right' ? 'flex-end' : 'center');
+      const w = Math.max(25, Math.min(100, Number(b.width) || 80));
+      return '<div class="nb-img-block">' +
+        (b.src
+          ? '<div class="nb-img-stage" style="justify-content:' + jc + '"><div style="width:' + w + '%"><img src="' + esc(b.src) + '" alt="' + esc(b.caption || '') + '"></div></div>'
+          : '<div class="nb-img-empty" data-nb-act="pickImg" data-nb-idx="' + idx + '">🖼 Bấm để chọn ảnh, kéo thả tệp ảnh vào đây, hoặc dán Ctrl+V</div>') +
+        '<div class="nb-img-bar">' +
+          '<span class="muted">Cỡ:</span>' +
+          [40, 60, 80, 100].map(pct => '<button type="button" class="chip ' + (w === pct ? 'on' : '') + '" data-nb-act="imgW" data-nb-val="' + pct + '" data-nb-idx="' + idx + '">' + pct + '%</button>').join('') +
+          '<span class="muted">Căn:</span>' +
+          [['left', 'Trái'], ['center', 'Giữa'], ['right', 'Phải']].map(([v, l]) => '<button type="button" class="chip ' + ((b.align || 'center') === v ? 'on' : '') + '" data-nb-act="imgAlign" data-nb-val="' + v + '" data-nb-idx="' + idx + '">' + l + '</button>').join('') +
+          '<button type="button" class="chip" data-nb-act="pickImg" data-nb-idx="' + idx + '">Đổi ảnh</button>' +
+        '</div>' +
+        '<input type="text" class="nb-caption-inp" data-nb-caption="' + idx + '" value="' + esc(b.caption || '') + '" placeholder="Chú thích hình ảnh (tùy chọn)…">' +
+      '</div>';
+    }
+    if (b.type === 'cols') {
+      const va = b.valign === 'top' ? 'flex-start' : (b.valign === 'bottom' ? 'flex-end' : 'center');
+      const colsCss = b.ratio === '60-40' ? '1.5fr 1fr' : (b.ratio === '40-60' ? '1fr 1.5fr' : '1fr 1fr');
+      const renderSide = (sideName, sideObj) => {
+        const s = sideObj || { kind: 'text', html: '', src: '', caption: '', align: 'left' };
+        if (s.kind === 'image') {
+          return '<div class="nb-col-pane" data-col-side="' + sideName + '" data-nb-idx="' + idx + '">' +
+            '<div class="nb-col-head"><span>Cột ' + (sideName === 'left' ? 'trái' : 'phải') + ' · Ảnh</span><div class="row" style="gap:4px">' +
+              '<button type="button" class="chip" data-nb-act="pickColImg" data-col-side="' + sideName + '" data-nb-idx="' + idx + '">Chọn ảnh</button>' +
+              '<button type="button" class="chip" data-nb-act="toggleColKind" data-col-side="' + sideName + '" data-nb-idx="' + idx + '">Đổi sang Chữ</button>' +
+            '</div></div>' +
+            (s.src
+              ? '<div style="text-align:' + esc(s.align || 'center') + '"><img class="nb-col-img" src="' + esc(s.src) + '" alt="' + esc(s.caption || '') + '"></div>'
+              : '<div class="nb-img-empty" data-nb-act="pickColImg" data-col-side="' + sideName + '" data-nb-idx="' + idx + '">🖼 Bấm chọn ảnh hoặc dán Ctrl+V</div>') +
+            '<input type="text" class="nb-caption-inp" data-col-caption="' + sideName + '" data-nb-idx="' + idx + '" value="' + esc(s.caption || '') + '" placeholder="Chú thích ảnh…">' +
+          '</div>';
+        }
+        return '<div class="nb-col-pane" data-col-side="' + sideName + '" data-nb-idx="' + idx + '">' +
+          '<div class="nb-col-head"><span>Cột ' + (sideName === 'left' ? 'trái' : 'phải') + ' · Chữ</span>' +
+            '<button type="button" class="chip" data-nb-act="toggleColKind" data-col-side="' + sideName + '" data-nb-idx="' + idx + '">Đổi sang Ảnh</button>' +
+          '</div>' +
+          '<div class="nb-edit nb-col-edit" contenteditable="true" data-col-edit="' + sideName + '" data-nb-idx="' + idx + '" style="text-align:' + esc(s.align || 'left') + '" data-placeholder="Nhập nội dung cột…">' + nbCleanInline(s.html || '') + '</div>' +
+        '</div>';
+      };
+      return '<div class="nb-cols-wrap">' +
+        '<div class="nb-img-bar">' +
+          '<span class="muted">Căn dọc:</span>' +
+          [['top', '⬆ Trên'], ['center', '⬌ Giữa'], ['bottom', '⬇ Dưới']].map(([v, l]) => '<button type="button" class="chip ' + ((b.valign || 'center') === v ? 'on' : '') + '" data-nb-act="colValign" data-nb-val="' + v + '" data-nb-idx="' + idx + '">' + l + '</button>').join('') +
+          '<span class="muted">Tỉ lệ:</span>' +
+          [['50-50', '50/50'], ['60-40', '60/40'], ['40-60', '40/60']].map(([v, l]) => '<button type="button" class="chip ' + ((b.ratio || '50-50') === v ? 'on' : '') + '" data-nb-act="colRatio" data-nb-val="' + v + '" data-nb-idx="' + idx + '">' + l + '</button>').join('') +
+          '<button type="button" class="chip" data-nb-act="swapCols" data-nb-idx="' + idx + '">⇄ Đổi 2 bên</button>' +
+        '</div>' +
+        '<div class="nb-cols-grid" style="grid-template-columns:' + colsCss + ';align-items:' + va + '">' +
+          renderSide('left', b.left) + renderSide('right', b.right) +
+        '</div>' +
+      '</div>';
+    }
+    if (b.type === 'table') {
+      const rows = Array.isArray(b.rows) && b.rows.length ? b.rows : [['Tiêu đề 1', 'Tiêu đề 2'], ['', '']];
+      return '<div class="nb-table-block">' +
+        '<div class="nb-img-bar">' +
+          '<button type="button" class="chip" data-nb-act="tblAddRow" data-nb-idx="' + idx + '">+ Hàng</button>' +
+          '<button type="button" class="chip" data-nb-act="tblAddCol" data-nb-idx="' + idx + '">+ Cột</button>' +
+          '<button type="button" class="chip" data-nb-act="tblDelRow" data-nb-idx="' + idx + '">- Hàng</button>' +
+          '<button type="button" class="chip" data-nb-act="tblDelCol" data-nb-idx="' + idx + '">- Cột</button>' +
+        '</div>' +
+        '<div class="nb-v-table-wrap"><table>' +
+          rows.map((r, ri) => '<tr>' + r.map((c, ci) =>
+            (ri === 0 ? '<th>' : '<td>') +
+            '<div class="nb-tbl-cell" contenteditable="true" data-tbl-r="' + ri + '" data-tbl-c="' + ci + '" data-nb-idx="' + idx + '">' + nbCleanInline(c) + '</div>' +
+            (ri === 0 ? '</th>' : '</td>')
+          ).join('') + '</tr>').join('') +
+        '</table></div>' +
+      '</div>';
+    }
+    if (b.type === 'todo') {
+      return '<div class="nb-todo-row ' + (b.checked ? 'done' : '') + '">' +
+        '<input type="checkbox" class="nb-todo-cb" data-nb-todo="' + idx + '" ' + (b.checked ? 'checked' : '') + '>' +
+        '<div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Mục cần làm / cần ôn…">' + nbCleanInline(b.html) + '</div>' +
+      '</div>';
+    }
+    if (b.type === 'bullet') {
+      return '<div class="nb-bullet-row"><span class="nb-dot">•</span>' +
+        '<div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Nội dung gạch đầu dòng…">' + nbCleanInline(b.html) + '</div>' +
+      '</div>';
+    }
+    if (b.type === 'callout') {
+      return '<div class="nb-callout-edit nb-tone-' + esc(b.tone || 'blue') + '">' +
+        '<button type="button" class="nb-callout-ico" data-nb-act="cycleCallout" data-nb-idx="' + idx + '" title="Đổi biểu tượng & màu hộp">' + esc(b.icon || '💡') + '</button>' +
+        '<div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Ghi chú lâm sàng quan trọng…">' + nbCleanInline(b.html) + '</div>' +
+      '</div>';
+    }
+    if (b.type === 'quote') {
+      return '<div class="nb-quote-edit"><div class="nb-edit" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="Trích dẫn guideline / nguyên tắc…">' + nbCleanInline(b.html) + '</div></div>';
+    }
+    const cls = b.type === 'h1' ? 'nb-h1' : (b.type === 'h2' ? 'nb-h2' : (b.type === 'h3' ? 'nb-h3' : 'nb-p'));
+    const ph = b.type.startsWith('h') ? 'Tiêu đề mục…' : 'Gõ nội dung, hoặc gõ "/" để chèn khối mới…';
+    return '<div class="nb-edit ' + cls + '" contenteditable="true" data-nb-edit="' + idx + '" style="' + al + '" data-placeholder="' + ph + '">' + nbCleanInline(b.html) + '</div>';
+  }
+
+  function renderBlocks(focusIdx = -1) {
+    blocksEl.innerHTML = state.blocks.map((b, idx) =>
+      '<div class="nb-block ' + (b.id === activeBlockId ? 'is-active' : '') + '" data-nb-idx="' + idx + '" data-nb-id="' + esc(b.id) + '">' +
+        '<div class="nb-gutter">' +
+          '<button type="button" class="nb-gbtn" data-nb-act="openSlash" data-nb-idx="' + idx + '" title="Chèn khối mới bên dưới">+</button>' +
+          '<span class="nb-drag" draggable="true" title="Kéo thả để sắp xếp lại khối">⋮⋮</span>' +
+        '</div>' +
+        '<div class="nb-content">' + renderBlockInner(b, idx) + '</div>' +
+        '<div class="nb-btools">' +
+          '<button type="button" data-nb-act="moveUp" data-nb-idx="' + idx + '" title="Đưa lên">↑</button>' +
+          '<button type="button" data-nb-act="moveDown" data-nb-idx="' + idx + '" title="Đưa xuống">↓</button>' +
+          '<button type="button" data-nb-act="dup" data-nb-idx="' + idx + '" title="Nhân bản">⧉</button>' +
+          '<button type="button" data-nb-act="del" data-nb-idx="' + idx + '" title="Xóa khối">✕</button>' +
+        '</div>' +
+      '</div>'
+    ).join('');
+
+    renderSidebar();
+
+    if (focusIdx >= 0) {
+      const target = blocksEl.querySelector('[data-nb-edit="' + focusIdx + '"], [data-col-edit="left"][data-nb-idx="' + focusIdx + '"]');
+      if (target) {
+        target.focus();
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
+  }
+
+  function openSlashMenu(idx, anchorEl, filterText = '') {
+    slashTargetIdx = idx;
+    slashQuery = filterText;
+    const q = normalize(filterText);
+    const list = NB_BLOCK_TYPES.filter(t => !q || normalize(t.label + ' ' + t.type + ' ' + t.desc).includes(q));
+    slashMenu.innerHTML = '<div class="nb-slash-head">Chèn hoặc đổi loại khối</div>' +
+      (list.length ? list.map(t =>
+        '<button type="button" class="nb-slash-item" data-slash-type="' + t.type + '">' +
+          '<span class="nb-slash-ico">' + t.icon + '</span>' +
+          '<div><b>' + esc(t.label) + '</b><small>' + esc(t.desc) + '</small></div>' +
+        '</button>'
+      ).join('') : '<div class="muted" style="padding:10px">Không tìm thấy khối phù hợp</div>');
+    slashMenu.hidden = false;
+
+    const dlgRect = dlg.getBoundingClientRect();
+    const aRect = anchorEl ? anchorEl.getBoundingClientRect() : { left: dlgRect.left + 80, bottom: dlgRect.top + 160 };
+    const topPos = Math.min(dlgRect.height - 320, Math.max(60, aRect.bottom - dlgRect.top + 6));
+    const leftPos = Math.min(dlgRect.width - 290, Math.max(20, aRect.left - dlgRect.left));
+    slashMenu.style.top = topPos + 'px';
+    slashMenu.style.left = leftPos + 'px';
+  }
+
+  function closeSlashMenu() {
+    slashMenu.hidden = true;
+    slashTargetIdx = -1;
+    slashQuery = '';
+  }
+
+  function insertOrConvertBlock(idx, type, replaceEmpty = false) {
+    const cur = state.blocks[idx];
+    const isCurrentEmpty = replaceEmpty && cur && (cur.type === 'p' || cur.type === 'bullet') && !String(cur.html || '').replace(/<[^>]+>/g, '').replace(/^\/.*$/, '').trim();
+    const nb = nbDefaultBlock(type);
+    let newIdx = idx + 1;
+    if (isCurrentEmpty) {
+      state.blocks[idx] = nb;
+      newIdx = idx;
+    } else {
+      state.blocks.splice(newIdx, 0, nb);
+    }
+    activeBlockId = nb.id;
+    closeSlashMenu();
+    renderBlocks(newIdx);
+    scheduleAutoSave();
+    if (type === 'image') {
+      pendingImgTarget = { idx: newIdx, side: null };
+      imgPicker.click();
+    }
+  }
+
+  // Slash menu selection
+  slashMenu.addEventListener('click', ev => {
+    const item = ev.target.closest('[data-slash-type]');
+    if (!item) return;
+    const targetIdx = slashTargetIdx >= 0 ? slashTargetIdx : Math.max(0, state.blocks.length - 1);
+    insertOrConvertBlock(targetIdx, item.dataset.slashType, true);
+  });
+
+  // Top bar & toolbar controls
+  dlg.querySelector('#nbToggleSide').onclick = () => {
+    sidebarOpen = !sidebarOpen;
+    workspaceEl.classList.toggle('no-sidebar', !sidebarOpen);
+  };
+  dlg.querySelector('#nbSyncNowBtn').onclick = async () => {
+    await saveAndSync(true);
+    await syncSharedNotes(false);
+  };
+  dlg.querySelector('#nbSaveCloseBtn').onclick = async () => {
+    clearTimeout(autoSaveTimer);
+    await saveAndSync(true);
+    activeNote = state.id;
+    dlg.close();
+    go('lib');
+  };
+
+  titleInput.oninput = e => {
+    state.name = e.target.value;
+    scheduleAutoSave();
+  };
+
+  dlg.querySelector('#nbAddParaBtn').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'p', false);
+  dlg.querySelector('#nbOpenSlashBottom').onclick = e => openSlashMenu(state.blocks.length - 1, e.currentTarget, '');
+  dlg.querySelector('#nbAddImgBottom').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'image', false);
+  dlg.querySelector('#nbAddColsBottom').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'cols', false);
+
+  // Import Word (.docx) directly into current Notion editor
+  const docxPicker = dlg.querySelector('#nbDocxPicker');
+  dlg.querySelector('#nbImportDocxBtn').onclick = () => docxPicker.click();
+  docxPicker.onchange = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSyncPill('○ Đang chuyển đổi tệp Word sang Notion…', false);
+    try {
+      const ab = await file.arrayBuffer();
+      const imported = await parseDocxToNotionBlocks(ab);
+      const hasContent = state.blocks.some(b => (b.html && b.html.replace(/<[^>]+>/g, '').trim()) || b.src);
+      if (hasContent && confirm('Bài đang có sẵn nội dung. Bấm OK để chèn thêm vào cuối bài (Cancel để thay thế toàn bộ bằng tệp Word).')) {
+        state.blocks.push(...imported);
+      } else {
+        state.blocks = imported;
+      }
+      if (!state.name.trim()) {
+        state.name = file.name.replace(/\.docx$/i, '').normalize('NFC');
+        titleInput.value = state.name;
+      }
+      activeBlockId = state.blocks[0]?.id || '';
+      renderBlocks();
+      await saveAndSync(true);
+      toast('Đã nhập ' + imported.length + ' khối từ tệp Word!');
+    } catch (err) {
+      toast('Lỗi nhập Word: ' + (err?.message || 'Chỉ hỗ trợ tệp .docx'));
+      setSyncPill('○ Lỗi nhập tệp Word', false);
+    }
+  };
+
+  // Preserve text selection for mobile iOS Safari toolbar taps
+  let savedSelectionRange = null;
+  const captureSelection = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && blocksEl.contains(sel.anchorNode)) {
+      savedSelectionRange = sel.getRangeAt(0).cloneRange();
+    }
+  };
+  blocksEl.addEventListener('keyup', captureSelection);
+  blocksEl.addEventListener('mouseup', captureSelection);
+  blocksEl.addEventListener('touchend', captureSelection, { passive: true });
+  document.addEventListener('selectionchange', captureSelection);
+  dlg.addEventListener('close', () => document.removeEventListener('selectionchange', captureSelection), { once: true });
+
+  // Formatting, alignment & insert toolbar
+  const toolbar = dlg.querySelector('#nbToolbar');
+  toolbar.onmousedown = e => e.preventDefault();
+  toolbar.addEventListener('click', ev => {
+    const btnFmt = ev.target.closest('[data-fmt]');
+    if (btnFmt) {
+      if (savedSelectionRange) {
+        const sc = savedSelectionRange.startContainer;
+        const host = (sc.nodeType === 1 ? sc : sc.parentElement)?.closest?.('[contenteditable="true"]');
+        if (host) host.focus({ preventScroll: true });
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(savedSelectionRange);
+        }
+      }
+      const f = btnFmt.dataset.fmt;
+      if (f === 'hilite') document.execCommand('hiliteColor', false, '#fef08a');
+      else if (f === 'red') document.execCommand('foreColor', false, '#d32f45');
+      else if (f === 'blue') document.execCommand('foreColor', false, '#1d4ed8');
+      else if (f === 'clear') document.execCommand('removeFormat', false, null);
+      else document.execCommand(f, false, null);
+      scheduleAutoSave();
+      return;
+    }
+    const btnAlign = ev.target.closest('[data-align]');
+    if (btnAlign) {
+      const val = btnAlign.dataset.align;
+      const idx = state.blocks.findIndex(b => b.id === activeBlockId);
+      if (idx >= 0) {
+        const b = state.blocks[idx];
+        if (b.type === 'cols' && activeColSide && b[activeColSide]) {
+          b[activeColSide].align = val;
+        } else {
+          b.align = val;
+        }
+        renderBlocks(idx);
+        scheduleAutoSave();
+      }
+      return;
+    }
+    const btnValign = ev.target.closest('[data-valign]');
+    if (btnValign) {
+      const val = btnValign.dataset.valign;
+      const idx = state.blocks.findIndex(b => b.id === activeBlockId);
+      if (idx >= 0 && state.blocks[idx].type === 'cols') {
+        state.blocks[idx].valign = val;
+        renderBlocks(idx);
+        scheduleAutoSave();
+      } else {
+        toast('Căn dọc áp dụng cho khối 2 cột (Chữ + Hình). Hãy chèn hoặc chọn 1 khối 2 cột.');
+      }
+      return;
+    }
+    const btnIns = ev.target.closest('[data-ins]');
+    if (btnIns) {
+      const idx = Math.max(0, state.blocks.findIndex(b => b.id === activeBlockId));
+      insertOrConvertBlock(idx, btnIns.dataset.ins, false);
+    }
+  });
+
+  // Block content editing, focus, keyboard & slash detection
+  blocksEl.addEventListener('focusin', ev => {
+    const blk = ev.target.closest('[data-nb-id]');
+    if (!blk) return;
+    activeBlockId = blk.dataset.nbId;
+    const colPane = ev.target.closest('[data-col-side]');
+    activeColSide = colPane ? colPane.dataset.colSide : null;
+    blocksEl.querySelectorAll('.nb-block.is-active').forEach(x => x.classList.remove('is-active'));
+    blk.classList.add('is-active');
+    const st = getNoteStats(state.blocks);
+    const curIdx = Number(blk.dataset.nbIdx);
+    let actH = 0;
+    st.headings.forEach((h, i) => { if (h.idx <= curIdx) actH = i; });
+    sidebarEl.querySelectorAll('.nb-toc-item').forEach((el, i) => el.classList.toggle('active', i === actH));
+  });
+
+  blocksEl.addEventListener('input', ev => {
+    const t = ev.target;
+    if (t.matches('[data-nb-edit]')) {
+      const idx = Number(t.dataset.nbEdit);
+      const b = state.blocks[idx];
+      if (!b) return;
+      b.html = t.innerHTML;
+      const plain = t.textContent || '';
+      if (plain.startsWith('/')) {
+        openSlashMenu(idx, t, plain.slice(1));
+      } else if (!slashMenu.hidden) {
+        closeSlashMenu();
+      }
+      if (b.type.startsWith('h')) renderSidebar();
+      scheduleAutoSave();
+    } else if (t.matches('[data-nb-caption]')) {
+      const idx = Number(t.dataset.nbCaption);
+      if (state.blocks[idx]) state.blocks[idx].caption = t.value;
+      scheduleAutoSave();
+    } else if (t.matches('[data-col-edit]')) {
+      const idx = Number(t.dataset.nbIdx);
+      const side = t.dataset.colEdit;
+      if (state.blocks[idx]?.[side]) state.blocks[idx][side].html = t.innerHTML;
+      scheduleAutoSave();
+    } else if (t.matches('[data-col-caption]')) {
+      const idx = Number(t.dataset.nbIdx);
+      const side = t.dataset.colCaption;
+      if (state.blocks[idx]?.[side]) state.blocks[idx][side].caption = t.value;
+      scheduleAutoSave();
+    } else if (t.matches('[data-tbl-r]')) {
+      const idx = Number(t.dataset.nbIdx);
+      const r = Number(t.dataset.tblR);
+      const c = Number(t.dataset.tblC);
+      if (state.blocks[idx]?.rows?.[r]) state.blocks[idx].rows[r][c] = t.innerHTML;
+      scheduleAutoSave();
+    }
+  });
+
+  blocksEl.addEventListener('change', ev => {
+    if (ev.target.matches('[data-nb-todo]')) {
+      const idx = Number(ev.target.dataset.nbTodo);
+      if (state.blocks[idx]) {
+        state.blocks[idx].checked = ev.target.checked;
+        ev.target.closest('.nb-todo-row')?.classList.toggle('done', ev.target.checked);
+        renderSidebar();
+        scheduleAutoSave();
+      }
+    }
+  });
+
+  blocksEl.addEventListener('keydown', ev => {
+    const t = ev.target;
+    if (!t.matches('[data-nb-edit]')) return;
+    const idx = Number(t.dataset.nbEdit);
+    const b = state.blocks[idx];
+    if (!b) return;
+
+    if (ev.key === 'Escape' && !slashMenu.hidden) {
+      ev.preventDefault();
+      closeSlashMenu();
+      return;
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      if (!slashMenu.hidden) {
+        const first = slashMenu.querySelector('[data-slash-type]');
+        if (first) {
+          insertOrConvertBlock(idx, first.dataset.slashType, true);
+          return;
+        }
+      }
+      const nextType = (b.type === 'bullet' || b.type === 'todo') && t.textContent.trim() ? b.type : 'p';
+      insertOrConvertBlock(idx, nextType, false);
+    } else if (ev.key === 'Backspace' && !t.textContent.trim() && state.blocks.length > 1) {
+      ev.preventDefault();
+      state.blocks.splice(idx, 1);
+      const prevIdx = Math.max(0, idx - 1);
+      activeBlockId = state.blocks[prevIdx].id;
+      renderBlocks(prevIdx);
+      scheduleAutoSave();
+    }
+  });
+
+  // Block actions (move, dup, del, image size/align, cols, table)
+  blocksEl.addEventListener('click', ev => {
+    const el = ev.target.closest('[data-nb-act]');
+    if (!el) return;
+    const idx = Number(el.dataset.nbIdx);
+    const act = el.dataset.nbAct;
+    const b = state.blocks[idx];
+    if (!b) return;
+
+    if (act === 'openSlash') {
+      openSlashMenu(idx, el, '');
+    } else if (act === 'moveUp' && idx > 0) {
+      [state.blocks[idx - 1], state.blocks[idx]] = [state.blocks[idx], state.blocks[idx - 1]];
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'moveDown' && idx < state.blocks.length - 1) {
+      [state.blocks[idx + 1], state.blocks[idx]] = [state.blocks[idx], state.blocks[idx + 1]];
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'dup') {
+      const copy = JSON.parse(JSON.stringify(b));
+      copy.id = nbUid();
+      state.blocks.splice(idx + 1, 0, copy);
+      activeBlockId = copy.id;
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'del') {
+      if (state.blocks.length <= 1) state.blocks[0] = nbDefaultBlock('p');
+      else state.blocks.splice(idx, 1);
+      activeBlockId = state.blocks[Math.max(0, idx - 1)].id;
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'cycleCallout') {
+      const presets = [['💡', 'blue'], ['⚠️', 'amber'], ['🩺', 'green'], ['📌', 'rose']];
+      const curI = presets.findIndex(([ic]) => ic === b.icon);
+      const [ni, nt] = presets[(curI + 1) % presets.length];
+      b.icon = ni; b.tone = nt;
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'imgW') {
+      b.width = Number(el.dataset.nbVal) || 80;
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'imgAlign') {
+      b.align = el.dataset.nbVal || 'center';
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'pickImg') {
+      pendingImgTarget = { idx, side: null };
+      imgPicker.click();
+    } else if (act === 'pickColImg') {
+      pendingImgTarget = { idx, side: el.dataset.colSide };
+      imgPicker.click();
+    } else if (act === 'toggleColKind') {
+      const side = el.dataset.colSide;
+      if (b[side]) b[side].kind = b[side].kind === 'image' ? 'text' : 'image';
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'colValign') {
+      b.valign = el.dataset.nbVal || 'center';
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'colRatio') {
+      b.ratio = el.dataset.nbVal || '50-50';
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'swapCols') {
+      [b.left, b.right] = [b.right, b.left];
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblAddRow') {
+      const cols = b.rows[0]?.length || 2;
+      b.rows.push(Array(cols).fill(''));
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblAddCol') {
+      b.rows.forEach((r, ri) => r.push(ri === 0 ? 'Cột mới' : ''));
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblDelRow' && b.rows.length > 1) {
+      b.rows.pop();
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblDelCol' && (b.rows[0]?.length || 0) > 1) {
+      b.rows.forEach(r => r.pop());
+      renderBlocks();
+      scheduleAutoSave();
+    }
+  });
+
+  // Drag & Drop Block Reordering (triggered cleanly from ⋮⋮ handle so text selection & iPhone touch never break)
+  blocksEl.addEventListener('dragstart', ev => {
+    if (!ev.target.closest('.nb-drag')) return;
+    const blk = ev.target.closest('.nb-block');
+    if (!blk) return;
+    dragIdx = Number(blk.dataset.nbIdx);
+    blk.classList.add('dragging');
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', String(dragIdx));
+  });
+
+  blocksEl.addEventListener('dragend', () => {
+    dragIdx = -1;
+    blocksEl.querySelectorAll('.dragging, .drag-over').forEach(x => x.classList.remove('dragging', 'drag-over'));
+  });
+
+  blocksEl.addEventListener('dragover', ev => {
+    if (dragIdx < 0) return;
+    ev.preventDefault();
+    const blk = ev.target.closest('.nb-block');
+    blocksEl.querySelectorAll('.drag-over').forEach(x => x.classList.remove('drag-over'));
+    if (blk && Number(blk.dataset.nbIdx) !== dragIdx) blk.classList.add('drag-over');
+  });
+
+  blocksEl.addEventListener('drop', ev => {
+    if (dragIdx < 0) return;
+    ev.preventDefault();
+    const blk = ev.target.closest('.nb-block');
+    if (!blk) return;
+    const toIdx = Number(blk.dataset.nbIdx);
+    if (toIdx !== dragIdx && toIdx >= 0 && dragIdx >= 0) {
+      const [moved] = state.blocks.splice(dragIdx, 1);
+      state.blocks.splice(toIdx, 0, moved);
+      activeBlockId = moved.id;
+      renderBlocks();
+      scheduleAutoSave();
+    }
+    dragIdx = -1;
+  });
+
+  // Image File Picker, Drag-and-Drop Image Files onto Canvas, and Ctrl+V Paste Image
+  async function handleImageFiles(files) {
+    const imgs = [...files].filter(f => f.type?.startsWith('image/'));
+    if (!imgs.length) return;
+    setSyncPill('○ Đang tải hình ảnh lên…', false);
+    for (let i = 0; i < imgs.length; i++) {
+      const src = await uploadNoteImageFile(imgs[i]);
+      if (i === 0 && pendingImgTarget) {
+        const b = state.blocks[pendingImgTarget.idx];
+        if (b && pendingImgTarget.side && b[pendingImgTarget.side]) {
+          b[pendingImgTarget.side].kind = 'image';
+          b[pendingImgTarget.side].src = src;
+        } else if (b && b.type === 'image') {
+          b.src = src;
+        }
+        pendingImgTarget = null;
+      } else {
+        const curIdx = Math.max(0, state.blocks.findIndex(x => x.id === activeBlockId));
+        const nb = nbDefaultBlock('image', { src });
+        state.blocks.splice(curIdx + 1, 0, nb);
+        activeBlockId = nb.id;
+      }
+    }
+    renderBlocks();
+    await saveAndSync(true);
+    toast('Đã chèn ' + imgs.length + ' hình ảnh vào bài soạn!');
+  }
+
+  imgPicker.onchange = async e => {
+    if (e.target.files?.length) await handleImageFiles(e.target.files);
+    e.target.value = '';
+  };
+
+  canvasWrap.addEventListener('dragover', ev => {
+    if (dragIdx >= 0) return;
+    if ([...(ev.dataTransfer?.types || [])].includes('Files')) {
+      ev.preventDefault();
+      dropOverlay.classList.add('show');
+    }
+  });
+  canvasWrap.addEventListener('dragleave', ev => {
+    if (!canvasWrap.contains(ev.relatedTarget)) dropOverlay.classList.remove('show');
+  });
+  canvasWrap.addEventListener('drop', async ev => {
+    dropOverlay.classList.remove('show');
+    if (dragIdx >= 0) return;
+    if (ev.dataTransfer?.files?.length) {
+      ev.preventDefault();
+      await handleImageFiles(ev.dataTransfer.files);
+    }
+  });
+
+  canvasWrap.addEventListener('paste', async ev => {
+    const items = [...(ev.clipboardData?.items || [])];
+    const imgFiles = items.filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
+    if (!imgFiles.length) return;
+    ev.preventDefault();
+    const curIdx = state.blocks.findIndex(x => x.id === activeBlockId);
+    if (curIdx >= 0 && state.blocks[curIdx].type === 'cols' && activeColSide) {
+      pendingImgTarget = { idx: curIdx, side: activeColSide };
+    } else if (curIdx >= 0 && state.blocks[curIdx].type === 'image' && !state.blocks[curIdx].src) {
+      pendingImgTarget = { idx: curIdx, side: null };
+    }
+    await handleImageFiles(imgFiles);
+  });
+
+  // Close slash menu on outside click
+  dlg.addEventListener('click', ev => {
+    if (!slashMenu.hidden && !ev.target.closest('#nbSlashMenu, [data-nb-act="openSlash"], #nbOpenSlashBottom')) {
+      closeSlashMenu();
+    }
+  });
+
+  renderBlocks();
+}

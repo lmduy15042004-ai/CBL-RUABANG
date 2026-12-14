@@ -732,18 +732,69 @@ function openCreateQuizModal(preset = {}) {
   }
 }
 
-// --- Modal: Edit Explanation / Source / Ref Answer for a Question ---
-function openEditQuizQuestionModal(quizId, qIdx) {
+// --- Helper: Renumber questions 1..N ---
+function renumberQuizQuestions(qz) {
+  if (!qz || !Array.isArray(qz.questions)) return;
+  qz.questions.forEach((item, idx) => { item.num = idx + 1; });
+}
+
+// --- Modal: Full Question Editor (Stem, Images, A/B/C/D, Ref Answer, Source, Explanation, Delete) ---
+function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
   const qz = quizById(quizId);
-  const q = qz?.questions?.[qIdx];
-  if (!qz || !q) return;
+  if (!qz) return;
+  if (!Array.isArray(qz.questions)) qz.questions = [];
+  const isNew = !!opts.isNew;
+  const returnToManager = !!opts.returnToManager;
+  const q = isNew
+    ? {
+        id: 'q_' + uid(),
+        num: qz.questions.length + 1,
+        stem: '',
+        options: { A: '', B: '', C: '', D: '' },
+        refAnswer: '',
+        source: qz.sourceFileName || '',
+        selected: '',
+        confidence: '',
+        explanationHtml: '',
+        stemImages: [],
+        updatedBy: getMemberName()
+      }
+    : qz.questions[qIdx];
+  if (!q) return;
+
+  let stemImgs = Array.isArray(q.stemImages) ? [...q.stemImages] : [];
+  const titleText = isNew
+    ? ('Thêm câu hỏi mới · Câu ' + (qz.questions.length + 1))
+    : ('Chỉnh sửa câu hỏi · Câu ' + q.num);
+
+  const refChipsHtml = ['A', 'B', 'C', 'D'].map(L =>
+    '<button type="button" class="chip q-ref-chip ' + (refLetters(q.refAnswer).includes(L) ? 'on' : '') + '" data-qrefpick="' + L + '">' + L + '</button>'
+  ).join('');
 
   form(
-    'Chỉnh sửa chú thích & giải thích · Câu ' + q.num,
-    '<p style="margin-bottom:8px"><b>' + esc(q.stem) + '</b></p>' +
+    titleText,
+    '<label>Nội dung câu hỏi *</label>' +
+    '<textarea name="stem" id="modalQuizStem" rows="3" required placeholder="Nhập nội dung câu hỏi…">' + esc(q.stem || '') + '</textarea>' +
+    '<div class="q-stem-img-mgr">' +
+      '<div class="spread" style="margin-bottom:6px"><label style="margin:0">Hình minh họa đề bài (CT, X-quang, sơ đồ…)</label>' +
+      '<button type="button" class="chip" id="modalAddStemImgBtn">🖼 Thêm ảnh đề bài</button></div>' +
+      '<div id="modalStemImgsList" class="q-stem-img-list"></div>' +
+      '<input hidden style="display:none" type="file" id="modalStemImgInput" accept="image/*" multiple>' +
+    '</div>' +
+    '<div class="q-opts-edit-grid">' +
+      ['A', 'B', 'C', 'D'].map(L =>
+        '<div><label>Đáp án ' + L + '</label><input name="opt' + L + '" value="' + esc(q.options?.[L] || '') + '" placeholder="Nhập phương án ' + L + '…"></div>'
+      ).join('') +
+    '</div>' +
     '<div class="two">' +
+      '<div>' +
+        '<label>Đáp án tham khảo (chọn nhanh hoặc gõ vd: B hoặc B/C)</label>' +
+        '<div class="q-ref-pick-row">' +
+          '<input name="refAnswer" id="modalQuizRefInp" value="' + esc(q.refAnswer || '') + '" placeholder="A, B, C, D…">' +
+          '<div class="q-ref-chips">' + refChipsHtml + '</div>' +
+        '</div>' +
+      '</div>' +
       field('Nguồn tham khảo (Tên file / Đề)', 'source', q.source || qz.sourceFileName || '') +
-      field('Đáp án tham khảo (vd: B hoặc B/C)', 'refAnswer', q.refAnswer || '') +
     '</div>' +
     '<label>Giải thích chi tiết (hỗ trợ chèn ảnh &amp; dán Ctrl+V)</label>' +
     '<div class="editbar event-editbar">' +
@@ -751,19 +802,125 @@ function openEditQuizQuestionModal(quizId, qIdx) {
         .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn' : '') + '" data-qfmt="' + k + '">' + l + '</button>').join('') +
     '</div>' +
     '<div id="modalQuizExpl" class="study-editor" contenteditable="true" data-placeholder="Nhập giải thích, dán ảnh (Ctrl+V) hoặc bấm 🖼 Thêm ảnh…">' + studyNoteToHtml(q.explanationHtml || '') + '</div>' +
-    '<input hidden style="display:none" type="file" id="modalQuizImg" accept="image/*" multiple>',
+    '<input hidden style="display:none" type="file" id="modalQuizImg" accept="image/*" multiple>' +
+    (!isNew && qz.questions.length > 1
+      ? '<div class="q-edit-danger-row"><button type="button" class="link q-del-btn" id="modalDelQuestionBtn">🗑 Xóa câu hỏi này khỏi bộ đề</button></div>'
+      : ''),
     async v => {
+      const stemText = (v.stem || '').trim();
+      if (!stemText) throw new Error('Vui lòng nhập nội dung câu hỏi.');
+      q.stem = stemText;
+      q.options = {
+        A: (v.optA || '').trim(),
+        B: (v.optB || '').trim(),
+        C: (v.optC || '').trim(),
+        D: (v.optD || '').trim()
+      };
+      q.stemImages = stemImgs;
       q.source = (v.source || '').trim();
-      q.refAnswer = (v.refAnswer || '').trim();
+      q.refAnswer = (v.refAnswer || '').trim().toUpperCase();
       q.explanationHtml = clean($('#modalQuizExpl')?.innerHTML || '');
       q.updatedBy = getMemberName();
+      if (isNew) {
+        qz.questions.push(q);
+        renumberQuizQuestions(qz);
+        quizState.qIdx = qz.questions.length - 1;
+      }
       await saveQuizSet(qz, false);
-      dlg.close();
-      render();
+      if (returnToManager) {
+        openManageQuizQuestionsModal(qz.id);
+      } else {
+        dlg.close();
+        render();
+      }
     },
-    'Lưu & Đồng bộ nhóm'
+    isNew ? 'Thêm câu & Đồng bộ nhóm' : 'Lưu & Đồng bộ nhóm'
   );
 
+  // Render & manage stem images
+  const imgListEl = $('#modalStemImgsList');
+  const stemImgIn = $('#modalStemImgInput');
+  const addStemBtn = $('#modalAddStemImgBtn');
+  const renderStemImgs = () => {
+    if (!imgListEl) return;
+    if (!stemImgs.length) {
+      imgListEl.innerHTML = '<small class="muted">Chưa có hình minh họa cho đề bài này.</small>';
+      return;
+    }
+    imgListEl.innerHTML = stemImgs.map((s, i) =>
+      '<div class="q-stem-thumb"><img src="' + esc(s) + '" alt="Ảnh ' + (i + 1) + '"><button type="button" class="q-stem-thumb-del" data-rm-simg="' + i + '" title="Xóa ảnh">✕</button></div>'
+    ).join('');
+  };
+  renderStemImgs();
+  if (imgListEl) {
+    imgListEl.onclick = ev => {
+      const rm = ev.target.closest('[data-rm-simg]');
+      if (!rm) return;
+      stemImgs.splice(Number(rm.dataset.rmSimg), 1);
+      renderStemImgs();
+    };
+  }
+  if (addStemBtn && stemImgIn) {
+    addStemBtn.onclick = () => stemImgIn.click();
+    stemImgIn.onchange = async ev => {
+      const files = [...(ev.target.files || [])];
+      for (const f of files) {
+        try {
+          const dataUrl = await new Promise((ok, no) => {
+            const fr = new FileReader();
+            fr.onload = () => ok(fr.result);
+            fr.onerror = no;
+            fr.readAsDataURL(f);
+          });
+          const comp = await compressDataUrl(dataUrl, 960, 0.78);
+          stemImgs.push(comp);
+        } catch {}
+      }
+      ev.target.value = '';
+      renderStemImgs();
+    };
+  }
+
+  // Quick-pick reference answer chips
+  const refInp = $('#modalQuizRefInp');
+  const syncRefChips = () => {
+    const active = refLetters(refInp?.value || '');
+    dlg.querySelectorAll('[data-qrefpick]').forEach(ch => {
+      ch.classList.toggle('on', active.includes(ch.dataset.qrefpick));
+    });
+  };
+  if (refInp) refInp.oninput = syncRefChips;
+  dlg.querySelectorAll('[data-qrefpick]').forEach(ch => {
+    ch.onclick = () => {
+      if (!refInp) return;
+      const L = ch.dataset.qrefpick;
+      const cur = refLetters(refInp.value);
+      const next = cur.includes(L) ? cur.filter(x => x !== L) : [...cur, L].sort();
+      refInp.value = next.join('/');
+      syncRefChips();
+    };
+  });
+
+  // Delete question button
+  const delBtn = $('#modalDelQuestionBtn');
+  if (delBtn) {
+    delBtn.onclick = async () => {
+      if (qz.questions.length <= 1) return toast('Bộ đề cần có ít nhất 1 câu hỏi.');
+      if (!confirm('Xóa Câu ' + q.num + ' khỏi bộ đề “' + qz.title + '”?')) return;
+      qz.questions.splice(qIdx, 1);
+      renumberQuizQuestions(qz);
+      quizState.qIdx = Math.max(0, Math.min(quizState.qIdx, qz.questions.length - 1));
+      await saveQuizSet(qz, false);
+      if (returnToManager) {
+        openManageQuizQuestionsModal(qz.id);
+      } else {
+        dlg.close();
+        render();
+      }
+    };
+  }
+
+  // Explanation rich-text toolbar & image paste
   const ed = $('#modalQuizExpl'), bar = dlg.querySelector('.event-editbar'), imgIn = $('#modalQuizImg');
   if (bar) {
     bar.onmousedown = ev => ev.preventDefault();
@@ -785,6 +942,136 @@ function openEditQuizQuestionModal(quizId, qIdx) {
     };
   }
   bindRichImagePaste(ed);
+}
+
+// --- Modal: Manage & Edit All Questions in a Quiz Set ---
+function openManageQuizQuestionsModal(quizId, searchQuery = '') {
+  const qz = quizById(quizId);
+  if (!qz) return;
+  if (!Array.isArray(qz.questions)) qz.questions = [];
+
+  modal(
+    'Chỉnh sửa bộ câu hỏi · ' + qz.questions.length + ' câu',
+    '<div class="q-mgr-top">' +
+      '<div class="q-mgr-title-row">' +
+        '<input id="qMgrTitleInp" value="' + esc(qz.title || '') + '" placeholder="Tên bộ đề ôn tập…">' +
+        '<button type="button" class="chip" id="qMgrSaveTitleBtn">Lưu tên bộ đề</button>' +
+      '</div>' +
+      '<div class="q-mgr-bar">' +
+        '<input id="qMgrSearchInp" type="search" value="' + esc(searchQuery) + '" placeholder="Tìm theo số câu, nội dung hoặc đáp án…">' +
+        '<button type="button" class="primary" id="qMgrAddBtn">+ Thêm câu hỏi</button>' +
+      '</div>' +
+    '</div>' +
+    '<div id="qMgrList" class="q-mgr-list"></div>' +
+    '<div class="actions" style="margin-top:12px">' +
+      '<button type="button" class="primary" id="qMgrDoneBtn">Xong</button>' +
+    '</div>'
+  );
+
+  const listEl = $('#qMgrList');
+  const searchEl = $('#qMgrSearchInp');
+  const titleEl = $('#qMgrTitleInp');
+
+  const renderMgrList = () => {
+    if (!listEl) return;
+    const nq = normalize(searchEl?.value || '');
+    const items = qz.questions.map((q, idx) => ({ q, idx })).filter(({ q }) => {
+      if (!nq) return true;
+      const hay = normalize(['cau ' + q.num, q.stem, q.options?.A, q.options?.B, q.options?.C, q.options?.D, q.refAnswer, q.source].join(' '));
+      return hay.includes(nq);
+    });
+    if (!items.length) {
+      listEl.innerHTML = '<div class="muted" style="padding:18px;text-align:center">Không tìm thấy câu hỏi phù hợp.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(({ q, idx }) => {
+      const optCount = ['A', 'B', 'C', 'D'].filter(L => (q.options?.[L] || '').trim()).length;
+      const imgCount = (q.stemImages || []).length;
+      return '<div class="q-mgr-item">' +
+        '<div class="q-mgr-item-main">' +
+          '<div class="q-mgr-meta">' +
+            '<span class="badge">Câu ' + q.num + '</span>' +
+            (q.refAnswer ? '<span class="q-badge q-sure">ĐA: ' + esc(q.refAnswer) + '</span>' : '<span class="q-badge">Chưa có ĐA</span>') +
+            '<small class="muted">' + optCount + ' phương án' + (imgCount ? ' · ' + imgCount + ' ảnh' : '') + '</small>' +
+          '</div>' +
+          '<div class="q-mgr-stem">' + esc((q.stem || '').slice(0, 160)) + ((q.stem || '').length > 160 ? '…' : '') + '</div>' +
+        '</div>' +
+        '<div class="q-mgr-acts">' +
+          '<button type="button" class="chip" data-qm-edit="' + idx + '" title="Chỉnh sửa câu này">✏️ Sửa</button>' +
+          '<button type="button" class="chip" data-qm-up="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + ' title="Đưa lên">↑</button>' +
+          '<button type="button" class="chip" data-qm-down="' + idx + '" ' + (idx === qz.questions.length - 1 ? 'disabled' : '') + ' title="Đưa xuống">↓</button>' +
+          (qz.questions.length > 1 ? '<button type="button" class="chip q-del-chip" data-qm-del="' + idx + '" title="Xóa câu">✕</button>' : '') +
+        '</div>' +
+      '</div>';
+    }).join('');
+  };
+
+  renderMgrList();
+  if (searchEl) searchEl.oninput = renderMgrList;
+
+  const saveTitleBtn = $('#qMgrSaveTitleBtn');
+  if (saveTitleBtn && titleEl) {
+    saveTitleBtn.onclick = async () => {
+      const t = titleEl.value.trim();
+      if (!t) return toast('Tên bộ đề không được để trống.');
+      qz.title = t;
+      await saveQuizSet(qz, false);
+      render();
+    };
+  }
+
+  const addBtn = $('#qMgrAddBtn');
+  if (addBtn) {
+    addBtn.onclick = () => openEditQuizQuestionModal(qz.id, qz.questions.length, { isNew: true, returnToManager: true });
+  }
+
+  const doneBtn = $('#qMgrDoneBtn');
+  if (doneBtn) {
+    doneBtn.onclick = () => { dlg.close(); render(); };
+  }
+
+  if (listEl) {
+    listEl.onclick = async ev => {
+      const editBtn = ev.target.closest('[data-qm-edit]');
+      if (editBtn) {
+        openEditQuizQuestionModal(qz.id, Number(editBtn.dataset.qmEdit), { returnToManager: true });
+        return;
+      }
+      const upBtn = ev.target.closest('[data-qm-up]');
+      if (upBtn) {
+        const i = Number(upBtn.dataset.qmUp);
+        if (i > 0) {
+          [qz.questions[i - 1], qz.questions[i]] = [qz.questions[i], qz.questions[i - 1]];
+          renumberQuizQuestions(qz);
+          await saveQuizSet(qz, true);
+          renderMgrList();
+        }
+        return;
+      }
+      const downBtn = ev.target.closest('[data-qm-down]');
+      if (downBtn) {
+        const i = Number(downBtn.dataset.qmDown);
+        if (i < qz.questions.length - 1) {
+          [qz.questions[i], qz.questions[i + 1]] = [qz.questions[i + 1], qz.questions[i]];
+          renumberQuizQuestions(qz);
+          await saveQuizSet(qz, true);
+          renderMgrList();
+        }
+        return;
+      }
+      const delBtn = ev.target.closest('[data-qm-del]');
+      if (delBtn) {
+        const i = Number(delBtn.dataset.qmDel);
+        if (qz.questions.length <= 1) return toast('Bộ đề cần có ít nhất 1 câu hỏi.');
+        if (!confirm('Xóa Câu ' + qz.questions[i].num + ' khỏi bộ đề?')) return;
+        qz.questions.splice(i, 1);
+        renumberQuizQuestions(qz);
+        quizState.qIdx = Math.max(0, Math.min(quizState.qIdx, qz.questions.length - 1));
+        await saveQuizSet(qz, false);
+        openManageQuizQuestionsModal(qz.id, searchEl?.value || '');
+      }
+    };
+  }
 }
 
 // --- Screen 1: Overview List of Shared Quizzes + Flashcards ---
@@ -815,6 +1102,7 @@ function renderQuizListScreen() {
           '<div class="spread" style="margin-top:8px"><small class="muted">' + (qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
             '<div class="row">' +
               btn(qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài'), 'quizOpen', qz.id, 'primary') +
+              btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) +
               btn('Kết quả & Lưu trữ', 'quizResult', qz.id) +
               (canDeleteQuiz(qz) ? btn('Xóa', 'quizDelete', qz.id, 'link') : '') +
             '</div>' +
@@ -903,13 +1191,14 @@ function renderQuizTakeScreen(qz) {
       (linked ? '<button type="button" class="chip" data-a="note" data-id="' + esc(linked.id) + '">🔗 ' + esc(linked.name) + '</button>' : '') +
     '</div>' +
     '<div class="row">' +
+      btn('📋 Quản lý bộ câu', 'quizManageQs', qz.id) +
       btn(quizState.showRef ? '🙈 Ẩn đáp án tham khảo' : '👁 Hiện đáp án tham khảo', 'quizToggleRef') +
       btn('Lưu & Hoàn thành', 'quizFinish', qz.id, 'primary') +
     '</div>' +
   '</div>' +
   '<div class="quiz-layout">' +
     '<aside class="card quiz-nav-card">' +
-      '<div class="spread"><h3>Bảng câu hỏi</h3><small>đã chọn <b>' + st.answered + '/' + st.total + '</b></small></div>' +
+      '<div class="spread"><h3>Bảng câu hỏi</h3><div class="row"><small><b>' + st.answered + '/' + st.total + '</b></small>' + btn('+ Thêm câu', 'quizAddQ', qz.id, 'chip') + '</div></div>' +
       '<div class="q-grid">' + gridHtml + '</div>' +
       '<div class="q-legend">' +
         '<span><i class="lg-dot q-sure"></i>Chắc chắn (' + st.sure + ')</span>' +
@@ -921,7 +1210,7 @@ function renderQuizTakeScreen(qz) {
     '</aside>' +
     '<div class="quiz-main-col">' +
       '<article class="card quiz-question-card">' +
-        '<div class="spread"><span class="q-eyebrow">Câu ' + q.num + '/' + st.total + ' · ' + esc(sub(qz.sid).name) + '</span>' + (q.updatedBy ? '<small class="muted">Cập nhật: ' + esc(q.updatedBy) + '</small>' : '') + '</div>' +
+        '<div class="spread row"><span class="q-eyebrow">Câu ' + q.num + '/' + st.total + ' · ' + esc(sub(qz.sid).name) + '</span><div class="row">' + (q.updatedBy ? '<small class="muted">Cập nhật: ' + esc(q.updatedBy) + '</small>' : '') + btn('✏️ Sửa câu hỏi', 'quizEditQMeta', quizState.qIdx, 'chip') + '</div></div>' +
         '<h3 class="q-stem">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' +
         stemImgsHtml +
         '<div class="q-opts">' + optsHtml + '</div>' +
@@ -1015,7 +1304,7 @@ function renderQuizResultScreen(qz) {
               (cm ? '<span class="q-badge ' + cm.cls + '">' + cm.icon + ' ' + cm.label + '</span>' : '<span class="q-badge">Chưa gắn mức độ</span>') +
               '<span class="q-src-pill">📄 ' + esc(q.source || qz.sourceFileName || 'Tài liệu ôn tập') + '</span>' +
             '</div>' +
-            btn('✏️ Sửa giải thích / Thêm ảnh', 'quizEditQMeta', idx) +
+            btn('✏️ Sửa câu hỏi', 'quizEditQMeta', idx) +
           '</div>' +
           '<h3 style="margin:10px 0">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' +
           imgsHtml +
@@ -1037,6 +1326,7 @@ function renderQuizResultScreen(qz) {
     '</div>' +
     '<div class="row">' +
       (linked ? btn('Mở trong Thư viện', 'note', linked.id) : '') +
+      btn('✏️ Chỉnh sửa bộ câu hỏi', 'quizManageQs', qz.id) +
       btn('Làm lại / Tiếp tục chỉnh sửa', 'quizOpen', qz.id, 'primary') +
     '</div>' +
   '</div>' +
@@ -1192,6 +1482,14 @@ async function handleQuizAction(a, id) {
       return true;
     case 'quizEditQMeta':
       openEditQuizQuestionModal(quizState.activeId, Number(id));
+      return true;
+    case 'quizManageQs':
+      flushCurrentExpl();
+      openManageQuizQuestionsModal(id || quizState.activeId);
+      return true;
+    case 'quizAddQ':
+      flushCurrentExpl();
+      openEditQuizQuestionModal(id || quizState.activeId, (quizById(id || quizState.activeId)?.questions?.length) || 0, { isNew: true });
       return true;
     case 'quizZoomImg': {
       const imgSrc = qz?.questions?.[quizState.qIdx]?.stemImages?.[Number(id)];

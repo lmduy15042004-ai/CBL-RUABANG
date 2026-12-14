@@ -1,0 +1,202 @@
+-- Chạy toàn bộ đoạn SQL này trong Supabase Dashboard -> SQL Editor -> New query
+
+-- 1. Tạo bảng lưu danh sách tài liệu chia sẻ của nhóm (có gắn user_id người đăng)
+create table if not exists public.shared_files (
+  id text primary key,
+  user_id uuid default auth.uid(),
+  name text not null,
+  storage_path text not null,
+  public_url text not null,
+  size bigint default 0,
+  sid text default '',
+  tid text default '',
+  nid text default '',
+  kind text default 'Tài liệu tham khảo',
+  ext text not null,
+  tags text default '',
+  uploaded_by text default 'Thành viên',
+  updated text not null,
+  uploaded_at timestamptz not null default now()
+);
+
+alter table public.shared_files
+  add column if not exists user_id uuid default auth.uid();
+
+-- 2. Bật RLS: thành viên đã đăng nhập mới xem và tải tài liệu lên được; chỉ người đăng mới được xóa
+alter table public.shared_files enable row level security;
+
+drop policy if exists "cobala_read_files" on public.shared_files;
+create policy "cobala_read_files"
+  on public.shared_files for select
+  to authenticated
+  using (true);
+
+drop policy if exists "cobala_insert_files" on public.shared_files;
+create policy "cobala_insert_files"
+  on public.shared_files for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "cobala_delete_files" on public.shared_files;
+create policy "cobala_delete_files"
+  on public.shared_files for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- 3. Bật đồng bộ thời gian thực (Realtime) cho bảng shared_files
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'shared_files'
+  ) then
+    alter publication supabase_realtime add table public.shared_files;
+  end if;
+end $$;
+
+-- 4. Tạo Storage bucket công khai tên "cobala-files" (tối đa 50MB/tệp)
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('cobala-files', 'cobala-files', true, 52428800)
+on conflict (id) do update set public = true;
+
+-- 5. Quyền Storage: ai cũng đọc được qua link, thành viên đăng nhập mới tải lên và xóa tệp của mình
+drop policy if exists "cobala_storage_select" on storage.objects;
+create policy "cobala_storage_select"
+  on storage.objects for select
+  to anon, authenticated
+  using (bucket_id = 'cobala-files');
+
+drop policy if exists "cobala_storage_insert" on storage.objects;
+create policy "cobala_storage_insert"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'cobala-files');
+
+drop policy if exists "cobala_storage_delete" on storage.objects;
+create policy "cobala_storage_delete"
+  on storage.objects for delete
+  to authenticated
+  using (bucket_id = 'cobala-files' and owner = auth.uid());
+
+-- 6. Bổ sung cột mã tài liệu (doc_code) và ảnh bìa (cover_url) + cấp quyền bảng
+alter table public.shared_files
+  add column if not exists doc_code text default '',
+  add column if not exists cover_url text default '';
+
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.shared_files to anon, authenticated;
+
+drop policy if exists "cobala_update_files" on public.shared_files;
+create policy "cobala_update_files"
+  on public.shared_files for update
+  to authenticated
+  using (true)
+  with check (true);
+
+-- 7. Bảng bộ đề ôn tập trắc nghiệm dùng chung cho cả nhóm (đồng bộ thời gian thực)
+create table if not exists public.shared_quizzes (
+  id text primary key,
+  user_id uuid default auth.uid(),
+  title text not null,
+  review_date text not null,
+  sid text default '',
+  tid text default '',
+  nid text default '',
+  source_file_name text default '',
+  created_by text default 'Thành viên',
+  payload jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.shared_quizzes enable row level security;
+
+grant select, insert, update, delete on table public.shared_quizzes to anon, authenticated;
+
+drop policy if exists "cobala_read_quizzes" on public.shared_quizzes;
+create policy "cobala_read_quizzes"
+  on public.shared_quizzes for select
+  to authenticated
+  using (true);
+
+drop policy if exists "cobala_insert_quizzes" on public.shared_quizzes;
+create policy "cobala_insert_quizzes"
+  on public.shared_quizzes for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "cobala_update_quizzes" on public.shared_quizzes;
+create policy "cobala_update_quizzes"
+  on public.shared_quizzes for update
+  to authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "cobala_delete_quizzes" on public.shared_quizzes;
+create policy "cobala_delete_quizzes"
+  on public.shared_quizzes for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'shared_quizzes'
+  ) then
+    alter publication supabase_realtime add table public.shared_quizzes;
+  end if;
+end $$;
+
+-- 8. Bảng bài soạn nhóm kiểu Notion/AppFlowy (đồng bộ tự động đa tài khoản & PC/iPhone)
+create table if not exists public.shared_notes (
+  id text primary key,
+  user_id uuid default auth.uid(),
+  sid text default '',
+  tid text default '',
+  name text not null,
+  tags text default '',
+  body text default '',
+  blocks jsonb not null default '[]'::jsonb,
+  updated_by text default 'Thành viên',
+  updated text not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.shared_notes enable row level security;
+
+grant select, insert, update, delete on table public.shared_notes to anon, authenticated;
+
+drop policy if exists "cobala_read_notes" on public.shared_notes;
+create policy "cobala_read_notes"
+  on public.shared_notes for select
+  to authenticated
+  using (true);
+
+drop policy if exists "cobala_insert_notes" on public.shared_notes;
+create policy "cobala_insert_notes"
+  on public.shared_notes for insert
+  to authenticated
+  with check (true);
+
+drop policy if exists "cobala_update_notes" on public.shared_notes;
+create policy "cobala_update_notes"
+  on public.shared_notes for update
+  to authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "cobala_delete_notes" on public.shared_notes;
+create policy "cobala_delete_notes"
+  on public.shared_notes for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'shared_notes'
+  ) then
+    alter publication supabase_realtime add table public.shared_notes;
+  end if;
+end $$;
