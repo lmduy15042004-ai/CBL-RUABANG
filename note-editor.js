@@ -833,8 +833,11 @@ function importLocalWordToNewNotionNote() {
 // === Notion / AppFlowy Block Editor Modal ===
 function openNotionNoteEditor(n = {}) {
   if (!needSub()) return;
+  const pInfo = typeof parsePersonalNoteId === 'function' ? parsePersonalNoteId(n.id) : null;
+  let personalLessonId = n._personalLessonId || pInfo?.lessonId || '';
+  let personalIconId = n._authorIcon || pInfo?.iconId || (personalLessonId ? 'doraemon' : '');
   const isNew = !n.id;
-  const noteId = n.id || uid();
+  const noteId = n.id || (personalLessonId ? ('pnote::' + personalLessonId + '::' + personalIconId) : uid());
   let state = {
     id: noteId,
     name: n.name || '',
@@ -867,7 +870,9 @@ function openNotionNoteEditor(n = {}) {
     : (sharedNotesMissingTable ? '○ Lưu cục bộ (chạy SQL bảng shared_notes để đồng bộ nhóm)' : '○ Đang kết nối đồng bộ…');
 
   modal(
-    isNew ? 'Viết bài soạn · WordCraft Workspace' : 'Soạn bài · WordCraft Workspace',
+    personalLessonId
+      ? ('✍ Bài soạn cá nhân · ' + (typeof personalIconMeta === 'function' ? personalIconMeta(personalIconId).label : personalIconId))
+      : (isNew ? 'Viết bài soạn · WordCraft Workspace' : 'Soạn bài · WordCraft Workspace'),
     '<div class="nb-shell wc-shell">' +
       '<div class="nb-topbar">' +
         '<div class="row">' +
@@ -1413,7 +1418,21 @@ function openNotionNoteEditor(n = {}) {
     const tidOptsHtml = buildTopicOptsHtml(state.sid, topicSearchQuery);
     const pct = st.todos ? Math.round(st.todosDone * 100 / st.todos) : 0;
 
+    const pPickerHtml = (personalLessonId && typeof PERSONAL_ICONS !== 'undefined')
+      ? '<div class="nb-side-sec">' +
+          '<h4>Tác giả bài soạn cá nhân</h4>' +
+          '<div class="nb-pi-picker">' +
+            PERSONAL_ICONS.map(ico =>
+              '<button type="button" class="nb-pi-opt ' + ico.cls + (personalIconId === ico.id ? ' on' : '') + '" data-nb-pi="' + ico.id + '" title="' + esc(ico.title) + '">' +
+                personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
+              '</button>'
+            ).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+
     sidebarEl.innerHTML =
+      pPickerHtml +
       '<div class="nb-side-sec nb-toc-sec">' +
         '<div class="nb-toc-head"><span>☰ MỤC LỤC BÀI SOẠN</span><small>' + st.headings.length + ' mục</small></div>' +
         (() => {
@@ -1444,6 +1463,22 @@ function openNotionNoteEditor(n = {}) {
         '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
       '</div>' +
       '<div class="nb-side-sec nb-attach-strip" id="nbAttachStrip"></div>';
+
+    sidebarEl.querySelectorAll('[data-nb-pi]').forEach(b => {
+      b.onclick = () => {
+        const nextIco = b.dataset.nbPi;
+        if (!nextIco || nextIco === personalIconId) return;
+        const targetId = 'pnote::' + personalLessonId + '::' + nextIco;
+        const existingTarget = S.notes.find(x => x.id === targetId);
+        if (existingTarget && hasWrittenNote(existingTarget) && existingTarget !== S.notes.find(x => x.id === state.id)) {
+          if (!confirm('Đã có bài soạn cá nhân của ' + personalIconMeta(nextIco).label + ' cho bài này. Ghi đè bằng nội dung hiện tại?')) return;
+        }
+        personalIconId = nextIco;
+        state.id = targetId;
+        renderSidebar();
+        scheduleAutoSave();
+      };
+    });
 
     sidebarEl.querySelector('#nbSidSel').onchange = e => {
       state.sid = e.target.value;

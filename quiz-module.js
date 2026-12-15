@@ -7,6 +7,9 @@ let quizState = {
   activeId: '',
   qIdx: 0,
   subFilter: '',
+  noteFilter: '',
+  tagFilter: '',
+  query: '',
   resFilter: 'all', // 'all' | 'sure' | 'unsure' | 'disputed' | 'mismatch'
   resQuery: '',
   showRef: false
@@ -29,9 +32,17 @@ function quizById(id) {
   return allQuizzes().find(q => q.id === id) || null;
 }
 
+function quizNoteIds(qz) {
+  if (!qz) return [];
+  const set = new Set();
+  if (Array.isArray(qz.nids)) qz.nids.forEach(id => { if (id) set.add(id); });
+  if (qz.nid) set.add(qz.nid);
+  return [...set];
+}
+
 function quizzesForNote(nid) {
   if (!nid) return [];
-  return allQuizzes().filter(q => q.nid === nid);
+  return allQuizzes().filter(q => quizNoteIds(q).includes(nid));
 }
 
 function canDeleteQuiz(qz) {
@@ -69,6 +80,7 @@ function quizStats(qz) {
 
 function mapQuizRow(row) {
   const p = row.payload || {};
+  const nids = Array.isArray(p.nids) && p.nids.length ? p.nids.filter(Boolean) : (row.nid ? [row.nid] : []);
   const qz = {
     id: row.id,
     userId: row.user_id || '',
@@ -76,7 +88,9 @@ function mapQuizRow(row) {
     date: row.review_date || today(),
     sid: row.sid || '',
     tid: row.tid || '',
-    nid: row.nid || '',
+    nid: row.nid || nids[0] || '',
+    nids,
+    tags: p.tags || '',
     sourceFileName: row.source_file_name || '',
     createdBy: row.created_by || 'Thành viên',
     questions: Array.isArray(p.questions) ? p.questions : [],
@@ -151,6 +165,7 @@ async function saveQuizSet(qz, silentToast = false) {
   const client = getSbClient();
   if (client && currentUser) {
     try {
+      const linkedIds = quizNoteIds(qz);
       const row = {
         id: qz.id,
         user_id: qz.userId || currentUser.id,
@@ -158,11 +173,13 @@ async function saveQuizSet(qz, silentToast = false) {
         review_date: qz.date,
         sid: qz.sid || '',
         tid: qz.tid || '',
-        nid: qz.nid || '',
+        nid: linkedIds[0] || '',
         source_file_name: qz.sourceFileName || '',
         created_by: qz.createdBy || getMemberName(),
         payload: {
           questions: qz.questions || [],
+          nids: linkedIds,
+          tags: qz.tags || '',
           completed: Boolean(qz.completed),
           completedAt: qz.completedAt || '',
           completedBy: qz.completedBy || ''
@@ -1188,12 +1205,114 @@ async function parseQuestionsWithAI(rawText, fileName, subjectName, onProgress) 
 }
 
 // --- Modal: + Tạo bộ đề ôn tập mới ---
+function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = []) {
+  if (!hostEl) return { getSelected: () => [], setSid: () => {} };
+  const selected = new Set((initialNids || []).filter(Boolean));
+  let curSid = initialSid || '';
+  let searchQ = '';
+
+  const getPool = () => {
+    const base = S.notes.filter(n => (!curSid || n.sid === curSid) && !(typeof isPersonalNote === 'function' && isPersonalNote(n)));
+    return base.sort((a, b) => (a.order || 999) - (b.order || 999));
+  };
+
+  function renderPicker() {
+    const pool = getPool();
+    const nq = normalize(searchQ);
+    const filtered = nq
+      ? pool.filter(n => normalize([n.name, topic(n.tid), sub(n.sid).name].join(' ')).includes(nq))
+      : pool;
+    const selChips = [...selected].map(id => {
+      const nn = note(id);
+      return nn
+        ? '<span class="qz-sel-chip"><span>' + esc(nn.name) + '</span><button type="button" data-qz-unpick="' + esc(id) + '" aria-label="Bỏ bài">×</button></span>'
+        : '';
+    }).filter(Boolean).join('');
+
+    hostEl.innerHTML =
+      '<div class="qz-multi-picker">' +
+        '<div class="qz-sel-chips">' + (selChips || '<small class="muted">Chưa gắn bài cụ thể (Đề tổng hợp) — chọn nhiều bài bên dưới</small>') + '</div>' +
+        '<input type="search" class="qz-pick-search" value="' + esc(searchQ) + '" placeholder="🔍 Tìm tên bài học hoặc chương để gắn nhãn…">' +
+        '<div class="qz-pick-list">' +
+          (filtered.slice(0, 80).map(n => {
+            const on = selected.has(n.id);
+            return '<label class="qz-pick-item' + (on ? ' on' : '') + '">' +
+              '<input type="checkbox" data-qz-pick="' + esc(n.id) + '" ' + (on ? 'checked' : '') + '>' +
+              '<span><b>' + (n.order ? (n.order + '. ') : '') + esc(n.name) + '</b><small>' + esc(topic(n.tid)) + '</small></span>' +
+            '</label>';
+          }).join('') || '<small class="muted" style="padding:8px;display:block">Không tìm thấy bài học khớp từ khóa.</small>') +
+        '</div>' +
+      '</div>';
+
+    const inp = hostEl.querySelector('.qz-pick-search');
+    if (inp) {
+      inp.oninput = () => {
+        searchQ = inp.value;
+        const pos = inp.selectionStart;
+        renderPicker();
+        const nextInp = hostEl.querySelector('.qz-pick-search');
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch {} }
+      };
+    }
+    hostEl.querySelectorAll('[data-qz-pick]').forEach(cb => {
+      cb.onchange = () => {
+        if (cb.checked) selected.add(cb.dataset.qzPick);
+        else selected.delete(cb.dataset.qzPick);
+        renderPicker();
+      };
+    });
+    hostEl.querySelectorAll('[data-qz-unpick]').forEach(b => {
+      b.onclick = () => {
+        selected.delete(b.dataset.qzUnpick);
+        renderPicker();
+      };
+    });
+  }
+
+  renderPicker();
+  return {
+    getSelected: () => [...selected],
+    setSid: nextSid => { curSid = nextSid; renderPicker(); }
+  };
+}
+
+function openEditQuizLinksModal(quizId) {
+  const qz = quizById(quizId);
+  if (!qz) return;
+  let curSid = qz.sid || S.subjects[0]?.id || '';
+  form(
+    '🔗 Gắn bài học & Nhãn cho bộ đề',
+    '<p class="muted" style="margin-bottom:8px"><b>' + esc(qz.title) + '</b> — có thể gắn cùng lúc nhiều bài học trong Thư viện.</p>' +
+    select('Môn học', 'sid', pairs(S.subjects), curSid) +
+    '<label>Liên kết nhiều bài học trong Thư viện<div id="quizEditLinksHost"></div></label>' +
+    field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false),
+    async v => {
+      const nids = pickerApi.getSelected();
+      const firstNote = nids[0] ? note(nids[0]) : null;
+      qz.sid = v.sid;
+      qz.nids = nids;
+      qz.nid = nids[0] || '';
+      qz.tid = firstNote?.tid || '';
+      qz.tags = String(v.tags || '').trim();
+      await saveQuizSet(qz, false);
+      dlg.close();
+      render();
+      toast('Đã cập nhật liên kết (' + nids.length + ' bài) & nhãn cho bộ đề!');
+    },
+    'Lưu liên kết & Nhãn'
+  );
+  const formEl = dlg.querySelector('form');
+  const pickerApi = setupQuizMultiNotePicker(formEl.querySelector('#quizEditLinksHost'), curSid, quizNoteIds(qz));
+  if (formEl.elements.sid) {
+    formEl.elements.sid.onchange = () => pickerApi.setSid(formEl.elements.sid.value);
+  }
+}
+
 function openCreateQuizModal(preset = {}) {
   if (!needSub()) return;
   const sid = preset.sid || S.subjects[0].id;
   const initTid = preset.tid || '';
-  const initNid = preset.nid || '';
-  const notesForSub = S.notes.filter(n => n.sid === sid);
+  const initNids = Array.isArray(preset.nids) ? preset.nids : (preset.nid ? [preset.nid] : []);
 
   form(
     '+ Tạo bộ đề ôn tập mới',
@@ -1204,7 +1323,8 @@ function openCreateQuizModal(preset = {}) {
       field('Ngày ôn tập', 'date', preset.date || today(), 'date', true) +
       select('Môn ôn tập', 'sid', pairs(S.subjects), sid) +
     '</div>' +
-    select('Liên kết bài học trong Thư viện', 'nid', [['', '— Không gắn bài cụ thể (Đề tổng hợp) —'], ...notesForSub.map(n => [n.id, n.name])], initNid) +
+    '<label>Liên kết bài học trong Thư viện (chọn 1 hoặc nhiều bài)<div id="quizCreateLinksHost"></div></label>' +
+    field('Nhãn / Tags (tùy chọn, cách nhau bằng dấu phẩy)', 'tags', preset.tags || '', 'text', false) +
     '<details style="margin:6px 0"><summary><small>Xem / sửa Markdown (.md) hoặc dán nhanh đề trắc nghiệm (tùy chọn)</small></summary><div class="row" style="margin:6px 0"><button type="button" class="chip" id="quizPreviewMdBtn">🔄 Chuyển file thành Markdown để kiểm tra</button></div><textarea name="rawText" id="quizMdPreviewBox" rows="5" placeholder="## Câu 1. Nội dung câu hỏi...\n- A. ...\n- B. ...\n- C. ...\n- D. ...\n**Đáp án tham khảo:** B\n**Nguồn:** ...\n**Giải thích:** ..."></textarea></details>' +
     '<p id="quizParseStatus" class="muted" style="font-weight:600;color:var(--blue)" hidden></p>',
     async (v, f) => {
@@ -1262,7 +1382,8 @@ function openCreateQuizModal(preset = {}) {
 
       const finalTitle = (v.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '') || ('Ôn tập ' + sub(v.sid).name);
       const finalDate = v.date || autoDate || today();
-      const linkedNote = v.nid ? note(v.nid) : null;
+      const pickedNids = createPickerApi.getSelected();
+      const linkedNote = pickedNids[0] ? note(pickedNids[0]) : null;
 
       const newQuiz = {
         id: 'qz-' + uid(),
@@ -1271,7 +1392,9 @@ function openCreateQuizModal(preset = {}) {
         date: finalDate,
         sid: v.sid,
         tid: linkedNote?.tid || initTid || '',
-        nid: v.nid || '',
+        nid: pickedNids[0] || '',
+        nids: pickedNids,
+        tags: String(v.tags || '').trim(),
         sourceFileName: fileName,
         createdBy: getMemberName(),
         questions,
@@ -1296,16 +1419,13 @@ function openCreateQuizModal(preset = {}) {
     '✨ Chuyển thành bộ đề trắc nghiệm nhóm'
   );
 
-  // Sync linked lesson dropdown when subject changes + auto-fill title/date on file pick
+  // Sync multi-lesson picker when subject changes + auto-fill title/date on file pick
   const formEl = dlg.querySelector('form');
   const sidSel = formEl.elements.sid;
-  const nidSel = formEl.elements.nid;
+  const createPickerApi = setupQuizMultiNotePicker(formEl.querySelector('#quizCreateLinksHost'), sid, initNids);
   const fileIn = formEl.elements.quizFile;
-  if (sidSel && nidSel) {
-    sidSel.onchange = () => {
-      const ns = S.notes.filter(n => n.sid === sidSel.value);
-      nidSel.innerHTML = opts([['', '— Không gắn bài cụ thể (Đề tổng hợp) —'], ...ns.map(n => [n.id, n.name])], '');
-    };
+  if (sidSel) {
+    sidSel.onchange = () => createPickerApi.setSid(sidSel.value);
   }
   if (fileIn) {
     fileIn.onchange = () => {
@@ -1776,10 +1896,40 @@ function openManageQuizQuestionsModal(quizId, searchQuery = '') {
   }
 }
 
-// --- Screen 1: Overview List of Shared Quizzes + Flashcards ---
+// --- Screen 1: Overview List of Shared Quizzes + Search & Multi-Lesson Filter ---
 function renderQuizListScreen() {
   const all = allQuizzes();
-  const filtered = quizState.subFilter ? all.filter(q => q.sid === quizState.subFilter) : all;
+  const nq = normalize(quizState.query || '');
+  const usedNoteIds = new Set();
+  const usedTagsMap = new Map();
+  for (const q of all) {
+    quizNoteIds(q).forEach(id => usedNoteIds.add(id));
+    String(q.tags || '').split(/[,;]+/).map(s => s.trim()).filter(Boolean).forEach(t => {
+      const k = normalize(t);
+      if (!usedTagsMap.has(k)) usedTagsMap.set(k, { label: t, count: 0 });
+      usedTagsMap.get(k).count++;
+    });
+  }
+  const linkedNoteOpts = [...usedNoteIds]
+    .map(id => note(id))
+    .filter(Boolean)
+    .filter(n => !quizState.subFilter || n.sid === quizState.subFilter)
+    .sort((a, b) => (a.order || 999) - (b.order || 999))
+    .map(n => [n.id, (n.order ? n.order + '. ' : '') + n.name]);
+
+  const filtered = all.filter(qz => {
+    if (quizState.subFilter && qz.sid !== quizState.subFilter) return false;
+    const nids = quizNoteIds(qz);
+    if (quizState.noteFilter && !nids.includes(quizState.noteFilter)) return false;
+    if (quizState.tagFilter) {
+      const tList = String(qz.tags || '').split(/[,;]+/).map(s => normalize(s.trim())).filter(Boolean);
+      if (!tList.includes(quizState.tagFilter)) return false;
+    }
+    if (!nq) return true;
+    const linkedNames = nids.map(id => note(id)?.name || '').join(' ');
+    return normalize([qz.title, sub(qz.sid).name, linkedNames, qz.tags, qz.sourceFileName, qz.createdBy].join(' ')).includes(nq);
+  });
+
   const configured = isSbConfigured(getSbConfig());
   const syncLabel = !configured
     ? '○ Chưa cấu hình Supabase'
@@ -1789,11 +1939,16 @@ function renderQuizListScreen() {
     ? '<div class="quiz-cards">' + filtered.map(qz => {
         const st = quizStats(qz);
         const pct = st.total ? Math.round(st.answered * 100 / st.total) : 0;
-        const linked = qz.nid ? note(qz.nid) : null;
+        const nids = quizNoteIds(qz);
+        const linkedNotes = nids.map(id => note(id)).filter(Boolean);
+        const qTags = String(qz.tags || '').split(/[,;]+/).map(s => s.trim()).filter(Boolean);
         return '<article class="card quiz-set-card">' +
           '<div class="spread"><span class="badge">' + esc(sub(qz.sid).name) + '</span><small>' + fmt(qz.date) + '</small></div>' +
           '<h3 style="margin:8px 0 4px">' + esc(qz.title) + '</h3>' +
-          (linked ? '<button type="button" class="link quiz-lib-link" data-a="note" data-id="' + esc(linked.id) + '">🔗 Thư viện: ' + esc(linked.name) + '</button>' : '<small class="muted">Đề tổng hợp · ' + esc(qz.sourceFileName || 'Tự nhập') + '</small>') +
+          (linkedNotes.length
+            ? '<div class="qz-link-chips">' + linkedNotes.map(ln => '<button type="button" class="link quiz-lib-link" data-a="note" data-id="' + esc(ln.id) + '">🔗 ' + esc(ln.name) + '</button>').join('') + '</div>'
+            : '<small class="muted">Đề tổng hợp · ' + esc(qz.sourceFileName || 'Tự nhập') + '</small>') +
+          (qTags.length ? '<div class="qz-link-chips">' + qTags.map(t => '<button type="button" class="chip qz-tag-chip" data-a="quizTagFilter" data-id="' + esc(normalize(t)) + '">🏷 ' + esc(t) + '</button>').join('') + '</div>' : '') +
           '<div class="quiz-mini-stats">' +
             '<span class="q-badge q-sure">✓ ' + st.sure + ' Chắc chắn</span>' +
             '<span class="q-badge q-unsure">? ' + st.unsure + ' Không chắc</span>' +
@@ -1804,23 +1959,38 @@ function renderQuizListScreen() {
           '<div class="spread" style="margin-top:8px"><small class="muted">' + (qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
             '<div class="row">' +
               btn(qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài'), 'quizOpen', qz.id, 'primary') +
+              btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
               btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) +
-              btn('Kết quả & Lưu trữ', 'quizResult', qz.id) +
+              btn('Kết quả', 'quizResult', qz.id) +
               (canDeleteQuiz(qz) ? btn('Xóa', 'quizDelete', qz.id, 'link') : '') +
             '</div>' +
           '</div>' +
         '</article>';
       }).join('') + '</div>'
-    : '<div class="card">' + empty('Chưa có bộ đề trắc nghiệm nào. Bấm “+ Tạo bộ đề ôn tập” để tải file Word 4 cột hoặc PDF lên — hệ thống sẽ tự tạo giao diện cho cả nhóm cùng làm!') + '</div>';
+    : '<div class="card">' + empty((quizState.query || quizState.noteFilter || quizState.tagFilter || quizState.subFilter) ? 'Không tìm thấy bộ đề phù hợp với bộ lọc hiện tại.' : 'Chưa có bộ đề trắc nghiệm nào. Bấm “+ Tạo bộ đề ôn tập” để tải file Word 4 cột hoặc PDF lên — hệ thống sẽ tự tạo giao diện cho cả nhóm cùng làm!') + '</div>';
+
+  const hasFilters = Boolean(quizState.subFilter || quizState.noteFilter || quizState.tagFilter || quizState.query);
+  const tagChipsHtml = usedTagsMap.size
+    ? '<div class="filters" style="margin:8px 0 0"><span class="muted" style="font-size:12px;align-self:center">🏷 Nhãn:</span>' + [...usedTagsMap.entries()].map(([k, v]) => btn(esc(v.label) + ' (' + v.count + ')' + (quizState.tagFilter === k ? ' ×' : ''), 'quizTagFilter', k, 'chip ' + (quizState.tagFilter === k ? 'on' : ''))).join('') + '</div>'
+    : '';
 
   return head(
     'Trung tâm ôn tập',
-    'Tải file Markdown (.md chuẩn MarkItDown), Word bảng 4 cột hoặc PDF — tự động tách câu hỏi, chuẩn hóa chú thích & đồng bộ nhóm.',
+    'Tải file Markdown (.md chuẩn MarkItDown), Word bảng 4 cột hoặc PDF — tự động tách câu hỏi, gắn nhiều bài học & đồng bộ nhóm.',
     '<div class="row">' + btn('↻ Chuẩn hóa chú thích', 'quizRepairAll') + btn('↻ Đồng bộ', 'quizSync') + btn('+ Tạo bộ đề ôn tập', 'quizCreate', '', 'primary') + '</div>'
   ) +
-  '<div class="card" style="padding:14px 18px;margin-bottom:16px"><div class="spread row"><span class="sync-pill ' + ((configured && currentUser) ? '' : 'off') + '">' + syncLabel + '</span>' +
-    '<div class="filters" style="margin:0">' + [['', 'Tất cả môn'], ...pairs(S.subjects)].map(([id, t]) => btn(esc(t), 'quizSubFilter', id, 'chip ' + (quizState.subFilter === id ? 'on' : ''))).join('') + '</div>' +
-  '</div></div>' +
+  '<div class="card" style="padding:14px 18px;margin-bottom:16px">' +
+    '<div class="spread row" style="margin-bottom:10px">' +
+      '<span class="sync-pill ' + ((configured && currentUser) ? '' : 'off') + '">' + syncLabel + '</span>' +
+      (hasFilters ? btn('✕ Bỏ bộ lọc', 'quizClearFilters', '', 'chip filter-clear-btn') : '') +
+    '</div>' +
+    '<div class="quiz-filter-row">' +
+      '<input id="quizListSearch" type="search" placeholder="🔍 Tìm tên đề, bài học liên kết, nhãn, người tạo…" value="' + esc(quizState.query || '') + '">' +
+      '<select id="quizNoteFilterSelect" aria-label="Lọc theo bài học đã gắn">' + opts([['', '📚 Tất cả bài học đã gắn (' + all.length + ' đề)'], ...linkedNoteOpts], quizState.noteFilter || '') + '</select>' +
+    '</div>' +
+    '<div class="filters" style="margin:8px 0 0">' + [['', 'Tất cả môn'], ...pairs(S.subjects)].map(([id, t]) => btn(esc(t), 'quizSubFilter', id, 'chip ' + (quizState.subFilter === id ? 'on' : ''))).join('') + '</div>' +
+    tagChipsHtml +
+  '</div>' +
   cardsHtml;
 }
 
@@ -1834,7 +2004,7 @@ function renderQuizTakeScreen(qz) {
   quizState.qIdx = Math.max(0, Math.min(quizState.qIdx, qs.length - 1));
   const q = qs[quizState.qIdx];
   const st = quizStats(qz);
-  const linked = qz.nid ? note(qz.nid) : null;
+  const linkedList = quizNoteIds(qz).map(id => note(id)).filter(Boolean);
   const refs = refLetters(q.refAnswer);
 
   const gridHtml = qs.map((item, idx) => {
@@ -1883,9 +2053,10 @@ function renderQuizTakeScreen(qz) {
       btn('‹ Danh sách bộ đề', 'quizBack', '', 'link') +
       '<b>' + esc(qz.title) + '</b>' +
       '<span class="badge">' + esc(sub(qz.sid).name) + ' · ' + fmt(qz.date) + '</span>' +
-      (linked ? '<button type="button" class="chip" data-a="note" data-id="' + esc(linked.id) + '">🔗 ' + esc(linked.name) + '</button>' : '') +
+      linkedList.map(ln => '<button type="button" class="chip" data-a="note" data-id="' + esc(ln.id) + '">🔗 ' + esc(ln.name) + '</button>').join('') +
     '</div>' +
     '<div class="row">' +
+      btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
       btn('📋 Quản lý bộ câu', 'quizManageQs', qz.id) +
       btn(quizState.showRef ? '🙈 Ẩn đáp án tham khảo' : '👁 Hiện đáp án tham khảo', 'quizToggleRef') +
       btn('Lưu & Hoàn thành', 'quizFinish', qz.id, 'primary') +
@@ -2127,7 +2298,22 @@ async function handleQuizAction(a, id) {
     }
     case 'quizSubFilter':
       quizState.subFilter = id;
+      quizState.noteFilter = '';
       render();
+      return true;
+    case 'quizTagFilter':
+      quizState.tagFilter = (id && quizState.tagFilter === id) ? '' : id;
+      render();
+      return true;
+    case 'quizClearFilters':
+      quizState.subFilter = '';
+      quizState.noteFilter = '';
+      quizState.tagFilter = '';
+      quizState.query = '';
+      render();
+      return true;
+    case 'quizEditLinks':
+      openEditQuizLinksModal(id || quizState.activeId);
       return true;
     case 'quizBack':
       flushCurrentExpl();
