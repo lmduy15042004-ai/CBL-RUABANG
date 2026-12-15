@@ -200,3 +200,103 @@ begin
     alter publication supabase_realtime add table public.shared_notes;
   end if;
 end $$;
+
+-- 9. Bảng Thắc mắc theo bài học (Realtime Q&A) & Mốc đã đọc của từng thành viên (v2.1.0)
+create table if not exists public.lesson_questions (
+  id text primary key,
+  lesson_id text not null,
+  author_id uuid default auth.uid(),
+  author_name text default 'Thành viên',
+  content text not null,
+  is_resolved boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_lesson_questions_lesson_created
+  on public.lesson_questions (lesson_id, created_at desc);
+
+alter table public.lesson_questions enable row level security;
+grant select, insert, update, delete on table public.lesson_questions to anon, authenticated;
+
+drop policy if exists "cobala_read_questions" on public.lesson_questions;
+create policy "cobala_read_questions"
+  on public.lesson_questions for select
+  to authenticated
+  using (true);
+
+drop policy if exists "cobala_insert_questions" on public.lesson_questions;
+create policy "cobala_insert_questions"
+  on public.lesson_questions for insert
+  to authenticated
+  with check (auth.uid() = author_id);
+
+drop policy if exists "cobala_update_questions" on public.lesson_questions;
+create policy "cobala_update_questions"
+  on public.lesson_questions for update
+  to authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "cobala_delete_questions" on public.lesson_questions;
+create policy "cobala_delete_questions"
+  on public.lesson_questions for delete
+  to authenticated
+  using (auth.uid() = author_id);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'lesson_questions'
+  ) then
+    alter publication supabase_realtime add table public.lesson_questions;
+  end if;
+end $$;
+
+create table if not exists public.user_lesson_reads (
+  user_id uuid not null default auth.uid(),
+  lesson_id text not null,
+  last_seen_at timestamptz not null default now(),
+  primary key (user_id, lesson_id)
+);
+
+alter table public.user_lesson_reads enable row level security;
+grant select, insert, update, delete on table public.user_lesson_reads to anon, authenticated;
+
+drop policy if exists "cobala_read_lesson_reads" on public.user_lesson_reads;
+create policy "cobala_read_lesson_reads"
+  on public.user_lesson_reads for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "cobala_insert_lesson_reads" on public.user_lesson_reads;
+create policy "cobala_insert_lesson_reads"
+  on public.user_lesson_reads for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "cobala_update_lesson_reads" on public.user_lesson_reads;
+create policy "cobala_update_lesson_reads"
+  on public.user_lesson_reads for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- 10. Migration: Chuyển toàn bộ bài soạn nhóm/thắc mắc cũ trong shared_notes sang "Bài soạn tại buổi học" (snote::)
+insert into public.shared_notes (id, user_id, sid, tid, name, tags, body, blocks, updated_by, updated, updated_at)
+select
+  'snote::' || id,
+  user_id,
+  sid,
+  tid,
+  name,
+  tags,
+  body,
+  blocks,
+  updated_by,
+  updated,
+  updated_at
+from public.shared_notes
+where id not like 'pnote::%'
+  and id not like 'snote::%'
+on conflict (id) do nothing;

@@ -1,0 +1,415 @@
+// questions-module.js — Realtime Thắc mắc theo bài học, Lazy-Render Drawer & Unread Red Badge (v2.1.0)
+'use strict';
+
+const lessonQuestionsMap = new Map();
+const userLessonReadsMap = new Map();
+const openLessonDrawers = new Map(); // lessonId -> 'questions' | 'personal' | 'session' | 'quizzes' | 'files'
+let questionsRealtimeChannel = null;
+let questionsMissingTables = false;
+let lastQuestionsSyncAt = '';
+
+function readsStorageKey() {
+  return 'co_ba_la_lesson_reads_' + (currentUser?.id || 'guest');
+}
+
+function loadLocalLessonReads() {
+  userLessonReadsMap.clear();
+  try {
+    const raw = JSON.parse(localStorage.getItem(readsStorageKey()) || '{}');
+    if (raw && typeof raw === 'object') {
+      for (const [lid, ts] of Object.entries(raw)) {
+        if (lid && ts) userLessonReadsMap.set(lid, String(ts));
+      }
+    }
+  } catch {}
+}
+
+function saveLocalLessonReads() {
+  try {
+    const obj = {};
+    for (const [lid, ts] of userLessonReadsMap.entries()) obj[lid] = ts;
+    localStorage.setItem(readsStorageKey(), JSON.stringify(obj));
+  } catch {}
+}
+
+function getLessonQuestions(lessonId) {
+  return lessonQuestionsMap.get(lessonId) || [];
+}
+
+function getUnreadQuestionCount(lessonId) {
+  const qs = getLessonQuestions(lessonId);
+  if (!qs.length) return 0;
+  const seenAt = userLessonReadsMap.get(lessonId) || '';
+  const myId = currentUser?.id || '';
+  let count = 0;
+  for (const q of qs) {
+    if (myId && q.author_id === myId) continue;
+    if (!seenAt || (q.created_at && q.created_at > seenAt)) count++;
+  }
+  return count;
+}
+
+function upsertQuestionInMemory(q) {
+  if (!q || !q.id || !q.lesson_id) return false;
+  const list = lessonQuestionsMap.get(q.lesson_id) || [];
+  const idx = list.findIndex(x => x.id === q.id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...q };
+  } else {
+    list.push(q);
+    list.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  }
+  lessonQuestionsMap.set(q.lesson_id, list);
+  if (q.created_at && (!lastQuestionsSyncAt || q.created_at > lastQuestionsSyncAt)) {
+    lastQuestionsSyncAt = q.created_at;
+  }
+  return idx < 0;
+}
+
+function removeQuestionFromMemory(id) {
+  for (const [lid, list] of lessonQuestionsMap.entries()) {
+    const idx = list.findIndex(x => x.id === id);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      lessonQuestionsMap.set(lid, list);
+      return lid;
+    }
+  }
+  return '';
+}
+
+async function markLessonQuestionsRead(lessonId) {
+  if (!lessonId) return;
+  const nowIso = new Date().toISOString();
+  userLessonReadsMap.set(lessonId, nowIso);
+  saveLocalLessonReads();
+  updateLessonBadgeOnly(lessonId);
+
+  const client = getSbClient();
+  if (!client || !currentUser || questionsMissingTables) return;
+  try {
+    await client
+      .from('user_lesson_reads')
+      .upsert({ user_id: currentUser.id, lesson_id: lessonId, last_seen_at: nowIso }, { onConflict: 'user_id,lesson_id' });
+  } catch {}
+}
+
+async function syncQuestionsInitial() {
+  loadLocalLessonReads();
+  const client = getSbClient();
+  if (!client || !currentUser) return;
+  try {
+    const [qRes, rRes] = await Promise.all([
+      client.from('lesson_questions').select('*').order('created_at', { ascending: true }).limit(2000),
+      client.from('user_lesson_reads').select('lesson_id,last_seen_at').eq('user_id', currentUser.id)
+    ]);
+    if (qRes.error) {
+      if (/relation.*lesson_questions|does not exist|schema cache|42P01/i.test(qRes.error.message || '')) {
+        questionsMissingTables = true;
+      }
+      return;
+    }
+    questionsMissingTables = false;
+    lessonQuestionsMap.clear();
+    lastQuestionsSyncAt = '';
+    for (const q of (qRes.data || [])) upsertQuestionInMemory(q);
+
+    if (!rRes.error && Array.isArray(rRes.data)) {
+      for (const r of rRes.data) {
+        const localTs = userLessonReadsMap.get(r.lesson_id) || '';
+        if (!localTs || (r.last_seen_at && r.last_seen_at > localTs)) {
+          userLessonReadsMap.set(r.lesson_id, r.last_seen_at);
+        }
+      }
+      saveLocalLessonReads();
+    }
+    refreshAllVisibleLessonBadges();
+  } catch {}
+}
+
+async function syncQuestionsDelta() {
+  const client = getSbClient();
+  if (!client || !currentUser || questionsMissingTables) return;
+  if (!lastQuestionsSyncAt) return syncQuestionsInitial();
+  try {
+    const { data, error } = await client
+      .from('lesson_questions')
+      .select('*')
+      .gt('created_at', lastQuestionsSyncAt)
+      .order('created_at', { ascending: true });
+    if (error || !data || !data.length) return;
+    const touchedLessons = new Set();
+    for (const q of data) {
+      upsertQuestionInMemory(q);
+      touchedLessons.add(q.lesson_id);
+    }
+    for (const lid of touchedLessons) {
+      if (openLessonDrawers.get(lid) === 'questions') {
+        await markLessonQuestionsRead(lid);
+      }
+      updateLessonRowDom(lid);
+    }
+  } catch {}
+}
+
+function connectQuestionsStream() {
+  const client = getSbClient();
+  if (!client || !currentUser) return;
+  if (questionsRealtimeChannel) {
+    try { client.removeChannel(questionsRealtimeChannel); } catch {}
+    questionsRealtimeChannel = null;
+  }
+  try {
+    questionsRealtimeChannel = client
+      .channel('cobala-lesson-questions')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'lesson_questions' }, payload => {
+        const evType = payload.eventType;
+        if (evType === 'INSERT' && payload.new) {
+          const q = payload.new;
+          upsertQuestionInMemory(q);
+          const isMe = currentUser && q.author_id === currentUser.id;
+          if (!isMe && openLessonDrawers.get(q.lesson_id) === 'questions') {
+            markLessonQuestionsRead(q.lesson_id);
+          }
+          updateLessonRowDom(q.lesson_id);
+        } else if (evType === 'UPDATE' && payload.new) {
+          upsertQuestionInMemory(payload.new);
+          updateLessonRowDom(payload.new.lesson_id);
+        } else if (evType === 'DELETE' && payload.old) {
+          const lid = payload.old.lesson_id || removeQuestionFromMemory(payload.old.id);
+          if (payload.old.lesson_id) removeQuestionFromMemory(payload.old.id);
+          if (lid) updateLessonRowDom(lid);
+        }
+      })
+      .subscribe();
+  } catch {}
+}
+
+async function addLessonQuestion(lessonId, content) {
+  const txt = String(content || '').trim();
+  if (!txt) return toast('Hãy nhập nội dung thắc mắc.');
+  const client = getSbClient();
+  if (!client || !currentUser) return toast('Hãy đăng nhập để gửi thắc mắc cho nhóm.');
+  const q = {
+    id: 'lq-' + uid(),
+    lesson_id: lessonId,
+    author_id: currentUser.id,
+    author_name: getMemberName(),
+    content: txt,
+    is_resolved: false,
+    created_at: new Date().toISOString()
+  };
+  upsertQuestionInMemory(q);
+  await markLessonQuestionsRead(lessonId);
+  updateLessonRowDom(lessonId);
+  try {
+    const { error } = await client.from('lesson_questions').insert(q);
+    if (error) throw error;
+    toast('Đã gửi thắc mắc!');
+  } catch (err) {
+    toast('Chưa lưu được lên Supabase: ' + (err?.message || 'kiểm tra đã chạy SQL mới chưa'));
+  }
+}
+
+async function toggleLessonQuestionResolved(qId, lessonId) {
+  const list = getLessonQuestions(lessonId);
+  const q = list.find(x => x.id === qId);
+  if (!q) return;
+  q.is_resolved = !q.is_resolved;
+  updateLessonRowDom(lessonId);
+  const client = getSbClient();
+  if (!client || !currentUser) return;
+  try {
+    await client.from('lesson_questions').update({ is_resolved: q.is_resolved }).eq('id', qId);
+  } catch {}
+}
+
+async function deleteLessonQuestion(qId, lessonId) {
+  if (!confirm('Xóa thắc mắc này?')) return;
+  removeQuestionFromMemory(qId);
+  updateLessonRowDom(lessonId);
+  const client = getSbClient();
+  if (!client || !currentUser) return;
+  try {
+    await client.from('lesson_questions').delete().eq('id', qId);
+    toast('Đã xóa thắc mắc');
+  } catch {}
+}
+
+function fmtQuestionTime(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    const dd = pad(d.getDate()) + '/' + pad(d.getMonth() + 1);
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    return hm + ' · ' + dd;
+  } catch { return ''; }
+}
+
+function renderLessonDrawerHtml(lessonId, tab) {
+  const n = note(lessonId);
+  if (!n) return '';
+
+  if (tab === 'questions') {
+    const qs = getLessonQuestions(lessonId);
+    const listHtml = qs.length
+      ? '<div class="lib-q-list">' + qs.map(q => {
+          const canDel = currentUser && q.author_id === currentUser.id;
+          return '<div class="lib-q-item' + (q.is_resolved ? ' is-resolved' : '') + '">' +
+            '<div class="lib-q-head">' +
+              '<b>' + esc(q.author_name || 'Thành viên') + '</b>' +
+              '<small>' + fmtQuestionTime(q.created_at) + '</small>' +
+              '<div class="lib-q-acts">' +
+                '<button type="button" class="chip lib-q-res-btn' + (q.is_resolved ? ' on' : '') + '" data-a="toggleQResolved" data-id="' + esc(q.id + '::' + lessonId) + '" title="Đánh dấu đã giải đáp">' + (q.is_resolved ? '✓ Đã giải đáp' : '○ Chưa giải đáp') + '</button>' +
+                (canDel ? '<button type="button" class="lib-chip-del" data-a="delQItem" data-id="' + esc(q.id + '::' + lessonId) + '" title="Xóa thắc mắc">✕</button>' : '') +
+              '</div>' +
+            '</div>' +
+            '<p class="lib-q-body">' + esc(q.content).replace(/\n/g, '<br>') + '</p>' +
+          '</div>';
+        }).join('') + '</div>'
+      : '<small class="muted" style="display:block;margin-bottom:8px">Chưa có thắc mắc nào cho bài này. Nhập câu hỏi bên dưới để cả nhóm cùng trao đổi.</small>';
+
+    return '<div class="lib-drawer-inner">' +
+      listHtml +
+      '<div class="lib-q-compose">' +
+        '<input type="text" class="lib-q-input" data-q-input="' + esc(lessonId) + '" placeholder="Nhập thắc mắc về bài học này và nhấn Enter hoặc Gửi…">' +
+        '<button type="button" class="primary lib-q-send" data-a="sendQItem" data-id="' + esc(lessonId) + '">Gửi</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  if (tab === 'personal') {
+    const slots = PERSONAL_ICONS.map(ico => {
+      const pn = personalNoteFor(lessonId, ico.id);
+      const has = pn && hasWrittenNote(pn);
+      if (has) {
+        return '<div class="lib-drawer-row">' +
+          '<button type="button" class="pi-chip ' + ico.cls + '" data-a="note" data-id="' + esc(pn.id) + '">' +
+            personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
+          '</button>' +
+          '<small class="muted">' + (pn.updatedBy ? esc(pn.updatedBy) + ' · ' : '') + fmt(pn.updated) + '</small>' +
+          '<div class="row" style="margin-left:auto;gap:4px">' +
+            '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(pn.id) + '" title="Sửa bài ' + esc(ico.label) + '">' + ic('edit') + '</button>' +
+            '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(pn.id) + '" title="Xóa bài ' + esc(ico.label) + '">' + ic('trash') + '</button>' +
+          '</div>' +
+        '</div>';
+      }
+      return '<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="' + esc(lessonId + '::' + ico.id) + '">' +
+        personalIconSvg(ico.id) + '<span>+ Viết bài (' + esc(ico.label) + ')</span>' +
+      '</button>';
+    }).join('');
+    return '<div class="lib-drawer-inner"><div class="lib-drawer-col">' + slots + '</div></div>';
+  }
+
+  if (tab === 'session') {
+    const sn = typeof sessionNoteForLesson === 'function' ? sessionNoteForLesson(lessonId) : null;
+    const has = sn && hasWrittenNote(sn);
+    if (has) {
+      const preview = String(sn.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+      return '<div class="lib-drawer-inner">' +
+        '<div class="lib-drawer-row">' +
+          '<b>📝 Bài soạn tại buổi học</b>' +
+          '<small class="muted">' + (sn.updatedBy ? esc(sn.updatedBy) + ' · ' : '') + fmt(sn.updated) + '</small>' +
+          '<div class="row" style="margin-left:auto;gap:6px">' +
+            '<button type="button" class="chip" data-a="note" data-id="' + esc(sn.id) + '">👁 Xem bài</button>' +
+            '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(sn.id) + '" title="Chỉnh sửa bài soạn tại buổi học">' + ic('edit') + '</button>' +
+            '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(sn.id) + '" title="Xóa bài soạn tại buổi học">' + ic('trash') + '</button>' +
+          '</div>' +
+        '</div>' +
+        (preview ? '<p class="muted" style="margin:6px 0 0;font-size:12.5px">' + esc(preview) + (preview.length >= 180 ? '…' : '') + '</p>' : '') +
+      '</div>';
+    }
+    return '<div class="lib-drawer-inner">' +
+      '<div class="lib-drawer-row">' +
+        '<span class="muted">Chưa có bài soạn tại buổi học cho bài này.</span>' +
+        '<button type="button" class="primary" style="margin-left:auto" data-a="openSessionNote" data-id="' + esc(lessonId) + '">📝 Viết bài soạn tại buổi học</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  if (tab === 'quizzes') {
+    const linkedQuizzes = typeof quizzesForNote === 'function' ? quizzesForNote(lessonId) : [];
+    const chips = linkedQuizzes.map(qz =>
+      '<button type="button" class="lib-mini-file is-quiz-chip" data-a="quizOpen" data-id="' + esc(qz.id) + '" title="Mở làm bài: ' + esc(qz.title) + '">' +
+        '<span>' + esc(qz.title) + '</span><small class="muted">(' + (qz.questions?.length || 0) + ' câu)</small>' +
+      '</button>'
+    ).join('');
+    return '<div class="lib-drawer-inner">' +
+      '<div class="lib-subpill-chips">' +
+        (chips || '<small class="muted">Chưa có đề ôn tập gắn với bài này.</small>') +
+        '<button type="button" class="chip" data-a="quizCreateForNote" data-id="' + esc(lessonId) + '">+ Tạo đề ôn tập</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  if (tab === 'files') {
+    const attached = filesForNote(lessonId);
+    const chips = attached.map(f => {
+      const canDelF = !/^bsnt26-.*-pdf$/.test(String(f.id)) && (!f.shared || canDeleteShared(f));
+      return '<span class="lib-mini-file-wrap">' +
+        '<button type="button" class="lib-mini-file" data-a="file" data-id="' + esc(f.id) + '" title="' + esc(f.name) + '">' +
+          docChipPrefix(f) + '<span>' + esc(f.name) + '</span>' +
+        '</button>' +
+        (canDelF ? '<button type="button" class="lib-chip-del" data-a="' + (f.shared ? 'delSharedFile' : 'delFile') + '" data-id="' + esc(f.id) + '" title="Xóa tệp">✕</button>' : '') +
+      '</span>';
+    }).join('');
+    return '<div class="lib-drawer-inner">' +
+      '<div class="lib-subpill-chips">' +
+        (chips || '<small class="muted">Chưa có tài liệu tham khảo đính kèm.</small>') +
+        '<button type="button" class="chip" data-a="uploadForNote" data-id="' + esc(lessonId) + '">+ Thêm tài liệu</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  return '';
+}
+
+function updateLessonBadgeOnly(lessonId) {
+  const row = document.querySelector('.lib-lesson-item[data-lesson-id="' + CSS.escape(lessonId) + '"]');
+  if (!row) return;
+  const badge = row.querySelector('[data-q-badge]');
+  if (!badge) return;
+  const unread = getUnreadQuestionCount(lessonId);
+  badge.textContent = unread > 99 ? '99+' : String(unread);
+  badge.hidden = unread <= 0;
+}
+
+function refreshAllVisibleLessonBadges() {
+  document.querySelectorAll('.lib-lesson-item[data-lesson-id]').forEach(row => {
+    updateLessonBadgeOnly(row.dataset.lessonId);
+  });
+}
+
+function updateLessonRowDom(lessonId) {
+  const row = document.querySelector('.lib-lesson-item[data-lesson-id="' + CSS.escape(lessonId) + '"]');
+  if (!row) return;
+  updateLessonBadgeOnly(lessonId);
+  const activeTab = openLessonDrawers.get(lessonId) || '';
+  row.querySelectorAll('[data-drawer-tab]').forEach(btnEl => {
+    btnEl.classList.toggle('is-open', btnEl.dataset.drawerTab === activeTab);
+  });
+  let drawer = row.querySelector('.lib-lesson-drawer');
+  if (!activeTab) {
+    if (drawer) drawer.remove();
+    return;
+  }
+  if (!drawer) {
+    drawer = document.createElement('div');
+    drawer.className = 'lib-lesson-drawer';
+    row.appendChild(drawer);
+  }
+  drawer.innerHTML = renderLessonDrawerHtml(lessonId, activeTab);
+}
+
+function toggleLessonDrawer(lessonId, tab) {
+  const cur = openLessonDrawers.get(lessonId) || '';
+  if (cur === tab) {
+    openLessonDrawers.delete(lessonId);
+  } else {
+    openLessonDrawers.set(lessonId, tab);
+    if (tab === 'questions') {
+      markLessonQuestionsRead(lessonId);
+    }
+  }
+  updateLessonRowDom(lessonId);
+}

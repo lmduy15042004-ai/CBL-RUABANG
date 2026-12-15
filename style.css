@@ -702,3 +702,38 @@ body.dark .qz-pick-item.on{background:#1b2c4e}
 .qz-tag-chip{padding:2px 8px!important;font-size:11.5px!important}
 .quiz-filter-row{display:grid;grid-template-columns:1.3fr 1fr;gap:10px;align-items:center}
 @media(max-width:740px){.quiz-filter-row{grid-template-columns:1fr}}
+
+/* === v2.1.0 Compact 4-Button 1-Row Lesson Bar, Lazy Drawer, Realtime Q&A & Scroll Perf === */
+.lib-lesson-item{content-visibility:auto;contain-intrinsic-size:auto 88px}
+.lib-lesson-sub-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;padding-left:2px}
+.lib-4btn{position:relative;display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+.lib-4btn:hover{border-color:var(--blue);background:var(--pale);transform:none}
+.lib-4btn.is-open{border-color:var(--blue);background:#eef4ff;color:var(--blue)}
+body.dark .lib-4btn.is-open{background:#1b2c4e;color:#93c5fd}
+.lib-4btn .icon{width:15px;height:15px}
+.lib-caret{display:inline-block;font-size:11px;opacity:.7;transition:transform .15s ease;margin-left:1px}
+.lib-4btn.is-open .lib-caret{transform:rotate(180deg);opacity:1}
+.lib-4split{display:inline-flex;align-items:center;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+.lib-4split .lib-4btn{border:0;height:34px;border-radius:9px 0 0 9px;background:transparent}
+.lib-4split .lib-4btn-sub{border-left:1px solid var(--line);border-radius:0 9px 9px 0;padding:0 9px;position:relative}
+.lib-4split .lib-4btn-sub.has-dot::after{content:'';position:absolute;top:6px;right:5px;width:6px;height:6px;border-radius:50%;background:#16a34a}
+.lib-4btn-cnt{padding:0 10px;gap:5px}
+.lib-4btn-cnt b{font-size:13px;font-variant-numeric:tabular-nums}
+.lib-q-badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center;box-shadow:0 1px 4px rgba(220,38,38,.45)}
+.lib-q-badge[hidden]{display:none!important}
+.lib-lesson-drawer{margin-top:8px;animation:enter .12s ease}
+.lib-drawer-inner{padding:11px 14px;border-radius:11px;border:1px solid var(--line);background:var(--pale)}
+.lib-drawer-col{display:flex;flex-direction:column;gap:8px}
+.lib-drawer-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lib-q-list{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.lib-q-item{padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel)}
+.lib-q-item.is-resolved{opacity:.76;border-left:3px solid #16a34a}
+.lib-q-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;font-size:12.5px}
+.lib-q-head small{color:var(--muted)}
+.lib-q-acts{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.lib-q-res-btn{padding:2px 8px!important;font-size:11.5px!important}
+.lib-q-res-btn.on{background:#16a34a!important;color:#fff!important}
+.lib-q-body{margin:0;font-size:13.5px;line-height:1.5;color:var(--text);word-break:break-word}
+.lib-q-compose{display:flex;gap:8px;align-items:center}
+.lib-q-input{flex:1;min-width:0;padding:7px 11px!important;font-size:13.5px!important;border-radius:9px}
+.lib-q-send{height:36px;padding:0 14px;flex-shrink:0}
