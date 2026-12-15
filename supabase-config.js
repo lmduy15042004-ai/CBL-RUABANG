@@ -6,7 +6,7 @@ window.CO_BA_LA_SUPABASE = {
   memberCodes: {
     'CBL-DORAEMON-2026': { label: 'Doraemon', icon: 'doraemon' },
     'CBL-KOI-2026': { label: 'Cá Koi', icon: 'koi' },
-    'CBL-SEIRYU-2026': { label: 'Seiryu', icon: 'seiryu' }
+    'CBL-SEIRYU-2026': { label: 'LMD', icon: 'seiryu' }
   }
 };
 
