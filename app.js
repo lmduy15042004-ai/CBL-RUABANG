@@ -999,16 +999,17 @@ function renderLessonRow(n,showOrder=true){
     ic('clip')+'<b>'+attached.length+'</b>'+caret+
   '</button>';
 
+  const calBtn='<button type="button" class="lib-4btn lib-4btn-cal" data-a="linkCal" data-id="'+esc(n.id)+'" title="Lên lịch học" aria-label="Lên lịch học">'+ic('cal')+'</button>';
+
   const drawerHtml=(activeDrawer&&typeof renderLessonDrawerHtml==='function')
     ? '<div class="lib-lesson-drawer">'+renderLessonDrawerHtml(n.id,activeDrawer)+'</div>'
     : '';
 
   return '<div class="lib-lesson-item" data-lesson-id="'+esc(n.id)+'">'+
-    '<div class="syllabus-lesson">'+
-      btn(prefix+esc(n.name),'note',n.id,'lesson-name')+
-      '<div class="row"><button type="button" class="lesson-plan lib-plan-btn icon-only-btn" data-a="linkCal" data-id="'+esc(n.id)+'" title="Lên lịch học" aria-label="Lên lịch học">'+ic('cal')+'</button></div>'+
+    '<div class="lib-lesson-head">'+
+      btn(prefix+esc(n.name),'note',n.id,'lesson-name lib-lesson-title')+
+      '<div class="lib-lesson-sub-bar">'+qBtn+noteGroup+quizBtn+fileBtn+calBtn+'</div>'+
     '</div>'+
-    '<div class="lib-lesson-sub-bar">'+qBtn+noteGroup+quizBtn+fileBtn+'</div>'+
     drawerHtml+
   '</div>';
 }
@@ -1076,8 +1077,9 @@ function renderUnifiedOutlineSection(nq){
     '</section>';
   }).filter(Boolean).join('');
 
+  const mainCount=S.notes.filter(n=>!isPersonalNote(n)&&!isSessionNote(n)).length;
   return section(
-    'Đề cương & Bài soạn ('+S.notes.length+' bài)',
+    'Đề cương & Bài soạn ('+mainCount+' bài)',
     '<div class="row">'+btn('▾ Mở tất cả','libExpandAll','','chip')+btn('▸ Thu gọn tất cả','libCollapseAll','','chip')+'</div>'
   )+(blocks||'<div class="card">'+empty('Không có môn hoặc bài soạn khớp từ khóa tìm kiếm.')+'</div>');
 }
