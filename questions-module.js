@@ -4,6 +4,7 @@
 const lessonQuestionsMap = new Map();
 const userLessonReadsMap = new Map();
 const openLessonDrawers = new Map(); // lessonId -> 'questions' | 'personal' | 'session' | 'quizzes' | 'files'
+const expandedLessonBars = new Set(); // lessonIds whose action bar is expanded
 let questionsRealtimeChannel = null;
 let questionsMissingTables = false;
 let lastQuestionsSyncAt = '';
@@ -367,11 +368,11 @@ function renderLessonDrawerHtml(lessonId, tab) {
 function updateLessonBadgeOnly(lessonId) {
   const row = document.querySelector('.lib-lesson-item[data-lesson-id="' + CSS.escape(lessonId) + '"]');
   if (!row) return;
-  const badge = row.querySelector('[data-q-badge]');
-  if (!badge) return;
   const unread = getUnreadQuestionCount(lessonId);
-  badge.textContent = unread > 99 ? '99+' : String(unread);
-  badge.hidden = unread <= 0;
+  row.querySelectorAll('[data-q-badge]').forEach(badge => {
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+    badge.hidden = unread <= 0;
+  });
 }
 
 function refreshAllVisibleLessonBadges() {
@@ -383,11 +384,33 @@ function refreshAllVisibleLessonBadges() {
 function updateLessonRowDom(lessonId) {
   const row = document.querySelector('.lib-lesson-item[data-lesson-id="' + CSS.escape(lessonId) + '"]');
   if (!row) return;
-  updateLessonBadgeOnly(lessonId);
   const activeTab = openLessonDrawers.get(lessonId) || '';
-  row.querySelectorAll('[data-drawer-tab]').forEach(btnEl => {
-    btnEl.classList.toggle('is-open', btnEl.dataset.drawerTab === activeTab);
-  });
+  if (activeTab) expandedLessonBars.add(lessonId);
+  const isBarOpen = expandedLessonBars.has(lessonId);
+  row.classList.toggle('is-bar-open', isBarOpen);
+
+  let bar = row.querySelector('.lib-lesson-sub-bar');
+  if (!isBarOpen) {
+    if (bar) bar.remove();
+  } else {
+    if (!bar && typeof renderLessonBarHtml === 'function') {
+      const nObj = typeof note === 'function' ? note(lessonId) : null;
+      if (nObj) {
+        bar = document.createElement('div');
+        bar.className = 'lib-lesson-sub-bar';
+        bar.innerHTML = renderLessonBarHtml(nObj);
+        const drawerRef = row.querySelector('.lib-lesson-drawer');
+        if (drawerRef) row.insertBefore(bar, drawerRef);
+        else row.appendChild(bar);
+      }
+    }
+    row.querySelectorAll('[data-drawer-tab]').forEach(btnEl => {
+      btnEl.classList.toggle('is-open', btnEl.dataset.drawerTab === activeTab);
+    });
+  }
+
+  updateLessonBadgeOnly(lessonId);
+
   let drawer = row.querySelector('.lib-lesson-drawer');
   if (!activeTab) {
     if (drawer) drawer.remove();
@@ -401,11 +424,23 @@ function updateLessonRowDom(lessonId) {
   drawer.innerHTML = renderLessonDrawerHtml(lessonId, activeTab);
 }
 
+function toggleLessonBar(lessonId) {
+  if (!lessonId) return;
+  if (expandedLessonBars.has(lessonId)) {
+    expandedLessonBars.delete(lessonId);
+    openLessonDrawers.delete(lessonId);
+  } else {
+    expandedLessonBars.add(lessonId);
+  }
+  updateLessonRowDom(lessonId);
+}
+
 function toggleLessonDrawer(lessonId, tab) {
   const cur = openLessonDrawers.get(lessonId) || '';
   if (cur === tab) {
     openLessonDrawers.delete(lessonId);
   } else {
+    expandedLessonBars.add(lessonId);
     openLessonDrawers.set(lessonId, tab);
     if (tab === 'questions') {
       markLessonQuestionsRead(lessonId);
