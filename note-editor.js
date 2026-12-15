@@ -1043,6 +1043,7 @@ function openNotionNoteEditor(n = {}) {
 
   let pendingImgTarget = null; // { idx, side: null|'left'|'right' }
   let attachLinkOpen = false;
+  let attachKindPick = 'Bộ môn';
 
   async function saveAttachedFileRecord(rec) {
     const client = getSbClient();
@@ -1089,12 +1090,14 @@ function openNotionNoteEditor(n = {}) {
     const chipsHtml = attached.length
       ? attached.map(f => {
           const canDel = !/^bsnt26-.*-pdf$/.test(String(f.id)) && (!f.shared || (typeof canDeleteShared === 'function' && canDeleteShared(f)));
+          const prefix = typeof docChipPrefix === 'function' ? docChipPrefix(f) : '📄 ';
           return '<div class="nb-attach-item">' +
-            '<button type="button" class="nb-attach-chip" data-nb-open-file="' + esc(f.id) + '" title="' + esc(f.name) + '">📄 ' + esc(f.name) + '</button>' +
+            '<button type="button" class="nb-attach-chip" data-nb-open-file="' + esc(f.id) + '" title="' + esc(f.name) + '">' + prefix + '<span>' + esc(f.name) + '</span></button>' +
             (canDel ? '<button type="button" class="nb-attach-del" data-nb-del-file="' + esc(f.id) + '" title="Xóa tệp đính kèm">✕</button>' : '') +
           '</div>';
         }).join('')
       : '<small class="muted">Chưa có tài liệu đính kèm</small>';
+    const catSelectOpts = (typeof DOC_CATS !== 'undefined' ? DOC_CATS : []).map(c => '<option value="' + esc(c.id) + '"' + (attachKindPick === c.id ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('');
     const linkFormHtml = attachLinkOpen
       ? '<div class="nb-attach-link-form">' +
           '<input type="url" id="nbAttachLinkUrl" placeholder="Dán link Google Drive / URL (https://…)">' +
@@ -1106,11 +1109,14 @@ function openNotionNoteEditor(n = {}) {
     attachStrip.innerHTML =
       '<div class="nb-attach-head"><h4>📎 Tài liệu đính kèm (' + attached.length + ')</h4></div>' +
       '<div class="nb-attach-chips">' + chipsHtml + '</div>' +
+      (catSelectOpts ? '<select id="nbAttachKindSel" class="nb-attach-kind-sel" title="Phân loại tài liệu khi tải lên hoặc gắn link">' + catSelectOpts + '</select>' : '') +
       '<div class="nb-attach-actions">' +
         '<button type="button" class="chip" id="nbAttachLinkToggle">🔗 + Link tài liệu</button>' +
         '<button type="button" class="chip" id="nbAttachUploadBtn">⬆ Tải tệp lên</button>' +
       '</div>' +
       linkFormHtml;
+    const kindSel = attachStrip.querySelector('#nbAttachKindSel');
+    if (kindSel) kindSel.onchange = () => { attachKindPick = kindSel.value || 'Bộ môn'; };
 
     attachStrip.querySelectorAll('[data-nb-open-file]').forEach(b => {
       b.onclick = async () => {
@@ -1153,7 +1159,7 @@ function openNotionNoteEditor(n = {}) {
         const did = isGd && typeof extractGDriveId === 'function' ? extractGDriveId(rawUrl) : '';
         const viewUrl = did && typeof gdriveViewUrl === 'function' ? gdriveViewUrl(rawUrl) : rawUrl;
         const ext = typeof guessExtFromDriveUrl === 'function' ? guessExtFromDriveUrl(rawUrl, customName) : 'pdf';
-        const kind = ext === 'docx' || ext === 'doc' ? 'Word' : (ext === 'pptx' || ext === 'ppt' ? 'Slide' : (['png', 'jpg', 'jpeg', 'webp'].includes(ext) ? 'Hình ảnh' : 'PDF'));
+        const kind = attachKindPick || 'Tham khảo';
         const name = (customName || ('Tài liệu ' + (state.name || 'đính kèm'))).normalize('NFC');
         linkSave.disabled = true;
         linkSave.textContent = 'Đang gắn…';
@@ -1197,7 +1203,7 @@ function openNotionNoteEditor(n = {}) {
         const gdOn = typeof isGDriveConfigured === 'function' && isGDriveConfigured();
         for (const file of files) {
           const ext = (file.name.split('.').pop() || 'pdf').toLowerCase();
-          const kind = { pdf: 'PDF', docx: 'Word', doc: 'Word', pptx: 'Slide', ppt: 'Slide', jpg: 'Hình ảnh', jpeg: 'Hình ảnh', png: 'Hình ảnh' }[ext] || 'Tham khảo';
+          const kind = attachKindPick || ({ pdf: 'PDF', docx: 'Word', doc: 'Word', pptx: 'Slide', ppt: 'Slide', jpg: 'Hình ảnh', jpeg: 'Hình ảnh', png: 'Hình ảnh' }[ext] || 'Tham khảo');
           if (gdOn && typeof uploadFileToGDrive === 'function') {
             const subFolder = typeof sub === 'function' ? (sub(state.sid).name || 'CoBaLa') : 'CoBaLa';
             const gdRes = await uploadFileToGDrive(file, file.name.normalize('NFC'), subFolder);

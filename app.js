@@ -1,6 +1,6 @@
 'use strict';
 const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dialog'), uid=()=>crypto.randomUUID(), esc=x=>String(x??'').normalize('NFC').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), pad=n=>String(n).padStart(2,'0'), dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()), local=(v)=>new Date(v+'T12:00'), plus=(v,n)=>{let d=local(v);d.setDate(d.getDate()+n);return dateKey(d)}, today=()=>dateKey(new Date()), fmt=(v,long=false)=>local(v).toLocaleDateString('vi-VN',long?{weekday:'long',day:'numeric',month:'long',year:'numeric'}:{}), monday=v=>plus(v,-((local(v).getDay()+6)%7)), fy=v=>local(v).getFullYear()-(local(v).getMonth()<8?1:0);
-const paths={home:'M3 10l9-7 9 7v11h-6v-7H9v7H3z',cal:'M3 6h18v15H3z M7 3v6m10-6v6M3 11h18',lib:'M3 4h4v16H3zm6 0h4v16H9zm6 1 4-1 3 15-4 1z',notes:'M4 3h13v6m0 8v4H4z M9 15l10-10 3 3-10 10-4 1z',stats:'M3 21h18M6 17v-6m6 6V4m6 13V8',review:'M20 10a8 8 0 1 0-1 7m1-14v7h-7',settings:'M12 3l2 2 3 0 1 3 3 2-1 3 0 3-3 1-2 3-3-1-3 1-2-3-3-1 0-3-1-3 3-2 1-3 3 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 6v6l4 2',fire:'M13 2c2 7 7 8 7 13a8 8 0 0 1-16 0c0-4 3-7 5-9 0 4 2 5 2 5z',up:'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 6 6 6',bell:'M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zm6 3h4',plus:'M12 4v16M4 12h16',book:'M2 4c4-1 7 0 10 2 3-2 6-3 10-2v15c-4-1-7 0-10 2-3-2-6-3-10-2zM12 6v15'};
+const paths={home:'M3 10l9-7 9 7v11h-6v-7H9v7H3z',cal:'M3 6h18v15H3z M7 3v6m10-6v6M3 11h18',lib:'M3 4h4v16H3zm6 0h4v16H9zm6 1 4-1 3 15-4 1z',notes:'M4 3h13v6m0 8v4H4z M9 15l10-10 3 3-10 10-4 1z',stats:'M3 21h18M6 17v-6m6 6V4m6 13V8',review:'M20 10a8 8 0 1 0-1 7m1-14v7h-7',settings:'M12 3l2 2 3 0 1 3 3 2-1 3 0 3-3 1-2 3-3-1-3 1-2-3-3-1 0-3-1-3 3-2 1-3 3 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 6v6l4 2',fire:'M13 2c2 7 7 8 7 13a8 8 0 0 1-16 0c0-4 3-7 5-9 0 4 2 5 2 5z',up:'M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6',search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 6 6 6',bell:'M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zm6 3h4',plus:'M12 4v16M4 12h16',book:'M2 4c4-1 7 0 10 2 3-2 6-3 10-2v15c-4-1-7 0-10 2-3-2-6-3-10-2zM12 6v15',edit:'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',trash:'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6'};
 const ic=k=>'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>', pages={home:'Trang chủ',cal:'Lịch học',lib:'Thư viện',stats:'Tiến độ',review:'Ôn tập',settings:'Cài đặt'},types=['Học bài mới','Soạn bài','Ôn tập','Luyện đề','Kiểm tra','Deadline'],colors=['#4374c5','#9270b5','#309578','#de842b','#d32f45','#ce6394'],palette=['#557b94','#a94d54','#4c8479','#876b9a','#aa7842','#45699c'];
 const btn=(label,action,id='',cls='')=>'<button type="button" class="'+cls+'" data-a="'+action+'" data-id="'+esc(id)+'">'+label+'</button>', opts=(items,sel)=>items.map(([v,n])=>'<option value="'+esc(v)+'" '+(String(v)===String(sel)?'selected':'')+'>'+esc(n)+'</option>').join(''), field=(label,name,val='',type='text',req=false)=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(val)+'" '+(req?'required':'')+'></label>', select=(label,name,items,val)=>'<label>'+label+'<select name="'+name+'">'+opts(items,val)+'</select></label>', head=(t,p,a='')=>'<div class="head spread"><div><h1>'+t+'</h1><p>'+p+'</p></div>'+a+'</div>', section=(t,a='')=>'<div class="spread section"><h2>'+t+'</h2>'+a+'</div>', empty=t=>'<p class="empty">'+t+'</p>', sub=id=>S.subjects.find(x=>x.id===id)||{name:'Chưa phân môn',color:palette[0],icon:'✚'}, topic=id=>{const f=S.topics.find(x=>x.id===id);if(f)return f.name;const m=String(id||'').match(/^bsnt26-([a-z0-9]+)-topic-lesson-(\d+)$/);if(m&&typeof syllabi!=='undefined'){const bk=syllabi.find(b=>b.key===m[1]);const ls=bk?.lessons?.[Number(m[2])-1];if(ls)return ls.name;}const nt=S.notes.find(x=>x.id===id||('topic-note-'+x.id)===id);return nt?nt.name:'Chưa chọn'}, note=id=>S.notes.find(x=>x.id===id), eventBy=id=>S.events.find(x=>x.id===id), pairs=a=>a.map(x=>[x.id,x.name]), dot=c=>'<i class="dot" style="background:'+c+'"></i>';
 let S,db,page='home', libTab='files', focus=today(), year=fy(focus),view='Năm học', semester='',subFilter='',typeFilter='', kind='',libSub='',libTag='',onlyShared=false,query='',list=false,pg=0,reviewId='',showAnswer=false,activeNote='',timer,toastTimer;
@@ -43,12 +43,41 @@ function toggleNoteFontMenu(anchor){
 }
 setNoteFontSize(getNoteFontSize());
 const DOC_CATS=[
-  {id:'Tự soạn · AI',label:'✦ Tự soạn · AI',full:'✦ Tự soạn · AI (Gõ tay / Script thu âm AI)',cls:'cat-ai'},
-  {id:'Khóa trước',label:'★ Khóa trước',full:'★ Bài soạn Khóa trước (Anh chị)',cls:'cat-senior'},
-  {id:'Bộ môn',label:'🏛 Bộ môn',full:'🏛 Tài liệu Bộ môn (Bài giảng / Đề cương)',cls:'cat-dept'},
-  {id:'Tham khảo',label:'◈ Tham khảo',full:'◈ Tài liệu tham khảo / Guideline',cls:'cat-ref'}
+  {id:'Bộ môn',shortTag:'Gốc',label:'📌 [Gốc] Slide · TBL',full:'[Gốc] Slide / Bài giảng Bộ môn (Ngoại) / TBL (Sản) — mở đối chiếu',cls:'cat-dept'},
+  {id:'Khóa trước',shortTag:'Anh/Chị',label:'🎓 Bài soạn Anh/Chị',full:'Bài soạn Khóa trước (Anh/Chị)',cls:'cat-senior'},
+  {id:'Tham khảo',shortTag:'Guideline',label:'🧭 Guideline · Tham khảo',full:'Guideline / Phác đồ / Tài liệu tham khảo',cls:'cat-ref'},
+  {id:'Tự soạn · AI',shortTag:'Tự soạn',label:'✦ Tự soạn · AI',full:'Tự soạn · AI (Gõ tay / Script thu âm AI)',cls:'cat-ai'}
 ];
 function catMeta(k){return DOC_CATS.find(c=>c.id===k)||null}
+function docCatSvg(id,cls=''){
+  const c=cls?(' '+cls):'';
+  if(id==='Bộ môn')return '<svg class="doc-ico cat-dept'+c+'" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 9h10M7 12h6"/></svg>';
+  if(id==='Khóa trước')return '<svg class="doc-ico cat-senior'+c+'" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12.5v4.5c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5"/><path d="M20 11v6"/></svg>';
+  if(id==='Tham khảo')return '<svg class="doc-ico cat-ref'+c+'" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 9l2 2 4-4"/></svg>';
+  if(id==='Tự soạn · AI')return '<svg class="doc-ico cat-ai'+c+'" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9z"/></svg>';
+  return '<svg class="doc-ico'+c+'" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+}
+function resolveDocCat(f){
+  if(!f)return null;
+  const direct=catMeta(f.kind);
+  if(direct)return direct;
+  const code=extractCode(f).toUpperCase();
+  if(code.endsWith('-BM'))return catMeta('Bộ môn');
+  if(code.endsWith('-KT'))return catMeta('Khóa trước');
+  if(code.endsWith('-GL'))return catMeta('Tham khảo');
+  if(code.endsWith('-AI'))return catMeta('Tự soạn · AI');
+  const txt=normalize([f.tags,f.name,f.kind].join(' '));
+  if(/\b(goc|tbl|bo mon|bai giang|slide)\b/.test(txt))return catMeta('Bộ môn');
+  if(/\b(khoa truoc|anh chi|senior)\b/.test(txt))return catMeta('Khóa trước');
+  if(/\b(guideline|phac do|tham khao|tokyo|bclc|nccn|esmo)\b/.test(txt))return catMeta('Tham khảo');
+  if(/\b(tu soan|script|ghi am)\b/.test(txt))return catMeta('Tự soạn · AI');
+  return null;
+}
+function docChipPrefix(f){
+  const cat=resolveDocCat(f);
+  if(cat)return docCatSvg(cat.id)+'<span class="doc-mini-tag '+cat.cls+'">'+esc(cat.shortTag)+'</span>';
+  return docCatSvg('');
+}
 function filesForNote(nid){return [...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.nid&&f.nid===nid)}
 function filesForTopic(tid){return [...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.tid&&f.tid===tid&&!f.nid)}
 function hasWrittenNote(n){if(!n)return false;if(n.learned||n.updatedBy)return true;if(Array.isArray(n.blocks)&&n.blocks.length)return true;const b=String(n.body||'');if(!n.syllabusKey)return b.replace(/<[^>]+>/g,'').trim().length>0;return /<img\b|data-nb-block|<h3>📝/i.test(b)}
@@ -732,7 +761,7 @@ const allDocs=()=>[...sharedFiles.map(f=>({...f,shared:true})),...S.files,...S.n
 function docCard(n){
   let s=sub(n.sid);
   const coverSrc=n.coverUrl||n.coverData||(n.kind==='Hình ảnh'?(n.data||n.publicUrl):'');
-  const cm=catMeta(n.kind);
+  const cm=resolveDocCat(n);
   const code=extractCode(n);
   const linked=n.nid?note(n.nid):null;
   const coverStyle=coverSrc?'--cover:'+esc(s.color)+';background:linear-gradient(180deg,rgba(16,35,92,.25),rgba(16,35,92,.72)),url(\''+esc(coverSrc)+'\') center/cover no-repeat':'--cover:'+esc(s.color);
@@ -740,7 +769,7 @@ function docCard(n){
   const isSysPdf=/^bsnt26-.*-pdf$/.test(String(n.id));
   const canDel=isNote?(!n.syllabusKey||hasWrittenNote(n)):(!isSysPdf&&(!n.shared||canDeleteShared(n)));
   const delAct=isNote?'delNote':(n.shared?'delSharedFile':'delFile');
-  return '<div class="card doc" role="button" tabindex="0" data-a="'+(isNote?'note':'file')+'" data-id="'+esc(n.id)+'"><div class="cover '+(n.ext&&!coverSrc?'paper':'')+(coverSrc?' has-img':'')+'" style="'+coverStyle+'">'+(canDel?'<button type="button" class="doc-del-btn" data-a="'+delAct+'" data-id="'+esc(n.id)+'" title="Xóa '+(isNote?'bài soạn':'tệp')+'">🗑</button>':'')+'<small>'+esc(cm?cm.label:n.kind.toUpperCase())+'</small><b>'+esc(n.name.replace(/\.(pdf|docx|pptx)$/i,''))+'</b><small>'+esc(s.name.toUpperCase())+'</small></div><div class="docbody"><b>'+esc(n.name)+'</b><small>'+esc(topic(n.tid))+(linked?' · ↳ '+esc(linked.name):'')+'</small><div class="doc-badges">'+(code?'<span class="code-pill">#'+esc(code)+'</span>':'')+(cm?'<span class="cat-pill '+cm.cls+'">'+esc(cm.label)+'</span>':'')+(n.shared?'<span class="shared-badge">Chia sẻ · '+esc(n.uploadedBy||'Thành viên')+'</span>':'')+'</div><small>'+fmt(n.updated)+'</small></div></div>';
+  return '<div class="card doc" role="button" tabindex="0" data-a="'+(isNote?'note':'file')+'" data-id="'+esc(n.id)+'"><div class="cover '+(n.ext&&!coverSrc?'paper':'')+(coverSrc?' has-img':'')+'" style="'+coverStyle+'">'+(canDel?'<button type="button" class="doc-del-btn" data-a="'+delAct+'" data-id="'+esc(n.id)+'" title="Xóa '+(isNote?'bài soạn':'tệp')+'">🗑</button>':'')+'<small>'+esc(cm?cm.label:n.kind.toUpperCase())+'</small><b>'+esc(n.name.replace(/\.(pdf|docx|pptx)$/i,''))+'</b><small>'+esc(s.name.toUpperCase())+'</small></div><div class="docbody"><b>'+esc(n.name)+'</b><small>'+esc(topic(n.tid))+(linked?' · ↳ '+esc(linked.name):'')+'</small><div class="doc-badges">'+(code?'<span class="code-pill">#'+esc(code)+'</span>':'')+(cm?'<span class="cat-pill '+cm.cls+'">'+docCatSvg(cm.id)+' '+esc(cm.shortTag)+'</span>':'')+(n.shared?'<span class="shared-badge">Chia sẻ · '+esc(n.uploadedBy||'Thành viên')+'</span>':'')+'</div><small>'+fmt(n.updated)+'</small></div></div>';
 }
 const QUICK_DOC_TAGS=['TBL 2026-2027','ĐHYD','Slide Bộ môn','Đề cương BSNT','CBL','Sơ đồ','Guideline','Case lâm sàng','Trắc nghiệm','Tóm tắt AI'];
 const CAT_NORM_SET=new Set(['tu soan ai','tu soan · ai','khoa truoc','bo mon','tham khao']);
@@ -837,21 +866,21 @@ function renderLessonRow(n,showOrder=true){
   const noteMeta=written
     ? '<div class="lib-subpill is-note">'+
         '<button type="button" class="lib-subpill-main" data-a="note" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>'+(n.updatedBy?esc(n.updatedBy)+' · ':'')+fmt(n.updated)+'</span></button>'+
-        '<button type="button" class="lib-mini-edit" data-a="editNote" data-id="'+esc(n.id)+'">✎ Chỉnh sửa</button>'+
-        '<button type="button" class="lib-mini-del" data-a="delNote" data-id="'+esc(n.id)+'" title="Xóa nội dung bài soạn">🗑 Xóa</button>'+
+        '<button type="button" class="lib-mini-edit icon-only-btn" data-a="editNote" data-id="'+esc(n.id)+'" title="Chỉnh sửa bài soạn" aria-label="Chỉnh sửa bài soạn">'+ic('edit')+'</button>'+
+        '<button type="button" class="lib-mini-del icon-only-btn" data-a="delNote" data-id="'+esc(n.id)+'" title="Xóa nội dung bài soạn" aria-label="Xóa nội dung bài soạn">'+ic('trash')+'</button>'+
       '</div>'
     : '<button type="button" class="lib-subpill is-empty" data-a="editNote" data-id="'+esc(n.id)+'"><b>✦ Bài soạn nhóm</b><span>Chưa soạn · Bấm để viết</span></button>';
   const renderMiniFile=f=>{
     const canDelF=!/^bsnt26-.*-pdf$/.test(String(f.id))&&(!f.shared||canDeleteShared(f));
-    return '<span class="lib-mini-file-wrap"><button type="button" class="lib-mini-file" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp">✕</button>':'')+'</span>';
+    return '<span class="lib-mini-file-wrap"><button type="button" class="lib-mini-file" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">'+docChipPrefix(f)+'<span>'+esc(f.name)+'</span></button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp" aria-label="Xóa tệp">✕</button>':'')+'</span>';
   };
   const filesMeta=attached.length
-    ? '<div class="lib-subpill is-files"><b>📎 Tài liệu đính kèm ('+attached.length+')</b><div class="lib-subpill-chips">'+attached.map(renderMiniFile).join('')+'<button type="button" class="lib-mini-add" data-a="uploadForNote" data-id="'+esc(n.id)+'">+ Thêm</button></div></div>'
-    : '<button type="button" class="lib-subpill is-empty" data-a="uploadForNote" data-id="'+esc(n.id)+'"><b>📎 Tài liệu đính kèm</b><span>Chưa có · + Thêm tài liệu</span></button>';
+    ? '<div class="lib-subpill is-files"><b>📎 Tài liệu đính kèm ('+attached.length+')</b><div class="lib-subpill-chips">'+attached.map(renderMiniFile).join('')+'<button type="button" class="lib-mini-add icon-only-btn" data-a="uploadForNote" data-id="'+esc(n.id)+'" title="Thêm tài liệu đính kèm" aria-label="Thêm tài liệu đính kèm">'+ic('plus')+'</button></div></div>'
+    : '<button type="button" class="lib-subpill is-empty" data-a="uploadForNote" data-id="'+esc(n.id)+'" title="Thêm tài liệu đính kèm" aria-label="Thêm tài liệu đính kèm"><b>📎 Tài liệu đính kèm</b><span class="lib-mini-add-ico" aria-hidden="true">'+ic('plus')+'</span></button>';
   return '<div class="lib-lesson-item">'+
     '<div class="syllabus-lesson">'+
       btn(prefix+esc(n.name),'note',n.id,'lesson-name')+
-      '<div class="row">'+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'lesson-plan lib-plan-btn')+'</div>'+
+      '<div class="row"><button type="button" class="lesson-plan lib-plan-btn icon-only-btn" data-a="linkCal" data-id="'+esc(n.id)+'" title="Lên lịch học" aria-label="Lên lịch học">'+ic('cal')+'</button></div>'+
     '</div>'+
     '<div class="lib-lesson-sub">'+noteMeta+filesMeta+'</div>'+
   '</div>';
@@ -876,7 +905,7 @@ function renderUnifiedOutlineSection(nq){
       if(nq&&!chapNotes.length&&!chapFiles.length&&!normalize(t.name).includes(nq))return '';
       const isChapOpen=Boolean(nq)||!libCollapsedChaps.has(t.id);
       const chapFilesHtml=chapFiles.length
-        ? '<div class="lib-chap-files">'+chapFiles.map(f=>{const canDelF=!/^bsnt26-.*-pdf$/.test(String(f.id))&&(!f.shared||canDeleteShared(f));return '<span class="lib-mini-file-wrap"><button type="button" class="chip lib-chap-file-chip" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">📄 '+esc(f.name)+'</button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp">✕</button>':'')+'</span>'}).join('')+'</div>'
+        ? '<div class="lib-chap-files">'+chapFiles.map(f=>{const canDelF=!/^bsnt26-.*-pdf$/.test(String(f.id))&&(!f.shared||canDeleteShared(f));return '<span class="lib-mini-file-wrap"><button type="button" class="chip lib-chap-file-chip" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">'+docChipPrefix(f)+'<span>'+esc(f.name)+'</span></button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp" aria-label="Xóa tệp">✕</button>':'')+'</span>'}).join('')+'</div>'
         : '';
       const lessonsHtml=isChapOpen
         ? (chapNotes.map(n=>renderLessonRow(n,true)).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
@@ -1029,10 +1058,10 @@ function bindAutoDocCode(formEl,catField,fillNow=true){
   if(fillNow&&!codeIn.value.trim())apply(true);
 }
 const UPLOAD_RULES_HTML='<details class="upload-rules-box"><summary>📋 Quy tắc phân loại &amp; gắn #Mã chuẩn (MÔN-STT-LOẠI)</summary><div class="rules-mini">'+
-  '<div><b>🏛 Bộ môn (BM):</b> Slide bài giảng thầy cô, đề cương, giáo trình ĐHYD</div>'+
+  '<div><b>📌 [Gốc] Bộ môn (BM):</b> Slide / Bài giảng Bộ môn (Ngoại) / TBL (Sản) — mở đối chiếu</div>'+
+  '<div><b>🎓 Bài soạn Anh/Chị (KT):</b> Slide/Word bài soạn của anh chị khóa trước</div>'+
+  '<div><b>🧭 Guideline · Tham khảo (GL):</b> Guideline (Tokyo, BCLC, ASCCP...), phác đồ, sách ngoại văn</div>'+
   '<div><b>✦ Tự soạn · AI (AI):</b> Bài nhóm tự soạn, ghi chép CBL, script thu âm AI</div>'+
-  '<div><b>★ Khóa trước (KT):</b> Slide/Word bài soạn của anh chị khóa trước</div>'+
-  '<div><b>◈ Tham khảo (GL):</b> Guideline (Tokyo, BCLC, ASCCP...), sách ngoại văn, ảnh CT</div>'+
   '<small class="muted">Mẫu tên file: <b>[STT] Tên bài - Nguồn/Năm</b> (vd: 17 Ung thu gan - Slide Bo mon 2026.pdf). Gõ <b>#NGOAI-17</b> trong Thư viện để tìm trọn bộ tài liệu của bài.</small>'+
   '</div></details>';
 function upload(preset={}){

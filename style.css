@@ -622,3 +622,25 @@ body.dark .lib-mini-del{color:#fda4af;border-color:rgba(253,164,175,.35)}
 .nb-del-note-btn,.danger-btn{color:#d32f45!important;border-color:rgba(211,47,69,.36)!important}
 .nb-del-note-btn:hover,.danger-btn:hover{background:rgba(211,47,69,.1)!important;border-color:#d32f45!important}
 body.dark .nb-del-note-btn,body.dark .danger-btn{color:#fda4af!important;border-color:rgba(253,164,175,.38)!important}
+
+/* === v1.9.6 Icon-only Action Buttons & Document Category Icon System === */
+.icon-only-btn{width:32px;height:32px;padding:0!important;display:inline-flex;align-items:center;justify-content:center;border-radius:9px!important;flex-shrink:0}
+.icon-only-btn .icon{width:16px;height:16px}
+.lib-mini-add.icon-only-btn{width:26px;height:26px;border-radius:999px!important}
+.lib-mini-add.icon-only-btn .icon{width:14px;height:14px}
+.lib-mini-add-ico{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;border:1px dashed rgba(28,89,201,.4);color:var(--primary);background:var(--surface)}
+.lib-mini-add-ico .icon{width:14px;height:14px}
+.doc-ico{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.doc-ico.cat-dept{color:#1b4ab8;background:transparent!important}
+.doc-ico.cat-senior{color:#b45309;background:transparent!important}
+.doc-ico.cat-ref{color:#0f766e;background:transparent!important}
+.doc-ico.cat-ai{color:#6d28d9;background:transparent!important}
+body.dark .doc-ico.cat-dept{color:#93c5fd}
+body.dark .doc-ico.cat-senior{color:#fcd34d}
+body.dark .doc-ico.cat-ref{color:#5eead4}
+body.dark .doc-ico.cat-ai{color:#c4b5fd}
+.doc-mini-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:800;letter-spacing:.2px;flex-shrink:0}
+.lib-mini-file>span:last-child,.lib-chap-file-chip>span:last-child,.nb-attach-chip>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cat-pill{display:inline-flex;align-items:center;gap:4px}
+.cat-pill .doc-ico{width:12px;height:12px}
+.nb-attach-kind-sel{width:100%;margin-bottom:6px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:12px;font-weight:600}
