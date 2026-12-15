@@ -644,3 +644,14 @@ body.dark .doc-ico.cat-ai{color:#c4b5fd}
 .cat-pill{display:inline-flex;align-items:center;gap:4px}
 .cat-pill .doc-ico{width:12px;height:12px}
 .nb-attach-kind-sel{width:100%;margin-bottom:6px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:12px;font-weight:600}
+
+/* === v1.9.7 Compact Icon-only Reference Doc Button & Auto-expand === */
+.lib-lesson-sub{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+.lib-lesson-sub>.lib-subpill.is-note,.lib-lesson-sub>.lib-subpill.is-empty{flex:1 1 260px}
+.lib-lesson-sub>.lib-subpill.is-files{flex:1 1 300px}
+.lib-files-compact-btn{width:42px!important;height:auto!important;min-height:42px;border-style:dashed!important;border-color:rgba(28,89,201,.36)!important;background:var(--bg)!important;color:var(--primary)!important;opacity:.85;transition:opacity .15s,border-color .15s,background .15s}
+.lib-files-compact-btn:hover{opacity:1;border-color:var(--primary)!important;background:rgba(28,89,201,.08)!important}
+.lib-files-compact-btn .icon{width:17px;height:17px}
+.lib-files-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;background:rgba(28,89,201,.12);color:var(--primary);font-size:12px;font-weight:700;flex-shrink:0}
+.lib-files-badge .icon{width:14px;height:14px}
+.lib-files-badge b{font-size:12px!important}
