@@ -959,6 +959,11 @@ function openNotionNoteEditor(n = {}) {
           '<span class="nb-sync-pill" id="nbSyncPill">' + esc(syncStatusText) + '</span>' +
         '</div>' +
         '<div class="row">' +
+          '<div class="nb-dlg-size-grp" id="nbDlgSizeGrp" title="Chỉnh kích thước cửa sổ bài soạn">' +
+            '<button type="button" data-dlg-sz="compact">Vừa</button>' +
+            '<button type="button" data-dlg-sz="wide">Rộng</button>' +
+            '<button type="button" data-dlg-sz="full">Full</button>' +
+          '</div>' +
           '<button type="button" class="chip" id="nbFindToggleBtn" title="Tìm &amp; Thay thế (Ctrl+F)">' + WC_ICONS.find + ' Tìm</button>' +
           '<button type="button" class="chip" id="nbImportDocxBtn" title="Nhập nội dung từ tệp Word (.docx)">' + WC_ICONS.page + ' Nhập Word</button>' +
           '<button type="button" class="chip" id="nbSyncNowBtn">↻ Đồng bộ</button>' +
@@ -1058,6 +1063,7 @@ function openNotionNoteEditor(n = {}) {
 
       '<div class="nb-workspace" id="nbWorkspace">' +
         '<aside class="nb-sidebar" id="nbSidebar"></aside>' +
+        '<div class="nb-sidebar-resizer" id="nbSidebarResizer" title="Kéo thả để chỉnh độ rộng thanh bên trái"></div>' +
         '<div class="nb-canvas-wrap wc-page-mode" id="nbCanvasWrap">' +
           '<div class="wc-ruler" id="wcRuler"><div class="wc-ruler-inner" id="wcRulerInner"></div></div>' +
           '<div class="nb-drop-overlay" id="nbDropOverlay">🖼 Thả hình ảnh vào đây để chèn ngay vào bài soạn</div>' +
@@ -1099,6 +1105,7 @@ function openNotionNoteEditor(n = {}) {
       '</div>' +
       '<input hidden style="display:none" type="file" id="nbImgPicker" accept="image/*" multiple>' +
       '<input hidden style="display:none" type="file" id="nbDocxPicker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">' +
+      '<div class="nb-dlg-resizer" id="nbDlgResizer" title="Kéo thả góc này để chỉnh kích thước cửa sổ bài soạn"></div>' +
     '</div>'
   );
   dlg.classList.add('fullscreen-dialog');
@@ -2343,6 +2350,103 @@ function openNotionNoteEditor(n = {}) {
     sidebarOpen = !sidebarOpen;
     workspaceEl.classList.toggle('no-sidebar', !sidebarOpen);
   };
+
+  // Popup size presets + corner drag resize + left sidebar drag resize
+  const dlgSizeGrp = dlg.querySelector('#nbDlgSizeGrp');
+  const applyDlgSizeMode = (mode, customW = null, customH = null) => {
+    dlg.classList.toggle('nb-dlg-full', mode === 'full');
+    if (mode === 'compact') {
+      dlg.style.setProperty('--nb-dlg-w', 'min(1060px, 90vw)');
+      dlg.style.setProperty('--nb-dlg-h', '86dvh');
+    } else if (mode === 'wide') {
+      dlg.style.setProperty('--nb-dlg-w', 'min(1360px, 95vw)');
+      dlg.style.setProperty('--nb-dlg-h', '92dvh');
+    } else if (mode === 'custom' && customW && customH) {
+      dlg.style.setProperty('--nb-dlg-w', customW + 'px');
+      dlg.style.setProperty('--nb-dlg-h', customH + 'px');
+    } else if (mode === 'full') {
+      dlg.style.removeProperty('--nb-dlg-w');
+      dlg.style.removeProperty('--nb-dlg-h');
+    }
+    dlgSizeGrp?.querySelectorAll('[data-dlg-sz]').forEach(b => b.classList.toggle('on', b.dataset.dlgSz === mode));
+    try {
+      localStorage.setItem('co_ba_la_nb_dlg_mode', mode);
+      if (mode === 'custom' && customW && customH) {
+        localStorage.setItem('co_ba_la_nb_dlg_size', JSON.stringify({ w: customW, h: customH }));
+      }
+    } catch {}
+  };
+  try {
+    const savedMode = localStorage.getItem('co_ba_la_nb_dlg_mode') || 'wide';
+    if (savedMode === 'custom') {
+      const sz = JSON.parse(localStorage.getItem('co_ba_la_nb_dlg_size') || 'null');
+      if (sz?.w && sz?.h) applyDlgSizeMode('custom', sz.w, sz.h);
+      else applyDlgSizeMode('wide');
+    } else {
+      applyDlgSizeMode(savedMode);
+    }
+    const savedSideW = Number(localStorage.getItem('co_ba_la_nb_sidebar_w'));
+    if (savedSideW >= 190 && savedSideW <= 540) {
+      workspaceEl.style.setProperty('--nb-sidebar-w', savedSideW + 'px');
+    }
+  } catch { applyDlgSizeMode('wide'); }
+
+  dlgSizeGrp?.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-dlg-sz]');
+    if (!b) return;
+    applyDlgSizeMode(b.dataset.dlgSz);
+  });
+
+  const sideResizer = dlg.querySelector('#nbSidebarResizer');
+  if (sideResizer) {
+    sideResizer.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      ev.preventDefault();
+      sideResizer.classList.add('dragging');
+      const wsRect = workspaceEl.getBoundingClientRect();
+      const onMove = mv => {
+        const w = Math.max(190, Math.min(540, Math.round(mv.clientX - wsRect.left)));
+        workspaceEl.style.setProperty('--nb-sidebar-w', w + 'px');
+        try { localStorage.setItem('co_ba_la_nb_sidebar_w', String(w)); } catch {}
+      };
+      const onUp = () => {
+        sideResizer.classList.remove('dragging');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  const dlgResizer = dlg.querySelector('#nbDlgResizer');
+  if (dlgResizer) {
+    dlgResizer.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      ev.preventDefault();
+      const startX = ev.clientX, startY = ev.clientY;
+      const rect = dlg.getBoundingClientRect();
+      const startW = rect.width, startH = rect.height;
+      dlg.classList.remove('nb-dlg-full');
+      const onMove = mv => {
+        const nextW = Math.max(680, Math.min(window.innerWidth - 16, Math.round(startW + (mv.clientX - startX) * 2)));
+        const nextH = Math.max(460, Math.min(window.innerHeight - 16, Math.round(startH + (mv.clientY - startY) * 2)));
+        applyDlgSizeMode('custom', nextW, nextH);
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  dlg.addEventListener('close', () => {
+    dlg.classList.remove('nb-dlg-full');
+    dlg.style.removeProperty('--nb-dlg-w');
+    dlg.style.removeProperty('--nb-dlg-h');
+  }, { once: true });
   dlg.querySelector('#nbSyncNowBtn').onclick = async () => {
     await saveAndSync(true);
     if (typeof syncSharedFiles === 'function') await syncSharedFiles(true);
