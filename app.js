@@ -522,47 +522,24 @@ function enforceSyllabusOnly(state){
   state.files=state.files.filter(f=>!/^demoFile/.test(f.id)&&validSids.has(f.sid));
   state.sessions=state.sessions.filter(s=>!s.demo&&validSids.has(s.sid));
   state.reviews=state.reviews.filter(r=>!r.demo&&validNids.has(r.nid));
-  if(!state.events.length)seedSyllabusEvents(state);
   const dedup=arr=>{const m=new Map();for(const x of arr)if(x?.id&&!m.has(x.id))m.set(x.id,x);return [...m.values()]};state.subjects=dedup(state.subjects);state.topics=dedup(state.topics);state.notes=dedup(state.notes);state.files=dedup(state.files);state.syllabusOnlyVersion=4;
+  return true;
+}
+function cleanSeededEvents(state){
+  if(!state||state.cleanSeededEventsVersion===1)return false;
+  if(Array.isArray(state.events)){
+    state.events=state.events.filter(e=>e&&!e.demo&&!/^syl-e-/.test(String(e.id))&&!/^thc-2026-/.test(String(e.id)));
+  }
+  if(Array.isArray(state.sessions)){
+    state.sessions=state.sessions.filter(s=>s&&!s.demo&&!/^sess-thc-2026-/.test(String(s.id)));
+  }
+  state.cleanSeededEventsVersion=1;
   return true;
 }
 function applyStudyLogData(state){
   if(!Array.isArray(window.THEC_MEC_STUDY_LOG)||!window.THEC_MEC_STUDY_LOG.length)return false;
   if(state.studyLogVersion===1)return false;
   for(const item of window.THEC_MEC_STUDY_LOG){
-    const primaryNote=state.notes.find(n=>n.id===item.primaryNid);
-    const tid=primaryNote?.tid||'';
-    if(!state.events.some(e=>e.id===item.eventId)){
-      state.events.push({
-        id:item.eventId,
-        name:item.name,
-        sid:item.sid,
-        tid,
-        nid:item.primaryNid,
-        date:item.date,
-        start:item.start,
-        end:item.end,
-        type:'Học nhóm',
-        priority:'Cao',
-        milestone:'',
-        memo:item.memo,
-        agenda:[[item.start+'–'+item.end,item.memo]],
-        status:'Đã hoàn thành',
-        studyNote:item.html,
-        result:{minutes:item.minutes,understand:item.understand,score:'',memo:item.memo}
-      });
-    }
-    const sessId='sess-'+item.eventId;
-    if(!state.sessions.some(s=>s.id===sessId)){
-      state.sessions.push({
-        id:sessId,
-        eid:item.eventId,
-        sid:item.sid,
-        date:item.date,
-        minutes:item.minutes,
-        score:''
-      });
-    }
     for(const nid of (item.nids||[])){
       const n=state.notes.find(x=>x.id===nid);
       if(!n)continue;
@@ -609,11 +586,12 @@ async function init(){
   const installed=installSyllabi(S);
   const cleaned=enforceSyllabusOnly(S);
   const logApplied=applyStudyLogData(S);
+  const eventsCleaned=cleanSeededEvents(S);
   const prepped=prepareNoteBodies(S);
   let opted=false;
   try{opted=await optimizeLegacyWorkspace(S)}catch{}
   const sessMig=migrateLegacyNotesToSessionNotes(S);
-  if(db&&(prepped||installed||cleaned||logApplied||opted||sessMig)){
+  if(db&&(prepped||installed||cleaned||logApplied||eventsCleaned||opted||sessMig)){
     try{await persist()}catch(e){console.warn('persist fallback:',e)}
   }
   if(typeof loadLocalLessonReads==='function')loadLocalLessonReads();
