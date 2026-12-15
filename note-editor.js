@@ -223,8 +223,9 @@ function nbCleanInline(html) {
 }
 
 function blocksToHtml(blocks) {
-  if (!Array.isArray(blocks) || !blocks.length) return '';
-  return blocks.map(b => {
+  const list = Array.isArray(blocks) ? blocks.filter(b => b && b.type !== 'meta') : [];
+  if (!list.length) return '';
+  return list.map(b => {
     const alignStyle = b.align && b.align !== 'left' ? ' style="text-align:' + esc(b.align) + '"' : '';
     if (b.type === 'h1') return '<h2' + alignStyle + '>' + nbCleanInline(b.html) + '</h2>';
     if (b.type === 'h2') return '<h3' + alignStyle + '>' + nbCleanInline(b.html) + '</h3>';
@@ -253,8 +254,8 @@ function blocksToHtml(blocks) {
 }
 
 function renderNoteBlocksView(n) {
-  const blocks = Array.isArray(n.blocks) && n.blocks.length ? n.blocks : null;
-  if (!blocks) return clean(n.body || '');
+  const blocks = Array.isArray(n.blocks) ? n.blocks.filter(b => b && b.type !== 'meta') : null;
+  if (!blocks || !blocks.length) return clean(n.body || '');
 
   return '<div class="nb-view">' + blocks.map((b, idx) => {
     const al = 'text-align:' + (b.align || 'left');
@@ -379,7 +380,7 @@ function bindNoteViewScrollSpy() {
 }
 
 function getNoteStats(blocks) {
-  const arr = Array.isArray(blocks) ? blocks : [];
+  const arr = Array.isArray(blocks) ? blocks.filter(b => b && b.type !== 'meta') : [];
   let todos = 0, todosDone = 0, images = 0, words = 0;
   const headings = [];
   arr.forEach((b, idx) => {
@@ -445,14 +446,21 @@ async function syncSharedNotes(silent = true) {
     for (const row of (data || [])) {
       const existing = S.notes.find(x => x.id === row.id);
       const cloudTs = row.updated_at ? Date.parse(row.updated_at) : 0;
+      const rawBlocks = Array.isArray(row.blocks) ? row.blocks : null;
+      const metaBlk = rawBlocks ? rawBlocks.find(b => b && b.type === 'meta') : null;
+      const cleanBlocks = rawBlocks ? rawBlocks.filter(b => b && b.type !== 'meta') : null;
+      const nids = Array.isArray(row.nids)
+        ? row.nids
+        : (Array.isArray(metaBlk?.nids) ? metaBlk.nids : (existing?.nids || []));
       const incoming = {
         id: row.id,
         sid: row.sid || (existing?.sid || S.subjects[0]?.id || ''),
         tid: row.tid || (existing?.tid || ''),
+        nids: [...new Set((nids || []).filter(Boolean))],
         name: row.name || (existing?.name || 'Bài soạn'),
         tags: row.tags || '',
         body: row.body || '',
-        blocks: Array.isArray(row.blocks) && row.blocks.length ? row.blocks : (existing?.blocks || null),
+        blocks: cleanBlocks && cleanBlocks.length ? cleanBlocks : (existing?.blocks || null),
         updatedBy: row.updated_by || 'Thành viên',
         updated: row.updated || today(),
         updatedAtMs: cloudTs || Date.now()
@@ -488,6 +496,11 @@ async function pushNoteToCloud(noteObj, silent = true) {
   const client = getSbClient();
   if (!client || !currentUser || !noteObj) return false;
   try {
+    const cleanBlocks = Array.isArray(noteObj.blocks) ? noteObj.blocks.filter(b => b && b.type !== 'meta') : [];
+    const linkedIds = Array.isArray(noteObj.nids) ? [...new Set(noteObj.nids.filter(Boolean))] : [];
+    const blocksPayload = linkedIds.length
+      ? [...cleanBlocks, { id: '__meta_nids__', type: 'meta', nids: linkedIds }]
+      : cleanBlocks;
     const payload = {
       id: noteObj.id,
       user_id: currentUser.id,
@@ -496,7 +509,7 @@ async function pushNoteToCloud(noteObj, silent = true) {
       name: noteObj.name || 'Bài soạn',
       tags: noteObj.tags || '',
       body: noteObj.body || '',
-      blocks: Array.isArray(noteObj.blocks) ? noteObj.blocks : [],
+      blocks: blocksPayload,
       updated_by: getMemberName(),
       updated: noteObj.updated || today(),
       updated_at: new Date().toISOString()
@@ -719,7 +732,7 @@ async function parseDocxToNotionBlocks(arrayBuffer) {
 async function convertStoredWordFileToNotion(fileId) {
   const f = sharedFiles.find(x => x.id === fileId) || S.files.find(x => x.id === fileId);
   if (!f) return toast('Không tìm thấy tệp Word.');
-  toast('Đang chuyển đổi tệp Word sang bài soạn Notion…');
+  toast('Đang chuyển đổi tệp Word sang trình soạn thảo…');
   try {
     let ab;
     if (f.data) {
@@ -742,7 +755,7 @@ async function convertStoredWordFileToNotion(fileId) {
     const linked = f.nid ? note(f.nid) : null;
     let targetNote = null;
 
-    if (linked && confirm('Tệp này đang gắn với bài "' + linked.name + '". Bấm OK để cập nhật trực tiếp vào bài đó (bấm Cancel để tạo bài soạn Notion mới riêng biệt).')) {
+    if (linked && confirm('Tệp này đang gắn với bài "' + linked.name + '". Bấm OK để cập nhật trực tiếp vào bài đó (bấm Cancel để tạo bài soạn mới riêng biệt).')) {
       linked.blocks = blocks;
       linked.body = bodyHtml;
       linked.updated = today();
@@ -778,7 +791,7 @@ async function convertStoredWordFileToNotion(fileId) {
     dlg.close();
     render();
     openNotionNoteEditor(targetNote);
-    toast('Đã chuyển đổi Word thành ' + blocks.length + ' khối bài soạn Notion!');
+    toast('Đã chuyển đổi Word thành ' + blocks.length + ' đoạn bài soạn!');
   } catch (err) {
     toast('Lỗi chuyển đổi Word: ' + (err?.message || 'Vui lòng thử lại.'));
   }
@@ -822,7 +835,7 @@ function importLocalWordToNewNotionNote() {
       libTab = 'notes';
       render();
       openNotionNoteEditor(newNote);
-      toast('Đã tạo bài soạn Notion (' + blocks.length + ' khối) từ tệp Word!');
+      toast('Đã tạo bài soạn (' + blocks.length + ' đoạn) từ tệp Word!');
     } catch (err) {
       toast('Lỗi nhập tệp Word: ' + (err?.message || 'Chỉ hỗ trợ tệp .docx'));
     }
@@ -843,9 +856,10 @@ function openNotionNoteEditor(n = {}) {
     name: n.name || '',
     sid: n.sid || S.subjects[0]?.id || '',
     tid: n.tid || '',
+    nids: Array.isArray(n.nids) ? [...new Set(n.nids.filter(Boolean))] : [],
     tags: n.tags || '',
     blocks: (Array.isArray(n.blocks) && n.blocks.length)
-      ? JSON.parse(JSON.stringify(n.blocks))
+      ? JSON.parse(JSON.stringify(n.blocks.filter(b => b && b.type !== 'meta')))
       : htmlToBlocks(n.body || ''),
     _linkEventId: n._linkEventId || ''
   };
@@ -872,7 +886,7 @@ function openNotionNoteEditor(n = {}) {
   modal(
     personalLessonId
       ? ('✍ Bài soạn cá nhân · ' + (typeof personalIconMeta === 'function' ? personalIconMeta(personalIconId).label : personalIconId))
-      : (isNew ? 'Viết bài soạn · WordCraft Workspace' : 'Soạn bài · WordCraft Workspace'),
+      : (isNew ? 'Viết bài soạn · Trình soạn thảo Word' : 'Soạn bài · Trình soạn thảo Word'),
     '<div class="nb-shell wc-shell">' +
       '<div class="nb-topbar">' +
         '<div class="row">' +
@@ -991,12 +1005,6 @@ function openNotionNoteEditor(n = {}) {
             '<input type="text" class="nb-title-input" id="nbTitleInput" value="' + esc(state.name) + '" placeholder="Tiêu đề bài soạn (vd: Ung thư gan nguyên phát)…">' +
             '<input hidden style="display:none" type="file" id="nbAttachFilePicker" multiple accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg">' +
             '<div class="nb-blocks" id="nbBlocks"></div>' +
-            '<div class="nb-add-bottom">' +
-              '<button type="button" class="chip" id="nbAddParaBtn">+ Thêm đoạn văn</button>' +
-              '<button type="button" class="chip" id="nbOpenSlashBottom">/ Mở menu khối</button>' +
-              '<button type="button" class="chip img-add-btn" id="nbAddImgBottom">🖼 Chèn ảnh</button>' +
-              '<button type="button" class="chip" id="nbAddColsBottom">◫ Khối 2 cột (Chữ + Hình)</button>' +
-            '</div>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -1275,9 +1283,10 @@ function openNotionNoteEditor(n = {}) {
       name: (state.name || '').trim() || 'Bài soạn chưa đặt tên',
       sid: state.sid,
       tid: state.tid || '',
+      nids: Array.isArray(state.nids) ? [...new Set(state.nids.filter(Boolean))] : [],
       tags: state.tags || '',
       body: renderedHtml,
-      blocks: JSON.parse(JSON.stringify(state.blocks)),
+      blocks: JSON.parse(JSON.stringify(state.blocks.filter(b => b && b.type !== 'meta'))),
       updated: today(),
       updatedBy: getMemberName(),
       updatedAtMs: Date.now()
@@ -1462,6 +1471,10 @@ function openNotionNoteEditor(n = {}) {
         '</label>' +
         '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
       '</div>' +
+      '<div class="nb-side-sec">' +
+        '<h4>Liên kết nhiều bài học</h4>' +
+        '<div id="nbMultiLessonsHost"></div>' +
+      '</div>' +
       '<div class="nb-side-sec nb-attach-strip" id="nbAttachStrip"></div>';
 
     sidebarEl.querySelectorAll('[data-nb-pi]').forEach(b => {
@@ -1508,6 +1521,66 @@ function openNotionNoteEditor(n = {}) {
       state.tags = e.target.value;
       scheduleAutoSave();
     };
+    const multiHost = sidebarEl.querySelector('#nbMultiLessonsHost');
+    if (multiHost) {
+      let multiQ = '';
+      const allMainLessons = S.notes
+        .filter(x => x && x.id !== state.id && !isPersonalNote(x) && !isSessionNote(x))
+        .sort((a, b) => ((a.sid === state.sid ? 0 : 1) - (b.sid === state.sid ? 0 : 1)) || ((a.order || 999) - (b.order || 999)));
+      const renderMultiPicker = () => {
+        const selected = new Set(state.nids || []);
+        const chipsHtml = [...selected].map(nid => {
+          const ln = note(nid);
+          if (!ln) return '';
+          return '<span class="qz-sel-chip">' + esc(ln.name) + '<button type="button" data-nb-unpick="' + esc(nid) + '" title="Bỏ liên kết">×</button></span>';
+        }).join('') || '<small class="muted">Chưa liên kết thêm bài nào</small>';
+        const nq = normalize(multiQ);
+        const filtered = allMainLessons.filter(ln => {
+          if (!nq) return ln.sid === state.sid || selected.has(ln.id);
+          return normalize([ln.name, sub(ln.sid).name, topic(ln.tid)].join(' ')).includes(nq);
+        }).slice(0, 60);
+        const listHtml = filtered.map(ln => {
+          const on = selected.has(ln.id);
+          return '<label class="qz-pick-item' + (on ? ' on' : '') + '">' +
+            '<input type="checkbox" data-nb-pick="' + esc(ln.id) + '" ' + (on ? 'checked' : '') + '>' +
+            '<span><b>' + esc(ln.name) + '</b><small>' + esc(sub(ln.sid).name) + (ln.tid ? ' · ' + esc(topic(ln.tid)) : '') + '</small></span>' +
+          '</label>';
+        }).join('') || '<small class="muted" style="padding:4px 2px;display:block">Không có bài học phù hợp.</small>';
+        multiHost.innerHTML =
+          '<div class="qz-multi-picker">' +
+            '<div class="qz-sel-chips">' + chipsHtml + '</div>' +
+            '<input type="search" class="qz-pick-search" id="nbMultiLessonSearch" value="' + esc(multiQ) + '" placeholder="🔍 Tìm bài học để gắn cùng…">' +
+            '<div class="qz-pick-list">' + listHtml + '</div>' +
+          '</div>';
+        const sInp = multiHost.querySelector('#nbMultiLessonSearch');
+        if (sInp) {
+          sInp.oninput = ev => {
+            multiQ = ev.target.value;
+            renderMultiPicker();
+            const again = multiHost.querySelector('#nbMultiLessonSearch');
+            if (again) { again.focus(); again.setSelectionRange(multiQ.length, multiQ.length); }
+          };
+        }
+        multiHost.querySelectorAll('[data-nb-unpick]').forEach(btnEl => {
+          btnEl.onclick = () => {
+            state.nids = (state.nids || []).filter(id => id !== btnEl.dataset.nbUnpick);
+            renderMultiPicker();
+            scheduleAutoSave();
+          };
+        });
+        multiHost.querySelectorAll('[data-nb-pick]').forEach(cb => {
+          cb.onchange = () => {
+            const lid = cb.dataset.nbPick;
+            const cur = new Set(state.nids || []);
+            if (cb.checked) cur.add(lid); else cur.delete(lid);
+            state.nids = [...cur];
+            renderMultiPicker();
+            scheduleAutoSave();
+          };
+        });
+      };
+      renderMultiPicker();
+    }
     sidebarEl.querySelectorAll('[data-jump-idx]').forEach(btnEl => {
       btnEl.onclick = () => {
         const target = blocksEl.querySelector('[data-nb-idx="' + btnEl.dataset.jumpIdx + '"]');
@@ -2103,21 +2176,21 @@ function openNotionNoteEditor(n = {}) {
   }
 
   function renderBlocks(focusIdx = -1, focusPos = 'end') {
-    blocksEl.innerHTML = state.blocks.map((b, idx) =>
-      '<div class="nb-block ' + (b.id === activeBlockId ? 'is-active' : '') + '" data-nb-idx="' + idx + '" data-nb-id="' + esc(b.id) + '">' +
-        '<div class="nb-gutter">' +
-          '<button type="button" class="nb-gbtn" data-nb-act="openSlash" data-nb-idx="' + idx + '" title="Chèn khối mới bên dưới">+</button>' +
-          '<span class="nb-drag" draggable="true" title="Kéo thả để sắp xếp lại khối">⋮⋮</span>' +
-        '</div>' +
+    const mediaToolsTypes = new Set(['image', 'cols', 'table', 'math', 'divider', 'toggle', 'callout']);
+    blocksEl.innerHTML = state.blocks.map((b, idx) => {
+      const showTools = mediaToolsTypes.has(b.type);
+      return '<div class="nb-block ' + (b.id === activeBlockId ? 'is-active' : '') + '" data-nb-idx="' + idx + '" data-nb-id="' + esc(b.id) + '">' +
         '<div class="nb-content">' + renderBlockInner(b, idx) + '</div>' +
-        '<div class="nb-btools">' +
-          '<button type="button" data-nb-act="moveUp" data-nb-idx="' + idx + '" title="Đưa lên">↑</button>' +
-          '<button type="button" data-nb-act="moveDown" data-nb-idx="' + idx + '" title="Đưa xuống">↓</button>' +
-          '<button type="button" data-nb-act="dup" data-nb-idx="' + idx + '" title="Nhân bản">⧉</button>' +
-          '<button type="button" data-nb-act="del" data-nb-idx="' + idx + '" title="Xóa khối">✕</button>' +
-        '</div>' +
-      '</div>'
-    ).join('');
+        (showTools
+          ? '<div class="nb-btools">' +
+              '<button type="button" data-nb-act="moveUp" data-nb-idx="' + idx + '" title="Đưa lên">↑</button>' +
+              '<button type="button" data-nb-act="moveDown" data-nb-idx="' + idx + '" title="Đưa xuống">↓</button>' +
+              '<button type="button" data-nb-act="dup" data-nb-idx="' + idx + '" title="Nhân bản">⧉</button>' +
+              '<button type="button" data-nb-act="del" data-nb-idx="' + idx + '" title="Xóa khối">✕</button>' +
+            '</div>'
+          : '') +
+      '</div>';
+    }).join('');
 
     renderSidebar();
     updateToolbarActiveState();
@@ -2248,19 +2321,14 @@ function openNotionNoteEditor(n = {}) {
     }
   });
 
-  dlg.querySelector('#nbAddParaBtn').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'p', false);
-  dlg.querySelector('#nbOpenSlashBottom').onclick = e => openSlashMenu(state.blocks.length - 1, e.currentTarget, '');
-  dlg.querySelector('#nbAddImgBottom').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'image', false);
-  dlg.querySelector('#nbAddColsBottom').onclick = () => insertOrConvertBlock(state.blocks.length - 1, 'cols', false);
-
-  // Import Word (.docx) directly into current Notion editor
+  // Import Word (.docx) directly into current Word editor
   const docxPicker = dlg.querySelector('#nbDocxPicker');
   dlg.querySelector('#nbImportDocxBtn').onclick = () => docxPicker.click();
   docxPicker.onchange = async e => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setSyncPill('○ Đang chuyển đổi tệp Word sang Notion…', false);
+    setSyncPill('○ Đang chuyển đổi tệp Word…', false);
     try {
       const ab = await file.arrayBuffer();
       const imported = await parseDocxToNotionBlocks(ab);

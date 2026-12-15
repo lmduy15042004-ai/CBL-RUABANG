@@ -95,11 +95,12 @@ function personalIconSvg(iconId,cls=''){
   if(iconId==='koi')return '<svg class="pi-ico pi-koi'+c+'" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15c2-5 6.5-8 11.5-7 1.8.4 3.4 1.4 4.5 2.5-1.5 1.7-3.4 2.8-5.5 3.1 1.4 1.6 1.5 3.4.5 5.4-2.1-.6-3.7-1.7-4.7-3.2C8.2 17 6 16.8 4 15z" fill="#f97316" stroke="#c2410c" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.5 10.5c1.8-.9 3.6-.8 5 .3-1.1 1.3-2.9 1.6-4.7.8z" fill="#fff"/><path d="M4 15l-2-2.5M4 15l-1.8 2.8" stroke="#ea580c" stroke-width="1.4" stroke-linecap="round"/><circle cx="16.2" cy="10.4" r=".9" fill="#0f172a"/></svg>';
   return '<svg class="pi-ico pi-seiryu'+c+'" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16c1.5-5 5-8.5 10.5-9.5L13 4l4 1.5L19.5 4l-.8 3.2c1.8 1.3 2.5 3.4 1.8 5.6-1.4-1.2-3-1.4-4.5-.6 1.2 1.8.8 4.1-1.2 5.6-.3-1.5-1-2.5-2.3-3-1.8 2.2-4.6 3-7.5 1.2z" fill="#0d9488" stroke="#115e59" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 11.5c2-1.3 4.2-1.4 6.2-.2" fill="none" stroke="#99f6e4" stroke-width="1.3" stroke-linecap="round"/><circle cx="16.5" cy="8.5" r=".9" fill="#fef08a"/></svg>';
 }
-function personalNoteFor(lessonId,iconId){return S.notes.find(x=>x.id===('pnote::'+lessonId+'::'+iconId))||null}
+function personalNoteFor(lessonId,iconId){return S.notes.find(x=>x.id===('pnote::'+lessonId+'::'+iconId)||(isPersonalNote(x)&&parsePersonalNoteId(x.id)?.iconId===iconId&&Array.isArray(x.nids)&&x.nids.includes(lessonId)))||null}
 function personalNotesForLesson(lessonId){return PERSONAL_ICONS.map(icon=>({icon,note:personalNoteFor(lessonId,icon.id)})).filter(x=>x.note&&hasWrittenNote(x.note))}
 function parseSessionNoteId(id){const m=String(id||'').match(/^snote::(.+)$/);return m?m[1]:''}
 function isSessionNote(n){return Boolean(n&&parseSessionNoteId(n.id))}
-function sessionNoteForLesson(lessonId){return S.notes.find(x=>x.id===('snote::'+lessonId))||null}
+function sessionNoteForLesson(lessonId){return S.notes.find(x=>x.id===('snote::'+lessonId)||(isSessionNote(x)&&Array.isArray(x.nids)&&x.nids.includes(lessonId)))||null}
+function extraNotesForLesson(lessonId){return S.notes.filter(x=>x.id!==lessonId&&!isPersonalNote(x)&&!isSessionNote(x)&&Array.isArray(x.nids)&&x.nids.includes(lessonId)&&hasWrittenNote(x))}
 function migrateLegacyNotesToSessionNotes(state){
   if(!state||state.sessionNoteMigVersion===1||!Array.isArray(state.notes))return false;
   let changed=false;
@@ -942,14 +943,14 @@ function renderDueNotesReviewSection(){
     return '<div class="lib-due-active">'+
       '<div class="spread row" style="margin-bottom:8px">'+
         '<div class="row"><span class="badge">'+esc(sub(activeFlash.sid).name)+'</span><small class="muted">'+esc(topic(activeFlash.tid))+'</small></div>'+
-        '<div class="row">'+btn('Sửa bài (Notion)','editNote',activeFlash.id,'link')+btn('Mở trang bài học','note',activeFlash.id,'link')+btn('✕ Đóng','closeReviewNote','','link')+'</div>'+
+        '<div class="row">'+btn('Sửa bài (Word)','editNote',activeFlash.id,'link')+btn('Mở trang bài học','note',activeFlash.id,'link')+btn('✕ Đóng','closeReviewNote','','link')+'</div>'+
       '</div>'+
       '<h3 style="margin:0 0 6px">'+esc(activeFlash.name)+'</h3>'+
-      '<p class="muted" style="margin:0 0 10px">Hãy tự nhớ lại các ý chính của bài, rồi mở đối chiếu theo định dạng Notion.</p>'+
+      '<p class="muted" style="margin:0 0 10px">Hãy tự nhớ lại các ý chính của bài, rồi mở đối chiếu theo trình soạn thảo Word.</p>'+
       (showAnswer
         ? '<div class="notecontent section lib-notion-review">'+notionBody+'</div>'+
           '<div class="filters" style="margin-top:12px">'+['Chưa nhớ','Khó','Tốt','Rất tốt'].map((x,i)=>btn(x,'rate',i,i>=2?'primary':'')).join('')+'</div>'
-        : btn('Xem bài soạn (định dạng Notion)','answer','','primary'))+
+        : btn('Xem bài soạn (định dạng Word)','answer','','primary'))+
     '</div>';
   })():'';
   const listHtml=queue.length
@@ -960,7 +961,7 @@ function renderDueNotesReviewSection(){
         '<span class="lib-toggle-caret">'+(isOpen?'▾':'▸')+'</span>'+
         '<h2 style="margin:0">Ôn tập bài soạn đến hạn · '+queue.length+'</h2>'+
       '</button>'+
-      '<small class="muted">Định dạng Notion · giữ nguyên hình ảnh</small>'+
+      '<small class="muted">Định dạng Word · giữ nguyên hình ảnh</small>'+
     '</div>'+
     (isOpen?('<div class="card">'+activeHtml+listHtml+'</div>'):'');
 }
@@ -968,6 +969,8 @@ function renderDueNotesReviewSection(){
 function renderLessonBarHtml(n){
   const attached=filesForNote(n.id);
   const pWritten=personalNotesForLesson(n.id);
+  const extraLinked=extraNotesForLesson(n.id);
+  const totalNotesCount=pWritten.length+extraLinked.length;
   const sn=sessionNoteForLesson(n.id);
   const hasSession=Boolean(sn&&hasWrittenNote(sn));
   const linkedQuizzes=typeof quizzesForNote==='function'?quizzesForNote(n.id):[];
@@ -986,8 +989,8 @@ function renderLessonBarHtml(n){
   '</button>';
 
   const noteGroup='<div class="lib-4split">'+
-    '<button type="button" class="lib-4btn lib-4btn-main'+(activeDrawer==='personal'?' is-open':'')+'" data-a="toggleLessonDrawer" data-id="'+esc(n.id+'::personal')+'" data-drawer-tab="personal" title="Bài soạn cá nhân (Doraemon · Cá Koi · Seiryu)">'+
-      '<span>✍ Bài soạn'+(pWritten.length?' ('+pWritten.length+')':'')+'</span>'+caret+
+    '<button type="button" class="lib-4btn lib-4btn-main'+(activeDrawer==='personal'?' is-open':'')+'" data-a="toggleLessonDrawer" data-id="'+esc(n.id+'::personal')+'" data-drawer-tab="personal" title="Bài soạn cá nhân &amp; bài soạn liên kết">'+
+      '<span>✍ Bài soạn'+(totalNotesCount?' ('+totalNotesCount+')':'')+'</span>'+caret+
     '</button>'+
     '<button type="button" class="lib-4btn lib-4btn-sub'+(hasSession?' has-dot':'')+(activeDrawer==='session'?' is-open':'')+'" data-a="toggleLessonDrawer" data-id="'+esc(n.id+'::session')+'" data-drawer-tab="session" title="Bài soạn tại buổi học" aria-label="Bài soạn tại buổi học">'+
       '<span>📝</span>'+
@@ -1044,9 +1047,10 @@ function renderUnifiedOutlineSection(nq){
       if(!nq)return true;
       const attachedStr=filesForNote(n.id).map(f=>[f.name,extractCode(f),f.tags].join(' ')).join(' ');
       const pStr=personalNotesForLesson(n.id).map(x=>[x.icon.label,x.note.name,x.note.updatedBy].join(' ')).join(' ');
+      const exStr=extraNotesForLesson(n.id).map(x=>[x.name,x.updatedBy].join(' ')).join(' ');
       const sObj=sessionNoteForLesson(n.id);
       const qStr=(typeof quizzesForNote==='function'?quizzesForNote(n.id):[]).map(q=>q.title).join(' ');
-      return normalize([n.name,topic(n.tid),s.name,n.tags,attachedStr,pStr,sObj?.name||'',qStr].join(' ')).includes(nq);
+      return normalize([n.name,topic(n.tid),s.name,n.tags,attachedStr,pStr,exStr,sObj?.name||'',qStr].join(' ')).includes(nq);
     };
 
     const topicBlocks=subTopics.map(t=>{
@@ -1123,7 +1127,7 @@ function library(){
   let max=Math.max(1,Math.ceil(items.length/12));pg=Math.min(pg,max-1);let slice=items.slice(pg*12,pg*12+12);
   const statusLabel=!configured?'○ Chưa cấu hình Supabase':(!currentUser?'○ Chưa đăng nhập thành viên':(sharedOnline?'● '+esc(getMemberName())+' · Đã đồng bộ '+sharedFiles.length+' tài liệu nhóm':'○ Đang kết nối Supabase…'));
   const kindButtons=[['','Tất cả'],...DOC_CATS.map(c=>[c.id,c.label]),['Bài soạn','Bài soạn'],['PDF','PDF'],['Slide','Slide'],['Word','Word'],['Hình ảnh','Hình ảnh']];
-  return head('Thư viện & Bài soạn','Kho tài liệu nhóm, đề cương theo môn/chương, bài soạn Notion và ôn tập đến hạn trong cùng một nơi.',topActions)+
+  return head('Thư viện & Bài soạn','Kho tài liệu nhóm, đề cương theo môn/chương, bài soạn Word và ôn tập đến hạn trong cùng một nơi.',topActions)+
     '<div class="card"><div class="spread row" style="margin-bottom:10px"><span class="sync-pill '+((configured&&currentUser&&sharedOnline)?'':'off')+'">'+statusLabel+'</span><div class="row">'+(!configured?btn('Cấu hình Supabase','sbConfig','','chip'):(!currentUser?btn('Đăng nhập thành viên','openAuth','','chip primary'):btn('Tài khoản: '+esc(getMemberName()),'openAuth','','chip')+(getLocalUnsyncedFiles().length?btn('☁ Đẩy '+getLocalUnsyncedFiles().length+' tệp lên mây','pushLocalFiles','','chip primary'):'')+btn('↻ Đồng bộ','syncShared','','chip')))+'</div></div>'+
     '<input id="libQuery" type="search" aria-label="Tìm tài liệu" placeholder="Tìm tên bài, chương, tệp, #mã tag (vd: #NGOAI-05), phân loại, người đăng…" value="'+esc(query)+'">'+
     '<div class="filters">'+btn('Tài liệu nhóm ('+sharedFiles.length+')'+(onlyShared?' ×':''),'toggleShared','','chip '+(onlyShared?'on':''))+kindButtons.map(([k,l])=>btn(l+(k&&kind===k?' ×':''),'kind',k,'chip '+((!k&&!kind&&!onlyShared&&!libTag)||(k&&kind===k)?'on':''))).join('')+((onlyShared||kind||libSub||libTag||query)?btn('✕ Bỏ bộ lọc','clearLibFilters','','chip filter-clear-btn'):'')+'</div>'+
@@ -1398,14 +1402,16 @@ function noteDetail(n){
   const pct=st&&st.todos?Math.round(st.todosDone*100/st.todos):0;
   const syncBadge=typeof sharedNotesOnline!=='undefined'&&sharedNotesOnline?'<span class="sync-pill">● Đã đồng bộ nhóm'+(n.updatedBy?' · '+esc(n.updatedBy):'')+'</span>':'';
   const pBadge=pInfo?'<span class="pi-chip '+personalIconMeta(pInfo.iconId).cls+'">'+personalIconSvg(pInfo.iconId)+' Bài soạn cá nhân · '+esc(personalIconMeta(pInfo.iconId).label)+'</span>':(sLessonId?'<span class="badge">📝 Bài soạn tại buổi học</span>':'');
+  const linkedLessonObjs=(Array.isArray(n.nids)?n.nids:[]).map(id=>note(id)).filter(x=>x&&x.id!==n.id&&x.id!==targetLessonId);
+  const linkedLessonsBar=linkedLessonObjs.length?('<div class="filters" style="margin:0 0 10px"><span class="muted" style="font-size:12.5px;align-self:center">🔗 Liên kết với bài:</span>'+linkedLessonObjs.map(ln=>'<button type="button" class="chip" data-a="note" data-id="'+esc(ln.id)+'">'+esc(ln.name)+'</button>').join('')+'</div>'):'';
   const personalBar=(!pInfo&&!sLessonId)?('<div class="filters" style="margin:0 0 12px"><span class="muted" style="font-size:12.5px;align-self:center">✍ Bài soạn cá nhân:</span>'+PERSONAL_ICONS.map(ico=>{const pn=personalNoteFor(n.id,ico.id);const has=pn&&hasWrittenNote(pn);return has?('<button type="button" class="pi-chip '+ico.cls+'" data-a="note" data-id="'+esc(pn.id)+'">'+personalIconSvg(ico.id)+' '+esc(ico.label)+(pn.updatedBy?' · '+esc(pn.updatedBy):'')+'</button>'):('<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="'+esc(n.id+'::'+ico.id)+'">'+personalIconSvg(ico.id)+' + '+esc(ico.label)+'</button>')}).join('')+'<button type="button" class="chip" data-a="openSessionNote" data-id="'+esc(n.id)+'">📝 Bài soạn tại buổi học</button></div>'):'';
   const tocPanel='<aside class="card nb-toc-panel"><div class="nb-toc-head"><span>☰ MỤC LỤC BÀI SOẠN</span><small>'+headings.length+' mục</small></div>'+(typeof renderTocTreeHtml==='function'?renderTocTreeHtml(headings,0,'view'):'')+'<div class="nb-toc-meta"><div>Cập nhật: <b>'+fmt(n.updated)+'</b>'+(n.updatedBy?' · '+esc(n.updatedBy):'')+'</div><div>'+(n.learned?'✓ Đã học':'Đang học')+' · Thành thạo <b>'+n.mastery+'%</b> · 📎 '+attached.length+' tệp</div>'+(st&&st.todos?'<div style="margin-top:6px">Checklist: <b>'+st.todosDone+'/'+st.todos+'</b> ('+pct+'%)'+progress(pct)+'</div>':'')+(n.tags?'<small class="muted" style="display:block;margin-top:4px">'+esc(n.tags)+'</small>':'')+'</div></aside>';
   const attachSection=section('Tài liệu gắn với bài học này ('+attached.length+')',btn(ic('up')+' Tải tài liệu vào bài này','uploadForNote',targetLessonId,'primary'))+
     (attached.length?'<div class="shelf compact">'+attached.map(docCard).join('')+'</div>':'<div class="card">'+empty('Chưa có tài liệu nào được gắn vào bài học này. Bấm “Tải tài liệu vào bài này” để thêm bài tự soạn, tài liệu khóa trước hoặc file bộ môn.')+'</div>');
   return '<div class="row" style="gap:10px">'+btn('‹ Quay lại Thư viện','allNotes','','link')+(parentLesson?btn('‹ Về bài: '+esc(parentLesson.name),'note',parentLesson.id,'link'):'')+'</div>'+
     '<div class="head"><p>'+esc(sub(n.sid).name)+' / '+esc(topic(n.tid))+'</p><div class="spread row"><h1>'+esc(n.name)+'</h1><div class="row">'+pBadge+syncBadge+'</div></div></div>'+
-    '<div class="filters" style="margin-bottom:10px">'+btn('✦ Soạn bài (Notion)','editNote',n.id,'primary')+btn('Đánh dấu đã học','learn',n.id)+btn('Lên lịch ôn tập','schedule',n.id)+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'primary')+btn('🗑 Xóa bài','delNote',n.id,'danger-btn')+'<span class="nb-fs-ctrl" title="Chỉnh cỡ chữ bài soạn"><button type="button" class="chip" data-a="noteFontDec">A−</button><button type="button" class="chip nb-fs-val nb-fs-pick" data-a="noteFontMenu" title="Chọn cỡ chữ bài soạn"><span data-nb-fontsize-lbl>'+getNoteFontSize()+'px</span> ▾</button><button type="button" class="chip" data-a="noteFontInc">A+</button></span></div>'+
-    personalBar+
+    '<div class="filters" style="margin-bottom:10px">'+btn('✦ Soạn bài (Word)','editNote',n.id,'primary')+btn('Đánh dấu đã học','learn',n.id)+btn('Lên lịch ôn tập','schedule',n.id)+btn(ic('cal')+' Lên lịch học','linkCal',n.id,'primary')+btn('🗑 Xóa bài','delNote',n.id,'danger-btn')+'<span class="nb-fs-ctrl" title="Chỉnh cỡ chữ bài soạn"><button type="button" class="chip" data-a="noteFontDec">A−</button><button type="button" class="chip nb-fs-val nb-fs-pick" data-a="noteFontMenu" title="Chọn cỡ chữ bài soạn"><span data-nb-fontsize-lbl>'+getNoteFontSize()+'px</span> ▾</button><button type="button" class="chip" data-a="noteFontInc">A+</button></span></div>'+
+    linkedLessonsBar+personalBar+
     '<div class="note-toc-layout">'+tocPanel+'<article class="card notecontent">'+bodyHtml+(n.sourceFile&&S.files.some(f=>f.id===n.sourceFile)?'<div class="filters">'+btn(ic('book')+' Mở đề cương PDF','file',n.sourceFile)+'</div>':'')+'</article></div>'+
     attachSection+(typeof renderNoteQuizzesSection==='function'?renderNoteQuizzesSection(parentLesson||n):'');
 }

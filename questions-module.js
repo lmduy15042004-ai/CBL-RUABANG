@@ -280,6 +280,19 @@ function renderLessonDrawerHtml(lessonId, tab) {
   }
 
   if (tab === 'personal') {
+    const extraLinked = typeof extraNotesForLesson === 'function' ? extraNotesForLesson(lessonId) : [];
+    const extraHtml = extraLinked.map(en =>
+      '<div class="lib-drawer-row">' +
+        '<button type="button" class="pi-chip" data-a="note" data-id="' + esc(en.id) + '">' +
+          '<span>📄 ' + esc(en.name) + '</span>' +
+        '</button>' +
+        '<span class="badge">Liên kết</span>' +
+        '<small class="muted">' + (en.updatedBy ? esc(en.updatedBy) + ' · ' : '') + fmt(en.updated) + '</small>' +
+        '<div class="row" style="margin-left:auto;gap:4px">' +
+          '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(en.id) + '" title="Sửa bài soạn">' + ic('edit') + '</button>' +
+        '</div>' +
+      '</div>'
+    ).join('');
     const slots = PERSONAL_ICONS.map(ico => {
       const pn = personalNoteFor(lessonId, ico.id);
       const has = pn && hasWrittenNote(pn);
@@ -299,7 +312,7 @@ function renderLessonDrawerHtml(lessonId, tab) {
         personalIconSvg(ico.id) + '<span>+ Viết bài (' + esc(ico.label) + ')</span>' +
       '</button>';
     }).join('');
-    return '<div class="lib-drawer-inner"><div class="lib-drawer-col">' + slots + '</div></div>';
+    return '<div class="lib-drawer-inner"><div class="lib-drawer-col">' + extraHtml + slots + '</div></div>';
   }
 
   if (tab === 'session') {
