@@ -855,10 +855,12 @@ function importLocalWordToNewNotionNote() {
       const bodyHtml = blocksToHtml(blocks);
       const cleanTitle = file.name.replace(/\.docx$/i, '').normalize('NFC');
       const matched = typeof autoMatchLessonForFile === 'function' ? autoMatchLessonForFile(file.name, S.subjects[0]?.id || '') : { sid: S.subjects[0]?.id || '', tid: '', nid: '' };
+      const matchedLesson = matched.nid && typeof note === 'function' ? note(matched.nid) : null;
       const newNote = {
         id: uid(),
         sid: matched.sid || S.subjects[0]?.id || '',
-        tid: matched.tid || '',
+        tid: matchedLesson ? (matchedLesson.tid || '') : (matched.tid || ''),
+        nids: matched.nid ? [matched.nid] : [],
         name: cleanTitle,
         tags: mergeNoteTags('Nhập từ Word', authorName, v.extraTags),
         body: bodyHtml,
@@ -1583,11 +1585,22 @@ function openNotionNoteEditor(n = {}) {
     }
     tidSel.onchange = e => {
       const val = e.target.value;
-      state.tid = val;
-      if (val && !S.topics.some(t => t.id === val)) {
-        const lbl = e.target.selectedOptions?.[0]?.textContent?.replace(/\s*\(đang chọn\)$/, '').trim();
-        if (lbl) S.topics.push({ id: val, sid: state.sid, name: lbl });
+      if (val && (String(val).includes('-topic-lesson-') || String(val).startsWith('topic-note-'))) {
+        const targetLesson = typeof resolveTargetLessonFromTopicId === 'function'
+          ? resolveTargetLessonFromTopicId(val, state.sid)
+          : null;
+        if (targetLesson) {
+          const cur = new Set(state.nids || []);
+          cur.add(targetLesson.id);
+          state.nids = [...cur];
+          state.tid = targetLesson.tid || '';
+          renderSidebar();
+          scheduleAutoSave();
+          toast('Đã gắn vào bài "' + targetLesson.name + '"' + (typeof detectAuthorIconFromTags === 'function' && detectAuthorIconFromTags(state.tags) ? ' (mục bài soạn cá nhân)' : ''));
+          return;
+        }
       }
+      state.tid = val;
       scheduleAutoSave();
     };
     const tagsInpEl = sidebarEl.querySelector('#nbTagsInp');

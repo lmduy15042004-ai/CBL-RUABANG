@@ -5,6 +5,7 @@ const lessonQuestionsMap = new Map();
 const userLessonReadsMap = new Map();
 const openLessonDrawers = new Map(); // lessonId -> 'questions' | 'personal' | 'session' | 'quizzes' | 'files'
 const expandedLessonBars = new Set(); // lessonIds whose action bar is expanded
+const openPersonalPopdowns = new Set(); // 'lessonId::iconId' expanded author popdowns
 let questionsRealtimeChannel = null;
 let questionsMissingTables = false;
 let lastQuestionsSyncAt = '';
@@ -280,7 +281,11 @@ function renderLessonDrawerHtml(lessonId, tab) {
   }
 
   if (tab === 'personal') {
-    const extraLinked = typeof extraNotesForLesson === 'function' ? extraNotesForLesson(lessonId) : [];
+    const personalIds = new Set(
+      (typeof personalNotesForLesson === 'function' ? personalNotesForLesson(lessonId) : []).map(x => x.note.id)
+    );
+    const extraLinked = (typeof extraNotesForLesson === 'function' ? extraNotesForLesson(lessonId) : [])
+      .filter(en => !personalIds.has(en.id));
     const extraHtml = extraLinked.map(en =>
       '<div class="lib-drawer-row">' +
         '<button type="button" class="pi-chip" data-a="note" data-id="' + esc(en.id) + '">' +
@@ -294,23 +299,43 @@ function renderLessonDrawerHtml(lessonId, tab) {
       '</div>'
     ).join('');
     const slots = PERSONAL_ICONS.map(ico => {
-      const pn = personalNoteFor(lessonId, ico.id);
-      const has = pn && hasWrittenNote(pn);
-      if (has) {
-        return '<div class="lib-drawer-row">' +
-          '<button type="button" class="pi-chip ' + ico.cls + '" data-a="note" data-id="' + esc(pn.id) + '">' +
-            personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
-          '</button>' +
-          '<small class="muted">' + (pn.updatedBy ? esc(pn.updatedBy) + ' · ' : '') + fmt(pn.updated) + '</small>' +
-          '<div class="row" style="margin-left:auto;gap:4px">' +
-            '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(pn.id) + '" title="Sửa bài ' + esc(ico.label) + '">' + ic('edit') + '</button>' +
-            '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(pn.id) + '" title="Xóa bài ' + esc(ico.label) + '">' + ic('trash') + '</button>' +
-          '</div>' +
-        '</div>';
+      const list = typeof personalNotesForLessonByIcon === 'function'
+        ? personalNotesForLessonByIcon(lessonId, ico.id)
+        : (() => { const p = personalNoteFor(lessonId, ico.id); return p && hasWrittenNote(p) ? [p] : []; })();
+      if (!list.length) {
+        return '<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="' + esc(lessonId + '::' + ico.id) + '">' +
+          personalIconSvg(ico.id) + '<span>+ Viết bài (' + esc(ico.label) + ')</span>' +
+        '</button>';
       }
-      return '<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="' + esc(lessonId + '::' + ico.id) + '">' +
-        personalIconSvg(ico.id) + '<span>+ Viết bài (' + esc(ico.label) + ')</span>' +
-      '</button>';
+      const popKey = lessonId + '::' + ico.id;
+      const isPopOpen = openPersonalPopdowns.has(popKey);
+      const listHtml = isPopOpen
+        ? '<div class="lib-pi-popdown">' + list.map(pn =>
+            '<div class="lib-pi-poprow">' +
+              '<button type="button" class="lib-pi-poplink" data-a="note" data-id="' + esc(pn.id) + '" title="' + esc(pn.name) + '">' +
+                '<span>📄 ' + esc(pn.name) + '</span>' +
+                '<small class="muted">' + (pn.updatedBy ? esc(pn.updatedBy) + ' · ' : '') + fmt(pn.updated) + '</small>' +
+              '</button>' +
+              '<div class="row" style="gap:4px;flex-shrink:0">' +
+                '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(pn.id) + '" title="Sửa bài">' + ic('edit') + '</button>' +
+                '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(pn.id) + '" title="Xóa bài">' + ic('trash') + '</button>' +
+              '</div>' +
+            '</div>'
+          ).join('') + '</div>'
+        : '';
+      return '<div class="lib-pi-slot">' +
+        '<div class="lib-drawer-row">' +
+          '<button type="button" class="pi-chip ' + ico.cls + (isPopOpen ? ' is-open' : '') + '" data-a="togglePersonalAuthorPopdown" data-id="' + esc(popKey) + '" title="Bấm để mở danh sách bài soạn của ' + esc(ico.label) + '">' +
+            personalIconSvg(ico.id) +
+            '<span>' + esc(ico.label) + '</span>' +
+            '<span class="pi-count-pill">' + list.length + '</span>' +
+            '<span class="lib-caret" aria-hidden="true">' + (isPopOpen ? '▴' : '▾') + '</span>' +
+          '</button>' +
+          '<button type="button" class="chip pi-add-extra" data-a="newPersonalNoteExtra" data-id="' + esc(popKey) + '" title="Tạo thêm bài soạn mới của ' + esc(ico.label) + '">+ Tạo thêm</button>' +
+          '<small class="muted">' + list.length + ' bài · mới nhất ' + fmt(list[0].updated) + '</small>' +
+        '</div>' +
+        listHtml +
+      '</div>';
     }).join('');
     return '<div class="lib-drawer-inner"><div class="lib-drawer-col">' + extraHtml + slots + '</div></div>';
   }
@@ -459,5 +484,13 @@ function toggleLessonDrawer(lessonId, tab) {
       markLessonQuestionsRead(lessonId);
     }
   }
+  updateLessonRowDom(lessonId);
+}
+
+function togglePersonalAuthorPopdown(lessonId, iconId) {
+  if (!lessonId || !iconId) return;
+  const key = lessonId + '::' + iconId;
+  if (openPersonalPopdowns.has(key)) openPersonalPopdowns.delete(key);
+  else openPersonalPopdowns.add(key);
   updateLessonRowDom(lessonId);
 }
