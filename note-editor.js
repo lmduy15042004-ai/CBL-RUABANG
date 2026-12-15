@@ -797,16 +797,59 @@ async function convertStoredWordFileToNotion(fileId) {
   }
 }
 
+function defaultAuthorTagName() {
+  try {
+    const icId = localStorage.getItem('co_ba_la_member_icon') || '';
+    if (icId === 'koi') return 'Cá Bi';
+    if (icId === 'seiryu') return 'LMD';
+    if (icId === 'doraemon') return 'Doraemon';
+  } catch {}
+  return typeof getMemberName === 'function' ? getMemberName() : 'LMD';
+}
+
+function mergeNoteTags(...parts) {
+  const seen = new Set();
+  const out = [];
+  for (const p of parts) {
+    for (const raw of String(p || '').split(/[,;]+/)) {
+      const t = raw.trim();
+      if (!t) continue;
+      const k = typeof normalize === 'function' ? normalize(t) : t.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(t);
+      }
+    }
+  }
+  return out.join(', ');
+}
+
 function importLocalWordToNewNotionNote() {
   if (!needSub()) return;
-  const inp = document.createElement('input');
-  inp.type = 'file';
-  inp.accept = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  inp.onchange = async e => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    toast('Đang đọc và tách cấu trúc tệp Word…');
-    try {
+  const defAuthor = defaultAuthorTagName();
+  const presets = [
+    { name: 'Cá Bi', icon: 'koi' },
+    { name: 'LMD', icon: 'seiryu' },
+    { name: 'Doraemon', icon: 'doraemon' }
+  ];
+  const presetHtml = presets.map(p => {
+    const on = (typeof normalize === 'function' ? normalize(defAuthor) === normalize(p.name) : defAuthor === p.name);
+    const ico = typeof personalIconSvg === 'function' ? personalIconSvg(p.icon) : '';
+    return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-word-author="' + esc(p.name) + '">' + ico + ' ' + esc(p.name) + '</button>';
+  }).join('');
+
+  form('Tạo bài soạn từ tệp Word (.docx)',
+    '<label>Chọn tệp Word (.docx)<input type="file" name="docxFile" required accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>' +
+    '<div style="margin:8px 0 4px"><small class="muted" style="display:block;margin-bottom:6px">Chọn nhanh người soạn (tự gắn vào Tag):</small>' +
+      '<div class="filters" id="wordAuthorPresets" style="margin:0">' + presetHtml + '</div>' +
+    '</div>' +
+    field('Tên người soạn (Tag)', 'authorTag', defAuthor, 'text', true) +
+    field('Tag bổ sung (tùy chọn, cách nhau dấu phẩy)', 'extraTags', '', 'text', false),
+    async (v, f) => {
+      const file = f.elements.docxFile?.files?.[0];
+      if (!file) throw new Error('Vui lòng chọn tệp .docx');
+      const authorName = String(v.authorTag || '').trim() || getMemberName();
+      toast('Đang đọc và tách cấu trúc tệp Word…');
       const ab = await file.arrayBuffer();
       const blocks = await parseDocxToNotionBlocks(ab);
       const bodyHtml = blocksToHtml(blocks);
@@ -817,12 +860,12 @@ function importLocalWordToNewNotionNote() {
         sid: matched.sid || S.subjects[0]?.id || '',
         tid: matched.tid || '',
         name: cleanTitle,
-        tags: 'Nhập từ Word',
+        tags: mergeNoteTags('Nhập từ Word', authorName, v.extraTags),
         body: bodyHtml,
         blocks,
         created: today(),
         updated: today(),
-        updatedBy: getMemberName(),
+        updatedBy: authorName,
         updatedAtMs: Date.now(),
         step: 0,
         mastery: 0,
@@ -833,14 +876,31 @@ function importLocalWordToNewNotionNote() {
       if (getSbClient() && currentUser) await pushNoteToCloud(newNote, true);
       activeNote = newNote.id;
       libTab = 'notes';
+      dlg.close();
       render();
       openNotionNoteEditor(newNote);
-      toast('Đã tạo bài soạn (' + blocks.length + ' đoạn) từ tệp Word!');
-    } catch (err) {
-      toast('Lỗi nhập tệp Word: ' + (err?.message || 'Chỉ hỗ trợ tệp .docx'));
-    }
-  };
-  inp.click();
+      toast('Đã tạo bài soạn (' + blocks.length + ' đoạn) · Người soạn: ' + authorName);
+    }, 'Tạo bài từ Word');
+
+  const formEl = dlg.querySelector('form');
+  const authorIn = formEl?.elements?.authorTag;
+  const presetsWrap = formEl?.querySelector('#wordAuthorPresets');
+  if (presetsWrap && authorIn) {
+    const syncAuthorBtns = () => {
+      const cur = typeof normalize === 'function' ? normalize(authorIn.value.trim()) : authorIn.value.trim().toLowerCase();
+      presetsWrap.querySelectorAll('[data-word-author]').forEach(b => {
+        const val = typeof normalize === 'function' ? normalize(b.dataset.wordAuthor) : b.dataset.wordAuthor.toLowerCase();
+        b.classList.toggle('on', cur === val);
+      });
+    };
+    presetsWrap.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-word-author]');
+      if (!b) return;
+      authorIn.value = b.dataset.wordAuthor;
+      syncAuthorBtns();
+    });
+    authorIn.addEventListener('input', syncAuthorBtns);
+  }
 }
 
 // === Notion / AppFlowy Block Editor Modal ===
@@ -1469,7 +1529,13 @@ function openNotionNoteEditor(n = {}) {
           '<input type="search" id="nbTidSearch" class="nb-tid-search" value="' + esc(topicSearchQuery) + '" placeholder="🔍 Tìm chủ đề / tên bài…">' +
           '<select id="nbTidSel">' + tidOptsHtml + '</select>' +
         '</label>' +
-        '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Đề cương BSNT, TBL"></label>' +
+        '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Cá Bi, LMD, Đề cương BSNT"></label>' +
+        '<div class="filters" id="nbQuickAuthorTags" style="margin:6px 0 0;gap:4px">' +
+          ['Cá Bi', 'LMD', 'Doraemon'].map(nm => {
+            const on = typeof hasTagInList === 'function' && hasTagInList(state.tags, nm);
+            return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-nb-qtag="' + esc(nm) + '" style="padding:3px 8px;font-size:11.5px">+ ' + esc(nm) + '</button>';
+          }).join('') +
+        '</div>' +
       '</div>' +
       '<div class="nb-side-sec">' +
         '<h4>Liên kết nhiều bài học</h4>' +
@@ -1517,10 +1583,23 @@ function openNotionNoteEditor(n = {}) {
       }
       scheduleAutoSave();
     };
-    sidebarEl.querySelector('#nbTagsInp').oninput = e => {
+    const tagsInpEl = sidebarEl.querySelector('#nbTagsInp');
+    const qTagsEl = sidebarEl.querySelector('#nbQuickAuthorTags');
+    tagsInpEl.oninput = e => {
       state.tags = e.target.value;
+      qTagsEl?.querySelectorAll('[data-nb-qtag]').forEach(b => {
+        b.classList.toggle('on', typeof hasTagInList === 'function' && hasTagInList(state.tags, b.dataset.nbQtag));
+      });
       scheduleAutoSave();
     };
+    qTagsEl?.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-nb-qtag]');
+      if (!b || typeof toggleTagInList !== 'function') return;
+      state.tags = toggleTagInList(state.tags, b.dataset.nbQtag);
+      tagsInpEl.value = state.tags;
+      qTagsEl.querySelectorAll('[data-nb-qtag]').forEach(x => x.classList.toggle('on', hasTagInList(state.tags, x.dataset.nbQtag)));
+      scheduleAutoSave();
+    });
     const multiHost = sidebarEl.querySelector('#nbMultiLessonsHost');
     if (multiHost) {
       let multiQ = '';
