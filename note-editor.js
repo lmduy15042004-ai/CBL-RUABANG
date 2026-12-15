@@ -800,9 +800,9 @@ async function convertStoredWordFileToNotion(fileId) {
 function defaultAuthorTagName() {
   try {
     const icId = localStorage.getItem('co_ba_la_member_icon') || '';
-    if (icId === 'koi') return 'Cá Bi';
+    if (icId === 'koi') return 'Cá';
     if (icId === 'seiryu') return 'LMD';
-    if (icId === 'doraemon') return 'Doraemon';
+    if (icId === 'doraemon') return 'Bi';
   } catch {}
   return typeof getMemberName === 'function' ? getMemberName() : 'LMD';
 }
@@ -828,9 +828,9 @@ function importLocalWordToNewNotionNote() {
   if (!needSub()) return;
   const defAuthor = defaultAuthorTagName();
   const presets = [
-    { name: 'Cá Bi', icon: 'koi' },
-    { name: 'LMD', icon: 'seiryu' },
-    { name: 'Doraemon', icon: 'doraemon' }
+    { name: 'Cá', icon: 'koi' },
+    { name: 'Bi', icon: 'doraemon' },
+    { name: 'LMD', icon: 'seiryu' }
   ];
   const presetHtml = presets.map(p => {
     const on = (typeof normalize === 'function' ? normalize(defAuthor) === normalize(p.name) : defAuthor === p.name);
@@ -1536,9 +1536,9 @@ function openNotionNoteEditor(n = {}) {
           '<input type="search" id="nbTidSearch" class="nb-tid-search" value="' + esc(topicSearchQuery) + '" placeholder="🔍 Tìm chủ đề / tên bài…">' +
           '<select id="nbTidSel">' + tidOptsHtml + '</select>' +
         '</label>' +
-        '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Cá Bi, LMD, Đề cương BSNT"></label>' +
+        '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Cá, Bi, LMD, Đề cương BSNT"></label>' +
         '<div class="filters" id="nbQuickAuthorTags" style="margin:6px 0 0;gap:4px">' +
-          ['Cá Bi', 'LMD', 'Doraemon'].map(nm => {
+          ['Cá', 'Bi', 'LMD'].map(nm => {
             const on = typeof hasTagInList === 'function' && hasTagInList(state.tags, nm);
             return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-nb-qtag="' + esc(nm) + '" style="padding:3px 8px;font-size:11.5px">+ ' + esc(nm) + '</button>';
           }).join('') +

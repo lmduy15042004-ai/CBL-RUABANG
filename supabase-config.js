@@ -4,8 +4,8 @@ window.CO_BA_LA_SUPABASE = {
   anonKey: 'sb_publishable_vccZD0h-3-m-7lQ1jFIqrw__YHANTzm',
   bucket: 'cobala-files',
   memberCodes: {
-    'CBL-DORAEMON-2026': { label: 'Doraemon', icon: 'doraemon' },
-    'CBL-KOI-2026': { label: 'Cá Koi', icon: 'koi' },
+    'CBL-DORAEMON-2026': { label: 'Bi', icon: 'doraemon' },
+    'CBL-KOI-2026': { label: 'Cá', icon: 'koi' },
     'CBL-SEIRYU-2026': { label: 'LMD', icon: 'seiryu' }
   }
 };
