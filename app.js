@@ -360,7 +360,7 @@ function bindAuthGate(){
   const gate=$('#authGate');
   if(!gate||gate.dataset.bound)return;
   gate.dataset.bound='1';
-  const formEl=$('#authGateForm'),nameWrap=$('#authGateNameWrap'),nameInp=$('#authGateName'),emailInp=$('#authGateEmail'),passInp=$('#authGatePass'),codeInp=$('#authGateCode'),msgEl=$('#authGateMsg'),subBtn=$('#authGateSubmit'),eyeBtn=$('#authGateEye');
+  const formEl=$('#authGateForm'),nameWrap=$('#authGateNameWrap'),nameInp=$('#authGateName'),emailInp=$('#authGateEmail'),passInp=$('#authGatePass'),codeInp=$('#authGateCode'),msgEl=$('#authGateMsg'),subBtn=$('#authGateSubmit'),eyeBtn=$('#authGateEye'),forgotBtn=$('#authGateForgot');
   try{if(codeInp&&!codeInp.value)codeInp.value=localStorage.getItem('co_ba_la_last_member_code')||''}catch{}
   const setTab=mode=>{
     authGateMode=mode==='register'?'register':'login';
@@ -369,12 +369,37 @@ function bindAuthGate(){
     if(nameWrap)nameWrap.hidden=!isReg;
     if(nameInp)nameInp.required=isReg;
     if(passInp)passInp.autocomplete=isReg?'new-password':'current-password';
+    if(forgotBtn)forgotBtn.hidden=isReg;
     if(subBtn)subBtn.textContent=isReg?'Tạo tài khoản & Vào web':'Đăng nhập vào Cỏ Ba Lá';
     if(msgEl){msgEl.hidden=true;msgEl.textContent='';msgEl.classList.remove('ok')}
   };
   gate.querySelectorAll('[data-gate-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.gateTab));
   if(eyeBtn&&passInp){
     eyeBtn.onclick=()=>{passInp.type=passInp.type==='password'?'text':'password';eyeBtn.textContent=passInp.type==='password'?'👁':'🙈'};
+  }
+  if(forgotBtn){
+    forgotBtn.onclick=async()=>{
+      const email=(emailInp?.value||'').trim();
+      if(msgEl){msgEl.hidden=true;msgEl.textContent='';msgEl.classList.remove('ok')}
+      if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
+        if(msgEl){msgEl.textContent='Vui lòng nhập đúng Email thành viên ở trên rồi bấm Gửi link đặt lại mật khẩu.';msgEl.hidden=false}
+        emailInp?.focus();
+        return;
+      }
+      forgotBtn.disabled=true;
+      const oldTxt=forgotBtn.textContent;
+      forgotBtn.textContent='Đang gửi link đặt lại…';
+      try{
+        const msg=await sendPasswordResetLink(email);
+        if(msgEl){msgEl.textContent=msg;msgEl.classList.add('ok');msgEl.hidden=false}
+        toast('Đã gửi email đặt lại mật khẩu!');
+      }catch(err){
+        if(msgEl){msgEl.textContent=err?.message||'Không gửi được email đặt lại mật khẩu.';msgEl.classList.remove('ok');msgEl.hidden=false}
+      }finally{
+        forgotBtn.disabled=false;
+        forgotBtn.textContent=oldTxt;
+      }
+    };
   }
   if(formEl){
     formEl.onsubmit=async ev=>{
@@ -444,6 +469,41 @@ function canDeleteShared(f){
 function mapSbRow(r){
   return {id:r.id,userId:r.user_id||'',name:r.name,storagePath:r.storage_path,publicUrl:r.public_url,coverUrl:r.cover_url||'',docCode:r.doc_code||'',size:r.size,sid:r.sid||'',tid:r.tid||'',nid:r.nid||'',kind:r.kind||'Tham khảo',ext:r.ext,tags:r.tags||'',uploadedBy:r.uploaded_by||'Thành viên',updated:r.updated||today(),uploadedAt:r.uploaded_at,shared:true};
 }
+async function sendPasswordResetLink(email){
+  const client=getSbClient();
+  if(!client)throw new Error('Chưa cấu hình Supabase.');
+  const clean=String(email||'').trim();
+  if(!clean||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean))throw new Error('Vui lòng nhập email hợp lệ.');
+  const redirectTo=(location.origin&&location.origin!=='null')?(location.origin+location.pathname):undefined;
+  const {error}=await client.auth.resetPasswordForEmail(clean,redirectTo?{redirectTo}:undefined);
+  if(error){
+    const m=String(error.message||'');
+    if(/rate limit/i.test(m))throw new Error('Bạn vừa gửi yêu cầu, hãy đợi khoảng 60 giây rồi thử lại.');
+    throw error;
+  }
+  return 'Đã gửi link đặt lại mật khẩu tới '+clean+'. Hãy kiểm tra hộp thư (cả mục Spam).';
+}
+function openResetPasswordModal(){
+  const client=getSbClient();
+  if(!client)return;
+  form('Đặt lại mật khẩu mới',
+    '<p class="muted" style="margin-bottom:8px">Nhập mật khẩu mới cho tài khoản <b>'+esc(currentUser?.email||'')+'</b>.</p>'+
+    field('Mật khẩu mới (tối thiểu 6 ký tự)','newPassword','','password',true)+
+    field('Nhập lại mật khẩu mới','confirmPassword','','password',true),
+    async v=>{
+      const p1=String(v.newPassword||'');
+      const p2=String(v.confirmPassword||'');
+      if(p1.length<6)throw new Error('Mật khẩu phải có ít nhất 6 ký tự.');
+      if(p1!==p2)throw new Error('Hai lần nhập mật khẩu chưa khớp.');
+      const {error}=await client.auth.updateUser({password:p1});
+      if(error)throw error;
+      if(location.hash.includes('access_token')||location.hash.includes('type=recovery')){
+        try{history.replaceState(null,'',location.pathname+location.search)}catch{}
+      }
+      dlg.close();
+      toast('Đã cập nhật mật khẩu mới thành công!');
+    },'Lưu mật khẩu mới');
+}
 async function initAuth(){
   bindAuthGate();
   updateAuthGate(true);
@@ -456,9 +516,12 @@ async function initAuth(){
     ]);
     authGateChecked=true;
     setUserFromSession(sessRes?.data?.session||null);
-    client.auth.onAuthStateChange((_ev,session)=>{
+    client.auth.onAuthStateChange((ev,session)=>{
       const prevId=currentUser?.id;
       setUserFromSession(session);
+      if(ev==='PASSWORD_RECOVERY'){
+        openResetPasswordModal();
+      }
       if(currentUser?.id!==prevId){
         if(currentUser){
           syncSharedFiles(true);connectSharedStream();
@@ -603,7 +666,8 @@ function authModal(tab=authTab){
     '<div class="filters" style="margin-bottom:12px">'+btn('Đăng nhập','authTab','login','chip '+(!isReg?'on':''))+btn('Đăng ký mới','authTab','register','chip '+(isReg?'on':''))+'</div>'+
     (isReg?field('Họ và tên (hiển thị khi đăng tài liệu)','fullName','','text',true):'')+
     field('Email','email','','email',true)+
-    field('Mật khẩu (tối thiểu 6 ký tự)','password','','password',true),
+    field('Mật khẩu (tối thiểu 6 ký tự)','password','','password',true)+
+    (!isReg?'<div style="display:flex;justify-content:flex-end;margin:-4px 0 8px"><button type="button" id="authModalForgotBtn" class="auth-forgot-btn">Quên mật khẩu? Gửi link đặt lại</button></div>':''),
     async v=>{
       const mapAuthErr=e=>{const m=String(e?.message||'');if(m.includes('Invalid login credentials'))return new Error('Sai email hoặc mật khẩu.');if(m.includes('User already registered'))return new Error('Email này đã được đăng ký, hãy chuyển sang tab Đăng nhập.');if(m.includes('Password should be at least'))return new Error('Mật khẩu phải có ít nhất 6 ký tự.');if(m.includes('Email not confirmed'))return new Error('Email chưa được xác nhận. Hãy tắt Confirm email trong Supabase Authentication.');return e};
       if(isReg){
@@ -629,6 +693,28 @@ function authModal(tab=authTab){
         toast('Chào mừng '+getMemberName()+'!');
       }
     },isReg?'Đăng ký':'Đăng nhập');
+  const mForgot=dlg.querySelector('#authModalForgotBtn');
+  if(mForgot){
+    mForgot.onclick=async()=>{
+      const f=dlg.querySelector('form');
+      const errBox=f?.querySelector('#formError');
+      const email=(f?.elements?.email?.value||'').trim();
+      if(errBox){errBox.hidden=true;errBox.textContent=''}
+      if(!email){
+        if(errBox){errBox.textContent='Vui lòng nhập Email trước rồi bấm Quên mật khẩu.';errBox.hidden=false}
+        f?.elements?.email?.focus();
+        return;
+      }
+      mForgot.disabled=true;
+      try{
+        const msg=await sendPasswordResetLink(email);
+        toast(msg);
+        if(errBox){errBox.textContent=msg;errBox.style.color='#065f46';errBox.hidden=false}
+      }catch(err){
+        if(errBox){errBox.textContent=err?.message||'Không gửi được link đặt lại.';errBox.style.color='';errBox.hidden=false}
+      }finally{mForgot.disabled=false}
+    };
+  }
 }
 function editDisplayNameForm(){
   if(!currentUser)return authModal('login');
