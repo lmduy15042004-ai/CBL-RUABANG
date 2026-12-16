@@ -1371,7 +1371,7 @@ function extractCleanTagList(tagsStr){
   return raw.split(/[,;]+/).map(s=>s.trim()).filter(Boolean);
 }
 function getQuickDocTags(){
-  const seen=new Set(), out=[];
+  const seen=new Set(['ca','bi','lmd']), out=[];
   const add=t=>{const clean=String(t||'').trim();if(!clean||clean.startsWith('#')||clean.startsWith('[#'))return;const key=normalize(clean);if(CAT_NORM_SET.has(key)||seen.has(key))return;seen.add(key);out.push(clean)};
   QUICK_DOC_TAGS.forEach(add);
   for(const f of [...sharedFiles,...S.files]){
@@ -1820,7 +1820,8 @@ function editFileForm(id){
   const curCover=f.coverUrl||f.coverData||'';
   const quickTags=getQuickDocTags();
   const catQuickHtml='<div class="cat-quick-row"><span class="muted" style="font-size:12px;width:100%">Chọn nhanh phân loại nguồn:</span>'+DOC_CATS.map(c=>'<button type="button" class="chip cat-pick-btn '+(curKind===c.id?'on':'')+'" data-catpick="'+esc(c.id)+'">'+esc(c.label)+'</button>').join('')+'</div>';
-  const qtagHtml='<div class="qtag-picker"><span class="muted" style="font-size:12px;display:block;margin-bottom:6px">Chạm để chọn / bỏ nhanh tag:</span><div class="filters" id="editQuickTags" style="margin:0">'+quickTags.map(t=>'<button type="button" class="chip qtag-chip '+(hasTagInList(cleanTags,t)?'on':'')+'" data-qtag="'+esc(t)+'">'+esc(t)+'</button>').join('')+'</div></div>';
+  const personalTagHtml=PERSONAL_ICONS.map(ico=>'<button type="button" class="chip qtag-chip pi-qtag-chip '+ico.cls+' '+(hasTagInList(cleanTags,ico.label)?'on':'')+'" data-qtag="'+esc(ico.label)+'">'+personalIconSvg(ico.id)+'<span>'+esc(ico.label)+'</span></button>').join('');
+  const qtagHtml='<div class="qtag-picker"><span class="muted" style="font-size:12px;display:block;margin-bottom:6px">Chạm để chọn / bỏ nhanh tag:</span><div class="filters" id="editQuickTags" style="margin:0">'+quickTags.map(t=>'<button type="button" class="chip qtag-chip '+(hasTagInList(cleanTags,t)?'on':'')+'" data-qtag="'+esc(t)+'">'+esc(t)+'</button>').join('')+'</div><span class="muted" style="font-size:12px;display:block;margin:10px 0 6px">Tag bài soạn cá nhân:</span><div class="filters" id="editPersonalTags" style="margin:0">'+personalTagHtml+'</div></div>';
   form('Cập nhật phân loại & thông tin tệp',
     field('Tên hiển thị','name',f.name,'text',true)+
     catQuickHtml+
