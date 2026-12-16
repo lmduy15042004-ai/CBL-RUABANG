@@ -1065,7 +1065,7 @@ function openNotionNoteEditor(n = {}) {
       '</div>' +
 
       '<div class="wc-find-bar" id="wcFindBar" hidden>' +
-        '<input type="text" id="wcFindInp" placeholder="T��m trong bài (Ctrl+F)…">' +
+        '<input type="text" id="wcFindInp" placeholder="Tìm trong bài (Ctrl+F)…">' +
         '<span class="wc-find-cnt" id="wcFindCnt">0/0</span>' +
         '<button type="button" class="chip" id="wcFindPrevBtn" title="Kết quả trước">↑</button>' +
         '<button type="button" class="chip" id="wcFindNextBtn" title="Kết quả tiếp">↓</button>' +
