@@ -64,7 +64,11 @@ body.dark .attach-count{background:#1c315e;color:#9bc0ff}
 .doc-badges{display:flex;flex-wrap:wrap;align-items:center;margin-top:2px}
 
 .event-editbar{margin:8px 0 6px;gap:4px;justify-content:flex-start}
-.event-editbar .img-add-btn{background:#eaf2ff;color:#1b4f9c;border-color:#bfd6ff;font-weight:700;padding:0 9px}
+.event-editbar .img-add-btn{background:#eaf2ff;color:#1b4f9c;border-color:#bfd6ff;font-weight:700;padding:0 9px;gap:5px}
+.event-editbar .img-add-btn svg,.lib-q-tool-btn svg{width:14px;height:14px;flex-shrink:0}
+.lib-q-tool-btn{display:inline-flex;align-items:center;gap:5px;font-weight:700}
+.lib-q-tool-btn.img-add-btn{background:#eaf2ff;color:#1b4f9c;border-color:#bfd6ff}
+body.dark .lib-q-tool-btn.img-add-btn{background:#21345c;color:#a9cbff;border-color:#3a5691}
 body.dark .event-editbar .img-add-btn{background:#21345c;color:#a9cbff;border-color:#3a5691}
 .event-word-canvas{background:#eef2f8;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0}
 body.dark .event-word-canvas{background:#0f172a}

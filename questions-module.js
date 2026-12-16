@@ -431,8 +431,8 @@ function renderLessonDrawerHtml(lessonId, tab) {
                     '</button>';
                   }).join('') +
                   '<div class="lib-q-reply-tools">' +
-                    '<button type="button" class="chip img-add-btn" data-a="pickQReplyImg" data-id="' + esc(q.id + '::' + lessonId) + '" title="Thêm hình minh họa / chụp phác đồ">🖼 Thêm ảnh</button>' +
-                    '<button type="button" class="chip' + (draft?.linkFormOpen ? ' on' : '') + '" data-a="toggleQReplyLink" data-id="' + esc(q.id + '::' + lessonId) + '" title="Gắn link phác đồ / tài liệu">🔗 + Link phác đồ</button>' +
+                    '<button type="button" class="chip img-add-btn lib-q-tool-btn" data-a="pickQReplyImg" data-id="' + esc(q.id + '::' + lessonId) + '" title="Thêm hình minh họa / chụp phác đồ">' + ic('image') + '<span>Thêm ảnh</span></button>' +
+                    '<button type="button" class="chip lib-q-tool-btn' + (draft?.linkFormOpen ? ' on' : '') + '" data-a="toggleQReplyLink" data-id="' + esc(q.id + '::' + lessonId) + '" title="Gắn link phác đồ / tài liệu">' + ic('link') + '<span>Link phác đồ</span></button>' +
                     '<input hidden style="display:none" type="file" accept="image/*" multiple data-q-reply-file="' + esc(q.id) + '" data-q-lesson="' + esc(lessonId) + '">' +
                   '</div>' +
                 '</div>' +

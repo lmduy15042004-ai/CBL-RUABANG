@@ -1597,7 +1597,7 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
     '<textarea name="stem" id="modalQuizStem" rows="3" required placeholder="Nhập nội dung câu hỏi…">' + esc(q.stem || '') + '</textarea>' +
     '<div class="q-stem-img-mgr">' +
       '<div class="spread" style="margin-bottom:6px"><label style="margin:0">Hình minh họa đề bài (CT, X-quang, sơ đồ…)</label>' +
-      '<button type="button" class="chip" id="modalAddStemImgBtn">🖼 Thêm ảnh đề bài</button></div>' +
+      '<button type="button" class="chip img-add-btn lib-q-tool-btn" id="modalAddStemImgBtn">' + ic('image') + '<span>Thêm ảnh đề bài</span></button></div>' +
       '<div id="modalStemImgsList" class="q-stem-img-list"></div>' +
       '<input hidden style="display:none" type="file" id="modalStemImgInput" accept="image/*" multiple>' +
     '</div>' +
@@ -1618,10 +1618,10 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
     '</div>' +
     '<label>Giải thích chi tiết (hỗ trợ chèn ảnh &amp; dán Ctrl+V)</label>' +
     '<div class="editbar event-editbar">' +
-      Object.entries({ bold: 'Đậm', italic: 'Nghiêng', mark: 'Tô sáng', insertUnorderedList: 'Danh sách', image: '🖼 Thêm ảnh' })
-        .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn' : '') + '" data-qfmt="' + k + '">' + l + '</button>').join('') +
+      Object.entries({ bold: 'Đậm', italic: 'Nghiêng', mark: 'Tô sáng', insertUnorderedList: 'Danh sách', image: ic('image') + '<span>Thêm ảnh</span>' })
+        .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn lib-q-tool-btn' : '') + '" data-qfmt="' + k + '">' + l + '</button>').join('') +
     '</div>' +
-    '<div id="modalQuizExpl" class="study-editor" contenteditable="true" data-placeholder="Nhập giải thích, dán ảnh (Ctrl+V) hoặc bấm 🖼 Thêm ảnh…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
+    '<div id="modalQuizExpl" class="study-editor" contenteditable="true" data-placeholder="Nhập giải thích, dán ảnh (Ctrl+V) hoặc bấm Thêm ảnh…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
     '<input hidden style="display:none" type="file" id="modalQuizImg" accept="image/*" multiple>' +
     (!isNew && qz.questions.length > 1
       ? '<div class="q-edit-danger-row"><button type="button" class="link q-del-btn" id="modalDelQuestionBtn">🗑 Xóa câu hỏi này khỏi bộ đề</button></div>'
@@ -2183,12 +2183,12 @@ function renderQuizTakeScreen(qz) {
         '<div class="spread"><h3>📝 Chú thích &amp; Giải thích</h3>' + btn('Lưu giải thích & Đồng bộ', 'quizSaveExpl', '', 'primary') + '</div>' +
         refBanner +
         '<div class="editbar event-editbar" id="quizExplBar">' +
-          Object.entries({ bold: 'Đậm', italic: 'Nghiêng', mark: 'Tô sáng', insertUnorderedList: 'Danh sách', image: '🖼 Thêm ảnh' })
-            .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn' : '') + '" data-qefmt="' + k + '">' + l + '</button>').join('') +
+          Object.entries({ bold: 'Đậm', italic: 'Nghiêng', mark: 'Tô sáng', insertUnorderedList: 'Danh sách', image: ic('image') + '<span>Thêm ảnh</span>' })
+            .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn lib-q-tool-btn' : '') + '" data-qefmt="' + k + '">' + l + '</button>').join('') +
         '</div>' +
-        '<div id="quizExplEditor" class="study-editor" contenteditable="true" role="textbox" aria-label="Giải thích câu hỏi" data-placeholder="Viết giải thích cho câu này, bấm 🖼 Thêm ảnh hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
+        '<div id="quizExplEditor" class="study-editor" contenteditable="true" role="textbox" aria-label="Giải thích câu hỏi" data-placeholder="Viết giải thích cho câu này, bấm Thêm ảnh hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
         '<input hidden style="display:none" type="file" id="quizExplImg" accept="image/*" multiple>' +
-        '<small class="muted">Mẹo: Dán ảnh chụp màn hình bằng <b>Ctrl+V</b> hoặc bấm <b>🖼 Thêm ảnh</b> để đính kèm sơ đồ, bảng phân độ vào phần giải thích.</small>' +
+        '<small class="muted">Mẹo: Dán ảnh chụp màn hình bằng <b>Ctrl+V</b> hoặc bấm <b>Thêm ảnh</b> để đính kèm sơ đồ, bảng phân độ vào phần giải thích.</small>' +
       '</article>' +
     '</div>' +
   '</div>';
