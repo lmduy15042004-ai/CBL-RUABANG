@@ -627,7 +627,7 @@ body.dark .nb-del-note-btn,body.dark .danger-btn{color:#fda4af!important;border-
 
 /* === v1.9.6 Icon-only Action Buttons & Document Category Icon System === */
 .icon-only-btn{width:32px;height:32px;padding:0!important;display:inline-flex;align-items:center;justify-content:center;border-radius:9px!important;flex-shrink:0}
-.icon-only-btn .icon{width:16px;height:16px}
+.icon-only-btn .icon{width:16px;height:16px;pointer-events:none}
 .lib-mini-add.icon-only-btn{width:26px;height:26px;border-radius:999px!important}
 .lib-mini-add.icon-only-btn .icon{width:14px;height:14px}
 .lib-mini-add-ico{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;border:1px dashed rgba(28,89,201,.4);color:var(--primary);background:var(--surface)}

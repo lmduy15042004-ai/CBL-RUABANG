@@ -920,9 +920,10 @@ function openNotionNoteEditor(n = {}) {
     tid: n.tid || '',
     nids: Array.isArray(n.nids) ? [...new Set(n.nids.filter(Boolean))] : [],
     tags: n.tags || '',
-    blocks: (Array.isArray(n.blocks) && n.blocks.length)
-      ? JSON.parse(JSON.stringify(n.blocks.filter(b => b && b.type !== 'meta')))
-      : htmlToBlocks(n.body || ''),
+    blocks: (() => {
+      const contentBlocks = Array.isArray(n.blocks) ? n.blocks.filter(b => b && b.type !== 'meta') : [];
+      return contentBlocks.length ? JSON.parse(JSON.stringify(contentBlocks)) : htmlToBlocks(n.body || '');
+    })(),
     _linkEventId: n._linkEventId || ''
   };
 
