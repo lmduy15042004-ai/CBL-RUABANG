@@ -21,15 +21,40 @@ const CONF_META = {
   disputed: { id: 'disputed', label: 'Còn tranh cãi', icon: '⚡', cls: 'q-disputed' }
 };
 
+function _quizSig() {
+  const sq = (typeof S !== 'undefined' && Array.isArray(S.quizzes)) ? S.quizzes : [];
+  const sh = Array.isArray(sharedQuizzes) ? sharedQuizzes : [];
+  return sq.length + ':' + (sq[0]?.updatedAt || '') + '|' + sh.length + ':' + (sh[0]?.updatedAt || '');
+}
+let _quizzesCache = null;
+let _quizzesCacheKey = '';
+const pendingQuizTimers = new Map();
+const pendingQuizTargets = new Map();
+
+function invalidateQuizCache() {
+  _quizzesCache = null;
+  _quizzesCacheKey = '';
+}
+
 function allQuizzes() {
+  const sig = _quizSig();
+  if (_quizzesCache && _quizzesCacheKey === sig && !pendingQuizTargets.size) return _quizzesCache;
   const map = new Map();
   for (const q of (S.quizzes || [])) if (q?.id) map.set(q.id, q);
   for (const q of sharedQuizzes) if (q?.id) map.set(q.id, { ...q, shared: true });
-  return [...map.values()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  for (const [id, pq] of pendingQuizTargets.entries()) if (pq) map.set(id, pq);
+  const res = [...map.values()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  _quizzesCache = res;
+  _quizzesCacheKey = sig;
+  return res;
 }
 
 function quizById(id) {
-  return allQuizzes().find(q => q.id === id) || null;
+  if (!id) return null;
+  if (pendingQuizTargets.has(id)) return pendingQuizTargets.get(id);
+  const sh = sharedQuizzes.find(q => q?.id === id);
+  if (sh) return { ...sh, shared: true };
+  return (S.quizzes || []).find(q => q?.id === id) || null;
 }
 
 function quizNoteIds(qz) {
@@ -151,8 +176,18 @@ async function syncSharedQuizzes(silent = true) {
       }
       return;
     }
-    sharedQuizzes = (data || []).map(mapQuizRow);
-    if (page === 'review' || (page === 'lib' && activeNote)) render();
+    const prevActive = quizState.activeId ? sharedQuizzes.find(x => x?.id === quizState.activeId) : null;
+    const mapped = (data || []).map(mapQuizRow);
+    for (let i = 0; i < mapped.length; i++) {
+      const pendingLocal = pendingQuizTargets.get(mapped[i].id);
+      if (pendingLocal) mapped[i] = pendingLocal;
+    }
+    sharedQuizzes = mapped;
+    invalidateQuizCache();
+    const nextActive = quizState.activeId ? sharedQuizzes.find(x => x?.id === quizState.activeId) : null;
+    const isTypingExpl = document.activeElement?.id === 'quizExplEditor';
+    const sameActiveEcho = page === 'review' && quizState.mode === 'take' && prevActive && nextActive && prevActive.updatedAt === nextActive.updatedAt;
+    if ((page === 'review' && !isTypingExpl && !sameActiveEcho) || (page === 'lib' && activeNote)) render();
   } catch (err) {
     if (!silent) toast('Không thể đồng bộ bộ đề nhóm: ' + (err?.message || 'lỗi mạng'));
   }
@@ -175,13 +210,54 @@ function connectQuizStream() {
   } catch {}
 }
 
+function scheduleQuizSave(qz, delayMs = 450) {
+  if (!qz || !qz.id) return;
+  qz.updatedAt = new Date().toISOString();
+  pendingQuizTargets.set(qz.id, qz);
+  invalidateQuizCache();
+  if (pendingQuizTimers.has(qz.id)) clearTimeout(pendingQuizTimers.get(qz.id));
+  const timerId = setTimeout(() => {
+    pendingQuizTimers.delete(qz.id);
+    const target = pendingQuizTargets.get(qz.id) || qz;
+    saveQuizSet(target, true).catch(() => {});
+  }, delayMs);
+  pendingQuizTimers.set(qz.id, timerId);
+}
+
+function flushAllPendingQuizSaves() {
+  for (const [id, timerId] of pendingQuizTimers.entries()) {
+    clearTimeout(timerId);
+    pendingQuizTimers.delete(id);
+    const target = pendingQuizTargets.get(id);
+    if (target) saveQuizSet(target, true).catch(() => {});
+  }
+}
+
+if (typeof window !== 'undefined' && !window._cblQuizUnloadBound) {
+  window._cblQuizUnloadBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAllPendingQuizSaves();
+  });
+  window.addEventListener('beforeunload', flushAllPendingQuizSaves);
+}
+
 async function saveQuizSet(qz, silentToast = false) {
   if (!Array.isArray(S.quizzes)) S.quizzes = [];
-  if (typeof repairQuizExplanations === 'function') repairQuizExplanations(qz);
-  qz.updatedAt = new Date().toISOString();
+  if (pendingQuizTimers.has(qz.id)) {
+    clearTimeout(pendingQuizTimers.get(qz.id));
+    pendingQuizTimers.delete(qz.id);
+  }
+  if (typeof repairQuizExplanations === 'function' && !qz._explRepaired) {
+    repairQuizExplanations(qz);
+    qz._explRepaired = true;
+  }
+  const saveStamp = new Date().toISOString();
+  qz.updatedAt = saveStamp;
+  pendingQuizTargets.set(qz.id, qz);
   const localIdx = S.quizzes.findIndex(x => x.id === qz.id);
   if (localIdx >= 0) S.quizzes[localIdx] = structuredClone(qz);
   else S.quizzes.unshift(structuredClone(qz));
+  invalidateQuizCache();
   await persist();
 
   const client = getSbClient();
@@ -221,11 +297,15 @@ async function saveQuizSet(qz, silentToast = false) {
         const sIdx = sharedQuizzes.findIndex(x => x.id === qz.id);
         if (sIdx >= 0) sharedQuizzes[sIdx] = structuredClone(qz);
         else sharedQuizzes.unshift(structuredClone(qz));
+        if (pendingQuizTargets.get(qz.id)?.updatedAt === saveStamp) pendingQuizTargets.delete(qz.id);
+        invalidateQuizCache();
         if (!silentToast) toast('Đã lưu & đồng bộ lên nhóm!');
         return;
       }
     } catch {}
   }
+  if (pendingQuizTargets.get(qz.id)?.updatedAt === saveStamp) pendingQuizTargets.delete(qz.id);
+  invalidateQuizCache();
   if (!silentToast) toast('Đã lưu bộ đề ôn tập');
 }
 
@@ -2347,9 +2427,15 @@ async function handleQuizAction(a, id) {
   const qz = quizById(quizState.activeId);
   const flushCurrentExpl = () => {
     const ed = $('#quizExplEditor');
-    if (qz && qz.questions?.[quizState.qIdx] && ed) {
-      qz.questions[quizState.qIdx].explanationHtml = clean(ed.innerHTML);
+    const curQ = qz?.questions?.[quizState.qIdx];
+    if (curQ && ed) {
+      const nextHtml = clean(ed.innerHTML);
+      if (nextHtml !== (curQ.explanationHtml || '')) {
+        curQ.explanationHtml = nextHtml;
+        return true;
+      }
     }
+    return false;
   };
 
   switch (a) {
@@ -2405,12 +2491,15 @@ async function handleQuizAction(a, id) {
     case 'quizEditLinks':
       openEditQuizLinksModal(id || quizState.activeId);
       return true;
-    case 'quizBack':
-      flushCurrentExpl();
-      if (qz) await saveQuizSet(qz, true);
+    case 'quizBack': {
+      const dirty = flushCurrentExpl();
       quizState.mode = 'list';
       render();
+      if (qz && (dirty || pendingQuizTimers.has(qz.id) || pendingQuizTargets.has(qz.id))) {
+        saveQuizSet(qz, true).catch(() => {});
+      }
       return true;
+    }
     case 'quizOpen':
       quizState.activeId = id;
       quizState.mode = 'take';
@@ -2427,41 +2516,52 @@ async function handleQuizAction(a, id) {
     case 'quizDelete':
       await deleteQuizSet(id);
       return true;
-    case 'quizJump':
-      flushCurrentExpl();
-      if (qz) await saveQuizSet(qz, true);
+    case 'quizJump': {
+      const dirty = flushCurrentExpl();
       quizState.qIdx = Number(id) || 0;
       render();
+      if (dirty && qz) scheduleQuizSave(qz);
       return true;
-    case 'quizPrev':
-      flushCurrentExpl();
-      if (qz) await saveQuizSet(qz, true);
+    }
+    case 'quizPrev': {
+      const dirty = flushCurrentExpl();
       if (quizState.qIdx > 0) quizState.qIdx--;
       render();
+      if (dirty && qz) scheduleQuizSave(qz);
       return true;
-    case 'quizNext':
-      flushCurrentExpl();
-      if (qz) await saveQuizSet(qz, true);
+    }
+    case 'quizNext': {
+      const dirty = flushCurrentExpl();
       if (qz && quizState.qIdx < qz.questions.length - 1) quizState.qIdx++;
       render();
+      if (dirty && qz) scheduleQuizSave(qz);
       return true;
-    case 'quizSelectOpt':
+    }
+    case 'quizSelectOpt': {
       if (!qz) return true;
       flushCurrentExpl();
-      qz.questions[quizState.qIdx].selected = id;
-      qz.questions[quizState.qIdx].updatedBy = getMemberName();
-      if (!qz.questions[quizState.qIdx].confidence) qz.questions[quizState.qIdx].confidence = 'sure';
-      await saveQuizSet(qz, true);
+      const curQ = qz.questions[quizState.qIdx];
+      if (curQ) {
+        curQ.selected = id;
+        curQ.updatedBy = getMemberName();
+        if (!curQ.confidence) curQ.confidence = 'sure';
+      }
+      scheduleQuizSave(qz);
       render();
       return true;
-    case 'quizSetConf':
+    }
+    case 'quizSetConf': {
       if (!qz) return true;
       flushCurrentExpl();
-      qz.questions[quizState.qIdx].confidence = qz.questions[quizState.qIdx].confidence === id ? '' : id;
-      qz.questions[quizState.qIdx].updatedBy = getMemberName();
-      await saveQuizSet(qz, true);
+      const curQ = qz.questions[quizState.qIdx];
+      if (curQ) {
+        curQ.confidence = curQ.confidence === id ? '' : id;
+        curQ.updatedBy = getMemberName();
+      }
+      scheduleQuizSave(qz);
       render();
       return true;
+    }
     case 'quizToggleRef':
       flushCurrentExpl();
       quizState.showRef = !quizState.showRef;
@@ -2496,11 +2596,11 @@ async function handleQuizAction(a, id) {
       qz.completed = true;
       qz.completedAt = new Date().toISOString();
       qz.completedBy = getMemberName();
-      await saveQuizSet(qz, true);
       quizState.mode = 'result';
       quizState.resFilter = 'all';
       render();
       toast('Đã lưu kết quả ôn tập & liên kết với Thư viện!');
+      await saveQuizSet(qz, true);
       return true;
     case 'quizResFilter':
       quizState.resFilter = id;
