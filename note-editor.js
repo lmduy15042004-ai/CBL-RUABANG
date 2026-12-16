@@ -1112,10 +1112,15 @@ function openNotionNoteEditor(n = {}) {
       '</div>' +
       '<input hidden style="display:none" type="file" id="nbImgPicker" accept="image/*" multiple>' +
       '<input hidden style="display:none" type="file" id="nbDocxPicker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">' +
-      '<div class="nb-dlg-resizer" id="nbDlgResizer" title="Kéo thả góc này để chỉnh kích thước cửa sổ bài soạn"></div>' +
     '</div>'
   );
   dlg.classList.add('fullscreen-dialog');
+  dlg.querySelector('#nbDlgResizer')?.remove();
+  const dlgResizer = document.createElement('div');
+  dlgResizer.className = 'nb-dlg-resizer';
+  dlgResizer.id = 'nbDlgResizer';
+  dlgResizer.title = 'Kéo thả góc dưới bên phải để chỉnh kích thước cửa sổ';
+  dlg.appendChild(dlgResizer);
 
   const syncPill = dlg.querySelector('#nbSyncPill');
   const sidebarEl = dlg.querySelector('#nbSidebar');
@@ -2484,21 +2489,23 @@ function openNotionNoteEditor(n = {}) {
     });
   }
 
-  const dlgResizer = dlg.querySelector('#nbDlgResizer');
   if (dlgResizer) {
     dlgResizer.addEventListener('pointerdown', ev => {
       if (ev.button !== 0 && ev.pointerType === 'mouse') return;
       ev.preventDefault();
+      dlgResizer.classList.add('dragging');
+      try { dlgResizer.setPointerCapture(ev.pointerId); } catch {}
       const startX = ev.clientX, startY = ev.clientY;
       const rect = dlg.getBoundingClientRect();
       const startW = rect.width, startH = rect.height;
       dlg.classList.remove('nb-dlg-full');
       const onMove = mv => {
-        const nextW = Math.max(680, Math.min(window.innerWidth - 16, Math.round(startW + (mv.clientX - startX) * 2)));
-        const nextH = Math.max(460, Math.min(window.innerHeight - 16, Math.round(startH + (mv.clientY - startY) * 2)));
+        const nextW = Math.max(640, Math.min(window.innerWidth - 16, Math.round(startW + (mv.clientX - startX) * 2)));
+        const nextH = Math.max(420, Math.min(window.innerHeight - 16, Math.round(startH + (mv.clientY - startY) * 2)));
         applyDlgSizeMode('custom', nextW, nextH);
       };
       const onUp = () => {
+        dlgResizer.classList.remove('dragging');
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
       };
