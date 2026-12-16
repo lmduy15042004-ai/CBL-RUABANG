@@ -1559,7 +1559,7 @@ function openNotionNoteEditor(n = {}) {
         '</label>' +
         '<label>Tags<input type="text" id="nbTagsInp" value="' + esc(state.tags) + '" placeholder="vd: Cá, Bi, LMD, Đề cương BSNT"></label>' +
         '<div class="filters" id="nbQuickAuthorTags" style="margin:6px 0 0;gap:4px">' +
-          ['Cá', 'Bi', 'LMD'].map(nm => {
+          ['Cá', 'Bi', 'LMD', 'Bài soạn tại buổi học'].map(nm => {
             const on = typeof hasTagInList === 'function' && hasTagInList(state.tags, nm);
             return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-nb-qtag="' + esc(nm) + '" style="padding:3px 8px;font-size:11.5px">+ ' + esc(nm) + '</button>';
           }).join('') +
@@ -1591,6 +1591,9 @@ function openNotionNoteEditor(n = {}) {
             state.name = state.name.replace(/ · (Cá|Bi|LMD)$/, ' · Bài soạn tại buổi học');
             const nameInp = modalEl.querySelector('.nb-title-inp');
             if (nameInp) nameInp.value = state.name;
+          }
+          if (typeof hasTagInList === 'function' && typeof toggleTagInList === 'function' && !hasTagInList(state.tags, 'Bài soạn tại buổi học')) {
+            state.tags = toggleTagInList(state.tags, 'Bài soạn tại buổi học');
           }
         } else {
           const baseId = 'pnote::' + linkedLessonId + '::' + nextIco;
