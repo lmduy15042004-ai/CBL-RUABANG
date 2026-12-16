@@ -280,7 +280,7 @@ function renderLessonDrawerHtml(lessonId, tab) {
     '</div>';
   }
 
-  if (tab === 'personal') {
+  if (tab === 'personal' || tab === 'session') {
     const personalIds = new Set(
       (typeof personalNotesForLesson === 'function' ? personalNotesForLesson(lessonId) : []).map(x => x.note.id)
     );
@@ -337,33 +337,40 @@ function renderLessonDrawerHtml(lessonId, tab) {
         listHtml +
       '</div>';
     }).join('');
-    return '<div class="lib-drawer-inner"><div class="lib-drawer-col">' + extraHtml + slots + '</div></div>';
-  }
 
-  if (tab === 'session') {
     const sn = typeof sessionNoteForLesson === 'function' ? sessionNoteForLesson(lessonId) : null;
-    const has = sn && hasWrittenNote(sn);
-    if (has) {
-      const preview = String(sn.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
-      return '<div class="lib-drawer-inner">' +
+    const hasSn = Boolean(sn && hasWrittenNote(sn));
+    let sessionSlotHtml = '';
+    if (hasSn) {
+      const preview = String(sn.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const convBtns = PERSONAL_ICONS.map(ico =>
+        '<button type="button" class="chip pi-conv-btn ' + ico.cls + '" data-a="convertSessionToPersonal" data-id="' + esc(sn.id + '||' + lessonId + '||' + ico.id) + '" title="Chuyển thành bài soạn cá nhân của ' + esc(ico.label) + '">' +
+          personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
+        '</button>'
+      ).join('');
+      sessionSlotHtml = '<div class="lib-pi-slot lib-session-slot">' +
         '<div class="lib-drawer-row">' +
-          '<b>📝 Bài soạn tại buổi học</b>' +
+          '<span class="pi-chip pi-session-badge">📝 Tại buổi học</span>' +
           '<small class="muted">' + (sn.updatedBy ? esc(sn.updatedBy) + ' · ' : '') + fmt(sn.updated) + '</small>' +
-          '<div class="row" style="margin-left:auto;gap:6px">' +
+          '<div class="row" style="margin-left:auto;gap:4px">' +
             '<button type="button" class="chip" data-a="note" data-id="' + esc(sn.id) + '">👁 Xem bài</button>' +
             '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(sn.id) + '" title="Chỉnh sửa bài soạn tại buổi học">' + ic('edit') + '</button>' +
             '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(sn.id) + '" title="Xóa bài soạn tại buổi học">' + ic('trash') + '</button>' +
           '</div>' +
         '</div>' +
-        (preview ? '<p class="muted" style="margin:6px 0 0;font-size:12.5px">' + esc(preview) + (preview.length >= 180 ? '…' : '') + '</p>' : '') +
+        (preview ? '<p class="muted lib-session-preview">' + esc(preview) + (preview.length >= 160 ? '…' : '') + '</p>' : '') +
+        '<div class="lib-session-convert">' +
+          '<small class="muted">Chuyển thành bài cá nhân:</small>' +
+          convBtns +
+        '</div>' +
       '</div>';
+    } else {
+      sessionSlotHtml = '<button type="button" class="chip pi-add-pill" data-a="openSessionNote" data-id="' + esc(lessonId) + '">' +
+        '<span>📝 + Viết bài (Tại buổi học)</span>' +
+      '</button>';
     }
-    return '<div class="lib-drawer-inner">' +
-      '<div class="lib-drawer-row">' +
-        '<span class="muted">Chưa có bài soạn tại buổi học cho bài này.</span>' +
-        '<button type="button" class="primary" style="margin-left:auto" data-a="openSessionNote" data-id="' + esc(lessonId) + '">📝 Viết bài soạn tại buổi học</button>' +
-      '</div>' +
-    '</div>';
+
+    return '<div class="lib-drawer-inner"><div class="lib-drawer-col">' + extraHtml + slots + sessionSlotHtml + '</div></div>';
   }
 
   if (tab === 'quizzes') {
@@ -489,6 +496,7 @@ function toggleLessonBar(lessonId) {
 }
 
 function toggleLessonDrawer(lessonId, tab) {
+  if (tab === 'session') tab = 'personal';
   const cur = openLessonDrawers.get(lessonId) || '';
   if (cur === tab) {
     openLessonDrawers.delete(lessonId);

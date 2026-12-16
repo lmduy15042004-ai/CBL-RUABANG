@@ -909,8 +909,12 @@ function importLocalWordToNewNotionNote() {
 function openNotionNoteEditor(n = {}) {
   if (!needSub()) return;
   const pInfo = typeof parsePersonalNoteId === 'function' ? parsePersonalNoteId(n.id) : null;
+  const sLessonId = typeof parseSessionNoteId === 'function' ? parseSessionNoteId(n.id) : '';
   let personalLessonId = n._personalLessonId || pInfo?.lessonId || '';
-  let personalIconId = n._authorIcon || pInfo?.iconId || (personalLessonId ? 'doraemon' : '');
+  let sessionLessonId = sLessonId || '';
+  const linkedLessonId = personalLessonId || sessionLessonId;
+  let personalIconId = n._authorIcon || pInfo?.iconId || (personalLessonId ? 'doraemon' : (sessionLessonId ? 'session' : ''));
+  const pendingDeletedCloudIds = new Set();
   const isNew = !n.id;
   const noteId = n.id || (personalLessonId ? ('pnote::' + personalLessonId + '::' + personalIconId) : uid());
   let state = {
@@ -1380,6 +1384,12 @@ function openNotionNoteEditor(n = {}) {
     const noteObj = persistStateToMemory();
     await persist();
     if (forceCloud && getSbClient() && currentUser) {
+      if (pendingDeletedCloudIds.size) {
+        for (const oldId of [...pendingDeletedCloudIds]) {
+          try { await getSbClient().from('shared_notes').delete().eq('id', oldId); } catch {}
+        }
+        pendingDeletedCloudIds.clear();
+      }
       const ok = await pushNoteToCloud(noteObj, true);
       if (ok) {
         const hm = new Date().toTimeString().slice(0, 5);
@@ -1497,15 +1507,18 @@ function openNotionNoteEditor(n = {}) {
     const tidOptsHtml = buildTopicOptsHtml(state.sid, topicSearchQuery);
     const pct = st.todos ? Math.round(st.todosDone * 100 / st.todos) : 0;
 
-    const pPickerHtml = (personalLessonId && typeof PERSONAL_ICONS !== 'undefined')
+    const pPickerHtml = (linkedLessonId && typeof PERSONAL_ICONS !== 'undefined')
       ? '<div class="nb-side-sec">' +
-          '<h4>Tác giả bài soạn cá nhân</h4>' +
+          '<h4>Loại bài soạn (4 loại)</h4>' +
           '<div class="nb-pi-picker">' +
             PERSONAL_ICONS.map(ico =>
               '<button type="button" class="nb-pi-opt ' + ico.cls + (personalIconId === ico.id ? ' on' : '') + '" data-nb-pi="' + ico.id + '" title="' + esc(ico.title) + '">' +
                 personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
               '</button>'
             ).join('') +
+            '<button type="button" class="nb-pi-opt pi-session' + (personalIconId === 'session' ? ' on' : '') + '" data-nb-pi="session" title="Bài soạn tại buổi học">' +
+              '<span style="font-size:16px;line-height:1">📝</span><span>Buổi học</span>' +
+            '</button>' +
           '</div>' +
         '</div>'
       : '';
@@ -1557,10 +1570,48 @@ function openNotionNoteEditor(n = {}) {
       b.onclick = () => {
         const nextIco = b.dataset.nbPi;
         if (!nextIco || nextIco === personalIconId) return;
-        const targetId = 'pnote::' + personalLessonId + '::' + nextIco;
-        const existingTarget = S.notes.find(x => x.id === targetId);
-        if (existingTarget && hasWrittenNote(existingTarget) && existingTarget !== S.notes.find(x => x.id === state.id)) {
-          if (!confirm('Đã có bài soạn cá nhân của ' + personalIconMeta(nextIco).label + ' cho bài này. Ghi đè bằng nội dung hiện tại?')) return;
+        const oldId = state.id;
+        const curNote = S.notes.find(x => x.id === oldId);
+        let targetId = '';
+        if (nextIco === 'session') {
+          targetId = 'snote::' + linkedLessonId;
+          const existingTarget = S.notes.find(x => x.id === targetId && x !== curNote);
+          if (existingTarget && hasWrittenNote(existingTarget)) {
+            if (!confirm('Đã có bài soạn tại buổi học cho bài này. Ghi đè bằng nội dung hiện tại?')) return;
+          }
+          if (existingTarget) S.notes = S.notes.filter(x => x !== existingTarget);
+          personalLessonId = '';
+          sessionLessonId = linkedLessonId;
+          if (String(state.name || '').match(/ · (Cá|Bi|LMD)$/)) {
+            state.name = state.name.replace(/ · (Cá|Bi|LMD)$/, ' · Bài soạn tại buổi học');
+            const nameInp = modalEl.querySelector('.nb-title-inp');
+            if (nameInp) nameInp.value = state.name;
+          }
+        } else {
+          const baseId = 'pnote::' + linkedLessonId + '::' + nextIco;
+          const existingTarget = S.notes.find(x => x.id === baseId && x !== curNote);
+          if (existingTarget && hasWrittenNote(existingTarget)) {
+            if (!confirm('Đã có bài soạn cá nhân của ' + personalIconMeta(nextIco).label + ' cho bài này. Bấm OK để tạo thành bài mới (giữ nguyên bài cũ), hoặc Hủy?')) return;
+            targetId = baseId + '::' + Math.random().toString(36).slice(2, 7);
+          } else {
+            if (existingTarget) S.notes = S.notes.filter(x => x !== existingTarget);
+            targetId = baseId;
+          }
+          personalLessonId = linkedLessonId;
+          sessionLessonId = '';
+          if (String(state.name || '').endsWith(' · Bài soạn tại buổi học')) {
+            state.name = state.name.replace(/ · Bài soạn tại buổi học$/, ' · ' + personalIconMeta(nextIco).label);
+            const nameInp = modalEl.querySelector('.nb-title-inp');
+            if (nameInp) nameInp.value = state.name;
+          }
+          if (typeof hasTagInList === 'function' && typeof toggleTagInList === 'function' && !hasTagInList(state.tags, personalIconMeta(nextIco).label)) {
+            state.tags = toggleTagInList(state.tags, personalIconMeta(nextIco).label);
+          }
+        }
+        if (curNote && oldId !== targetId) {
+          curNote.id = targetId;
+          pendingDeletedCloudIds.add(oldId);
+          if (typeof activeNote !== 'undefined' && activeNote === oldId) activeNote = targetId;
         }
         personalIconId = nextIco;
         state.id = targetId;

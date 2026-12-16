@@ -683,10 +683,16 @@ body.dark .pi-chip.pi-seiryu{color:#5eead4}
 .pi-mini-edit .icon{width:12px;height:12px}
 .pi-mini-edit:hover{color:var(--primary);border-color:var(--primary)}
 .pi-add-pill{gap:5px}
-.nb-pi-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.nb-pi-picker{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
 .nb-pi-opt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 4px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);font-size:11.5px;font-weight:700;color:var(--muted);cursor:pointer}
 .nb-pi-opt.on{border-color:var(--blue);background:#e8f0fe;color:var(--blue)}
 body.dark .nb-pi-opt.on{background:#1c315e;color:#93c5fd}
+.lib-session-slot{padding-top:6px;border-top:1px dashed var(--line)}
+.pi-session-badge{background:rgba(100,116,139,.12);color:var(--text)}
+.lib-session-preview{margin:0;font-size:12.5px;line-height:1.45}
+.lib-session-convert{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pi-conv-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px!important;font-size:12px!important}
+.pi-conv-btn .pi-ico{width:14px;height:14px}
 .qz-multi-picker{border:1px solid var(--line);border-radius:11px;padding:8px 10px;background:var(--pale);margin-top:4px}
 .qz-sel-chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;min-height:22px;align-items:center}
 .qz-sel-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:#e3eeff;color:#1b4ab8;font-size:12px;font-weight:700}
