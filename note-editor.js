@@ -830,31 +830,38 @@ function importLocalWordToNewNotionNote() {
   const presets = [
     { name: 'Cá', icon: 'koi' },
     { name: 'Bi', icon: 'doraemon' },
-    { name: 'LMD', icon: 'seiryu' }
+    { name: 'LMD', icon: 'seiryu' },
+    { name: 'Bài soạn tại buổi học', icon: '' }
   ];
   const presetHtml = presets.map(p => {
     const on = (typeof normalize === 'function' ? normalize(defAuthor) === normalize(p.name) : defAuthor === p.name);
-    const ico = typeof personalIconSvg === 'function' ? personalIconSvg(p.icon) : '';
+    const ico = p.icon && typeof personalIconSvg === 'function' ? personalIconSvg(p.icon) : '📝';
     return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-word-author="' + esc(p.name) + '">' + ico + ' ' + esc(p.name) + '</button>';
   }).join('');
 
   form('Tạo bài soạn từ tệp Word (.docx)',
     '<label>Chọn tệp Word (.docx)<input type="file" name="docxFile" required accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>' +
-    '<div style="margin:8px 0 4px"><small class="muted" style="display:block;margin-bottom:6px">Chọn nhanh người soạn (tự gắn vào Tag):</small>' +
+    '<div style="margin:8px 0 4px"><small class="muted" style="display:block;margin-bottom:6px">Chọn nhanh loại bài / người soạn (tự gắn vào Tag):</small>' +
       '<div class="filters" id="wordAuthorPresets" style="margin:0">' + presetHtml + '</div>' +
     '</div>' +
-    field('Tên người soạn (Tag)', 'authorTag', defAuthor, 'text', true) +
-    field('Tag bổ sung (tùy chọn, cách nhau dấu phẩy)', 'extraTags', '', 'text', false),
+    field('Loại bài / Tên người soạn (Tag)', 'authorTag', defAuthor, 'text', true) +
+    field('Tag bổ sung (tùy chọn, vd: #SAN-77, Bài 77)', 'extraTags', '', 'text', false),
     async (v, f) => {
       const file = f.elements.docxFile?.files?.[0];
       if (!file) throw new Error('Vui lòng chọn tệp .docx');
-      const authorName = String(v.authorTag || '').trim() || getMemberName();
+      const authorTagVal = String(v.authorTag || '').trim() || getMemberName();
+      const authorName = (typeof normalize === 'function' && normalize(authorTagVal) === 'bai soan tai buoi hoc') ? getMemberName() : authorTagVal;
       toast('Đang đọc và tách cấu trúc tệp Word…');
       const ab = await file.arrayBuffer();
       const blocks = await parseDocxToNotionBlocks(ab);
       const bodyHtml = blocksToHtml(blocks);
       const cleanTitle = file.name.replace(/\.docx$/i, '').normalize('NFC');
-      const matched = typeof autoMatchLessonForFile === 'function' ? autoMatchLessonForFile(file.name, S.subjects[0]?.id || '') : { sid: S.subjects[0]?.id || '', tid: '', nid: '' };
+      const tagHit = typeof resolveLessonFromTagsOrName === 'function'
+        ? resolveLessonFromTagsOrName(mergeNoteTags(authorTagVal, v.extraTags), '', S.subjects[0]?.id || '')
+        : null;
+      const matched = tagHit
+        ? { sid: tagHit.sid, tid: tagHit.tid || '', nid: tagHit.id }
+        : (typeof autoMatchLessonForFile === 'function' ? autoMatchLessonForFile(file.name, S.subjects[0]?.id || '') : { sid: S.subjects[0]?.id || '', tid: '', nid: '' });
       const matchedLesson = matched.nid && typeof note === 'function' ? note(matched.nid) : null;
       const newNote = {
         id: uid(),
@@ -862,7 +869,7 @@ function importLocalWordToNewNotionNote() {
         tid: matchedLesson ? (matchedLesson.tid || '') : (matched.tid || ''),
         nids: matched.nid ? [matched.nid] : [],
         name: cleanTitle,
-        tags: mergeNoteTags('Nhập từ Word', authorName, v.extraTags),
+        tags: mergeNoteTags('Nhập từ Word', authorTagVal, v.extraTags),
         body: bodyHtml,
         blocks,
         created: today(),
@@ -1665,11 +1672,37 @@ function openNotionNoteEditor(n = {}) {
     };
     const tagsInpEl = sidebarEl.querySelector('#nbTagsInp');
     const qTagsEl = sidebarEl.querySelector('#nbQuickAuthorTags');
+    let renderMultiPickerRef = null;
+    const syncLessonLinkFromTags = (allowNameFallback = false) => {
+      if (state.syllabusKey || typeof resolveLessonFromTagsOrName !== 'function') return;
+      const hit = resolveLessonFromTagsOrName(state.tags, allowNameFallback && (!state.nids || !state.nids.length) ? state.name : '', state.sid);
+      if (!hit || hit.id === state.id) return;
+      const cur = new Set(state.nids || []);
+      let changed = false;
+      if (!cur.has(hit.id)) {
+        cur.add(hit.id);
+        state.nids = [...cur];
+        changed = true;
+      }
+      if (hit.sid && state.sid !== hit.sid && state.nids.length <= 1) {
+        state.sid = hit.sid;
+        const sidSel = sidebarEl.querySelector('#nbSidSel');
+        if (sidSel) sidSel.value = hit.sid;
+        changed = true;
+      }
+      if (hit.tid && state.tid !== hit.tid && state.nids.length <= 1) {
+        state.tid = hit.tid;
+        if (typeof fillTopics === 'function') fillTopics(hit.tid);
+        changed = true;
+      }
+      if (changed && typeof renderMultiPickerRef === 'function') renderMultiPickerRef();
+    };
     tagsInpEl.oninput = e => {
       state.tags = e.target.value;
       qTagsEl?.querySelectorAll('[data-nb-qtag]').forEach(b => {
         b.classList.toggle('on', typeof hasTagInList === 'function' && hasTagInList(state.tags, b.dataset.nbQtag));
       });
+      syncLessonLinkFromTags(false);
       scheduleAutoSave();
     };
     qTagsEl?.addEventListener('click', ev => {
@@ -1678,6 +1711,7 @@ function openNotionNoteEditor(n = {}) {
       state.tags = toggleTagInList(state.tags, b.dataset.nbQtag);
       tagsInpEl.value = state.tags;
       qTagsEl.querySelectorAll('[data-nb-qtag]').forEach(x => x.classList.toggle('on', hasTagInList(state.tags, x.dataset.nbQtag)));
+      syncLessonLinkFromTags(true);
       scheduleAutoSave();
     });
     const multiHost = sidebarEl.querySelector('#nbMultiLessonsHost');
@@ -1738,6 +1772,7 @@ function openNotionNoteEditor(n = {}) {
           };
         });
       };
+      renderMultiPickerRef = renderMultiPicker;
       renderMultiPicker();
     }
     sidebarEl.querySelectorAll('[data-jump-idx]').forEach(btnEl => {

@@ -338,32 +338,37 @@ function renderLessonDrawerHtml(lessonId, tab) {
       '</div>';
     }).join('');
 
-    const sn = typeof sessionNoteForLesson === 'function' ? sessionNoteForLesson(lessonId) : null;
-    const hasSn = Boolean(sn && hasWrittenNote(sn));
+    const snList = (typeof sessionNotesForLesson === 'function'
+      ? sessionNotesForLesson(lessonId)
+      : (typeof sessionNoteForLesson === 'function' && sessionNoteForLesson(lessonId) ? [sessionNoteForLesson(lessonId)] : [])
+    ).filter(x => x && hasWrittenNote(x));
     let sessionSlotHtml = '';
-    if (hasSn) {
-      const preview = String(sn.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
-      const convBtns = PERSONAL_ICONS.map(ico =>
-        '<button type="button" class="chip pi-conv-btn ' + ico.cls + '" data-a="convertSessionToPersonal" data-id="' + esc(sn.id + '||' + lessonId + '||' + ico.id) + '" title="Chuyển thành bài soạn cá nhân của ' + esc(ico.label) + '">' +
-          personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
-        '</button>'
-      ).join('');
-      sessionSlotHtml = '<div class="lib-pi-slot lib-session-slot">' +
-        '<div class="lib-drawer-row">' +
-          '<span class="pi-chip pi-session-badge">📝 Tại buổi học</span>' +
-          '<small class="muted">' + (sn.updatedBy ? esc(sn.updatedBy) + ' · ' : '') + fmt(sn.updated) + '</small>' +
-          '<div class="row" style="margin-left:auto;gap:4px">' +
-            '<button type="button" class="chip" data-a="note" data-id="' + esc(sn.id) + '">👁 Xem bài</button>' +
-            '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(sn.id) + '" title="Chỉnh sửa bài soạn tại buổi học">' + ic('edit') + '</button>' +
-            '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(sn.id) + '" title="Xóa bài soạn tại buổi học">' + ic('trash') + '</button>' +
+    if (snList.length) {
+      sessionSlotHtml = snList.map(sn => {
+        const preview = String(sn.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        const convBtns = PERSONAL_ICONS.map(ico =>
+          '<button type="button" class="chip pi-conv-btn ' + ico.cls + '" data-a="convertSessionToPersonal" data-id="' + esc(sn.id + '||' + lessonId + '||' + ico.id) + '" title="Chuyển thành bài soạn cá nhân của ' + esc(ico.label) + '">' +
+            personalIconSvg(ico.id) + '<span>' + esc(ico.label) + '</span>' +
+          '</button>'
+        ).join('');
+        return '<div class="lib-pi-slot lib-session-slot">' +
+          '<div class="lib-drawer-row">' +
+            '<span class="pi-chip pi-session-badge">📝 Tại buổi học</span>' +
+            (sn.name && !String(sn.name).startsWith('Bài soạn buổi học ·') ? '<strong style="font-size:12.5px">' + esc(sn.name) + '</strong>' : '') +
+            '<small class="muted">' + (sn.updatedBy ? esc(sn.updatedBy) + ' · ' : '') + fmt(sn.updated) + '</small>' +
+            '<div class="row" style="margin-left:auto;gap:4px">' +
+              '<button type="button" class="chip" data-a="note" data-id="' + esc(sn.id) + '">👁 Xem bài</button>' +
+              '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(sn.id) + '" title="Chỉnh sửa bài soạn tại buổi học">' + ic('edit') + '</button>' +
+              '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(sn.id) + '" title="Xóa bài soạn tại buổi học">' + ic('trash') + '</button>' +
+            '</div>' +
           '</div>' +
-        '</div>' +
-        (preview ? '<p class="muted lib-session-preview">' + esc(preview) + (preview.length >= 160 ? '…' : '') + '</p>' : '') +
-        '<div class="lib-session-convert">' +
-          '<small class="muted">Chuyển thành bài cá nhân:</small>' +
-          convBtns +
-        '</div>' +
-      '</div>';
+          (preview ? '<p class="muted lib-session-preview">' + esc(preview) + (preview.length >= 160 ? '…' : '') + '</p>' : '') +
+          '<div class="lib-session-convert">' +
+            '<small class="muted">Chuyển thành bài cá nhân:</small>' +
+            convBtns +
+          '</div>' +
+        '</div>';
+      }).join('');
     } else {
       sessionSlotHtml = '<button type="button" class="chip pi-add-pill" data-a="openSessionNote" data-id="' + esc(lessonId) + '">' +
         '<span>📝 + Viết bài (Tại buổi học)</span>' +
