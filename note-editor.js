@@ -2362,9 +2362,16 @@ function openNotionNoteEditor(n = {}) {
       floatTurnInto.value = curBlk.type;
     }
     floatBar.hidden = false;
+    const baseRect = (floatBar.offsetParent || dlg).getBoundingClientRect();
     const barW = floatBar.offsetWidth || 340;
-    const topPos = Math.max(54, rect.top - dlgRect.top - 48);
-    const leftPos = Math.max(12, Math.min(dlgRect.width - barW - 12, rect.left - dlgRect.left + rect.width / 2 - barW / 2));
+    const barH = floatBar.offsetHeight || 42;
+    const minTop = canvasWrap ? (canvasWrap.getBoundingClientRect().top - baseRect.top + 8) : 54;
+    let topPos = rect.top - baseRect.top - barH - 10;
+    if (topPos < minTop) {
+      const belowPos = rect.bottom - baseRect.top + 10;
+      topPos = (belowPos + barH <= baseRect.height - 8) ? belowPos : Math.max(8, minTop);
+    }
+    const leftPos = Math.max(12, Math.min(baseRect.width - barW - 12, rect.left - baseRect.left + rect.width / 2 - barW / 2));
     floatBar.style.top = topPos + 'px';
     floatBar.style.left = leftPos + 'px';
   }
