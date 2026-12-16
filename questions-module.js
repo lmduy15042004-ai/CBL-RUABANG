@@ -493,37 +493,57 @@ function renderLessonDrawerHtml(lessonId, tab) {
       const list = typeof personalNotesForLessonByIcon === 'function'
         ? personalNotesForLessonByIcon(lessonId, ico.id)
         : (() => { const p = personalNoteFor(lessonId, ico.id); return p && hasWrittenNote(p) ? [p] : []; })();
-      if (!list.length) {
+      const fileList = typeof personalFilesForLessonByIcon === 'function'
+        ? personalFilesForLessonByIcon(lessonId, ico.id)
+        : [];
+      const totalCount = list.length + fileList.length;
+      if (!totalCount) {
         return '<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="' + esc(lessonId + '::' + ico.id) + '">' +
           personalIconSvg(ico.id) + '<span>+ Viết bài (' + esc(ico.label) + ')</span>' +
         '</button>';
       }
       const popKey = lessonId + '::' + ico.id;
       const isPopOpen = openPersonalPopdowns.has(popKey);
+      const latestDate = list[0]?.updated || fileList[0]?.updated || today();
       const listHtml = isPopOpen
-        ? '<div class="lib-pi-popdown">' + list.map(pn =>
-            '<div class="lib-pi-poprow">' +
-              '<button type="button" class="lib-pi-poplink" data-a="note" data-id="' + esc(pn.id) + '" title="' + esc(pn.name) + '">' +
-                '<span>📄 ' + esc(pn.name) + '</span>' +
-                '<small class="muted">' + (pn.updatedBy ? esc(pn.updatedBy) + ' · ' : '') + fmt(pn.updated) + '</small>' +
-              '</button>' +
-              '<div class="row" style="gap:4px;flex-shrink:0">' +
-                '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(pn.id) + '" title="Sửa bài">' + ic('edit') + '</button>' +
-                '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(pn.id) + '" title="Xóa bài">' + ic('trash') + '</button>' +
-              '</div>' +
-            '</div>'
-          ).join('') + '</div>'
+        ? '<div class="lib-pi-popdown">' +
+            list.map(pn =>
+              '<div class="lib-pi-poprow">' +
+                '<button type="button" class="lib-pi-poplink" data-a="note" data-id="' + esc(pn.id) + '" title="' + esc(pn.name) + '">' +
+                  '<span>📄 ' + esc(pn.name) + '</span>' +
+                  '<small class="muted">' + (pn.updatedBy ? esc(pn.updatedBy) + ' · ' : '') + fmt(pn.updated) + '</small>' +
+                '</button>' +
+                '<div class="row" style="gap:4px;flex-shrink:0">' +
+                  '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editNote" data-id="' + esc(pn.id) + '" title="Sửa bài">' + ic('edit') + '</button>' +
+                  '<button type="button" class="icon-only-btn lib-mini-del" data-a="delNote" data-id="' + esc(pn.id) + '" title="Xóa bài">' + ic('trash') + '</button>' +
+                '</div>' +
+              '</div>'
+            ).join('') +
+            fileList.map(pf => {
+              const canDelF = !pf.shared || canDeleteShared(pf);
+              return '<div class="lib-pi-poprow">' +
+                '<button type="button" class="lib-pi-poplink" data-a="file" data-id="' + esc(pf.id) + '" title="' + esc(pf.name) + '">' +
+                  '<span>📎 ' + esc(pf.name) + '</span>' +
+                  '<small class="muted">' + (pf.uploadedBy ? esc(pf.uploadedBy) + ' · ' : '') + fmt(pf.updated) + '</small>' +
+                '</button>' +
+                '<div class="row" style="gap:4px;flex-shrink:0">' +
+                  '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editFile" data-id="' + esc(pf.id) + '" title="Phân loại / Sửa tệp">' + ic('edit') + '</button>' +
+                  (canDelF ? '<button type="button" class="icon-only-btn lib-mini-del" data-a="' + (pf.shared ? 'delSharedFile' : 'delFile') + '" data-id="' + esc(pf.id) + '" title="Xóa tệp">' + ic('trash') + '</button>' : '') +
+                '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>'
         : '';
       return '<div class="lib-pi-slot">' +
         '<div class="lib-drawer-row">' +
           '<button type="button" class="pi-chip ' + ico.cls + (isPopOpen ? ' is-open' : '') + '" data-a="togglePersonalAuthorPopdown" data-id="' + esc(popKey) + '" title="Bấm để mở danh sách bài soạn của ' + esc(ico.label) + '">' +
             personalIconSvg(ico.id) +
             '<span>' + esc(ico.label) + '</span>' +
-            '<span class="pi-count-pill">' + list.length + '</span>' +
+            '<span class="pi-count-pill">' + totalCount + '</span>' +
             '<span class="lib-caret" aria-hidden="true">' + (isPopOpen ? '▴' : '▾') + '</span>' +
           '</button>' +
           '<button type="button" class="chip pi-add-extra" data-a="newPersonalNoteExtra" data-id="' + esc(popKey) + '" title="Tạo thêm bài soạn mới của ' + esc(ico.label) + '">+ Tạo thêm</button>' +
-          '<small class="muted">' + list.length + ' bài · mới nhất ' + fmt(list[0].updated) + '</small>' +
+          '<small class="muted">' + totalCount + ' bài · mới nhất ' + fmt(latestDate) + '</small>' +
         '</div>' +
         listHtml +
       '</div>';
@@ -533,8 +553,9 @@ function renderLessonDrawerHtml(lessonId, tab) {
       ? sessionNotesForLesson(lessonId)
       : (typeof sessionNoteForLesson === 'function' && sessionNoteForLesson(lessonId) ? [sessionNoteForLesson(lessonId)] : [])
     ).filter(x => x && hasWrittenNote(x));
+    const sFiles = typeof sessionFilesForLesson === 'function' ? sessionFilesForLesson(lessonId) : [];
     let sessionSlotHtml = '';
-    if (snList.length) {
+    if (snList.length || sFiles.length) {
       sessionSlotHtml = snList.map(sn => {
         const preview = String(sn.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
         const convBtns = PERSONAL_ICONS.map(ico =>
@@ -557,6 +578,20 @@ function renderLessonDrawerHtml(lessonId, tab) {
           '<div class="lib-session-convert">' +
             '<small class="muted">Chuyển thành bài cá nhân:</small>' +
             convBtns +
+          '</div>' +
+        '</div>';
+      }).join('') + sFiles.map(sf => {
+        const canDelF = !sf.shared || canDeleteShared(sf);
+        return '<div class="lib-pi-slot lib-session-slot">' +
+          '<div class="lib-drawer-row">' +
+            '<span class="pi-chip pi-session-badge">📝 Tại buổi học</span>' +
+            '<strong style="font-size:12.5px">📎 ' + esc(sf.name) + '</strong>' +
+            '<small class="muted">' + (sf.uploadedBy ? esc(sf.uploadedBy) + ' · ' : '') + fmt(sf.updated) + '</small>' +
+            '<div class="row" style="margin-left:auto;gap:4px">' +
+              '<button type="button" class="chip" data-a="file" data-id="' + esc(sf.id) + '">👁 Xem tệp</button>' +
+              '<button type="button" class="icon-only-btn lib-mini-edit" data-a="editFile" data-id="' + esc(sf.id) + '" title="Phân loại / Sửa tệp">' + ic('edit') + '</button>' +
+              (canDelF ? '<button type="button" class="icon-only-btn lib-mini-del" data-a="' + (sf.shared ? 'delSharedFile' : 'delFile') + '" data-id="' + esc(sf.id) + '" title="Xóa tệp">' + ic('trash') + '</button>' : '') +
+            '</div>' +
           '</div>' +
         '</div>';
       }).join('');

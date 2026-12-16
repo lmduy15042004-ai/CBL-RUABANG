@@ -290,7 +290,30 @@ function ensureSessionNoteTags(state){
   }
   return changed;
 }
-function filesForNote(nid){return [...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.nid&&f.nid===nid)}
+const FILE_NOTE_KINDS=[
+  {id:'Bài soạn · Cá',iconId:'koi',label:'Cá',full:'Bài soạn cá nhân · Cá'},
+  {id:'Bài soạn · Bi',iconId:'doraemon',label:'Bi',full:'Bài soạn cá nhân · Bi'},
+  {id:'Bài soạn · LMD',iconId:'seiryu',label:'LMD',full:'Bài soạn cá nhân · LMD'},
+  {id:'Bài soạn tại buổi học',iconId:'',label:'📝 Tại buổi học',full:'Bài soạn tại buổi học'}
+];
+function fileNoteRole(f){
+  if(!f)return null;
+  const k=String(f.kind||'').trim();
+  const hit=FILE_NOTE_KINDS.find(x=>x.id===k);
+  if(hit)return hit.iconId?{type:'personal',iconId:hit.iconId}:{type:'session'};
+  const nk=normalize(k);
+  if(nk==='bai soan tai buoi hoc')return {type:'session'};
+  if(nk==='bai soan ca nhan'||nk==='bai soan'){
+    const ico=detectAuthorIconFromTags(f.tags);
+    if(ico)return {type:'personal',iconId:ico};
+  }
+  return null;
+}
+function allLessonFilesRaw(nid){return nid?[...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.nid&&f.nid===nid):[]}
+function filesForNote(nid){return allLessonFilesRaw(nid).filter(f=>!fileNoteRole(f))}
+function personalFilesForLessonByIcon(lessonId,iconId){return allLessonFilesRaw(lessonId).filter(f=>{const r=fileNoteRole(f);return r&&r.type==='personal'&&r.iconId===iconId})}
+function personalFilesForLesson(lessonId){return PERSONAL_ICONS.flatMap(icon=>personalFilesForLessonByIcon(lessonId,icon.id).map(file=>({icon,file})))}
+function sessionFilesForLesson(lessonId){return allLessonFilesRaw(lessonId).filter(f=>fileNoteRole(f)?.type==='session')}
 function filesForTopic(tid){return [...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.tid&&f.tid===tid&&!f.nid)}
 function hasWrittenNote(n){if(!n)return false;if(n.learned||n.updatedBy)return true;if(Array.isArray(n.blocks)&&n.blocks.length)return true;const b=String(n.body||'');if(!n.syllabusKey)return b.replace(/<[^>]+>/g,'').trim().length>0;return /<img\b|data-nb-block|<h3>📝/i.test(b)}
 function extractCode(f){if(f.docCode)return f.docCode;const m=String(f.tags||'').match(/\[?#([A-Za-z0-9_-]{2,24})\]?/);return m?m[1]:''}
@@ -1394,7 +1417,7 @@ function getUsedLibraryTags(){
 }
 function matchesKindFilter(n,k){
   if(!k)return true;
-  if(k==='Bài soạn')return n.kind==='Bài soạn';
+  if(k==='Bài soạn')return n.kind==='Bài soạn'||Boolean(fileNoteRole(n));
   const ext=String(n.ext||'').toLowerCase();
   if(k==='PDF')return n.kind==='PDF'||ext==='pdf';
   if(k==='Slide')return n.kind==='Slide'||ext==='pptx'||ext==='ppt';
@@ -1456,10 +1479,12 @@ function renderDueNotesReviewSection(){
 function renderLessonBarHtml(n){
   const attached=filesForNote(n.id);
   const pWritten=personalNotesForLesson(n.id);
+  const pFiles=personalFilesForLesson(n.id);
   const extraLinked=extraNotesForLesson(n.id);
   const sn=sessionNoteForLesson(n.id);
-  const hasSession=Boolean(sn&&hasWrittenNote(sn));
-  const totalNotesCount=pWritten.length+extraLinked.length+(hasSession?1:0);
+  const sFiles=sessionFilesForLesson(n.id);
+  const hasSession=Boolean((sn&&hasWrittenNote(sn))||sFiles.length);
+  const totalNotesCount=pWritten.length+pFiles.length+extraLinked.length+(sn&&hasWrittenNote(sn)?1:0)+sFiles.length;
   const linkedQuizzes=typeof quizzesForNote==='function'?quizzesForNote(n.id):[];
   const qCount=typeof getLessonQuestions==='function'?getLessonQuestions(n.id).length:0;
   const unread=typeof getUnreadQuestionCount==='function'?getUnreadQuestionCount(n.id):0;
@@ -1502,7 +1527,8 @@ function renderLessonRow(n,showOrder=true){
   const prefix=showOrder&&n.order?(n.order+'. '):'';
 
   const sn=typeof sessionNoteForLesson==='function'?sessionNoteForLesson(n.id):null;
-  const hasSession=Boolean(sn&&hasWrittenNote(sn));
+  const sFiles=typeof sessionFilesForLesson==='function'?sessionFilesForLesson(n.id):[];
+  const hasSession=Boolean((sn&&hasWrittenNote(sn))||sFiles.length);
   const linkedQuizzes=typeof quizzesForNote==='function'?quizzesForNote(n.id):[];
   const barHtml=isBarOpen?('<div class="lib-lesson-sub-bar">'+renderLessonBarHtml(n)+'</div>'):'';
   const drawerHtml=(activeDrawer&&typeof renderLessonDrawerHtml==='function')
@@ -1543,7 +1569,7 @@ function renderUnifiedOutlineSection(nq){
         if(!hasTag)return false;
       }
       if(!nq)return true;
-      const attachedStr=filesForNote(n.id).map(f=>[f.name,extractCode(f),f.tags].join(' ')).join(' ');
+      const attachedStr=allLessonFilesRaw(n.id).map(f=>[f.name,extractCode(f),f.tags].join(' ')).join(' ');
       const pStr=pList.map(x=>[x.icon.label,x.note.name,x.note.updatedBy].join(' ')).join(' ');
       const exStr=extraNotesForLesson(n.id).map(x=>[x.name,x.updatedBy].join(' ')).join(' ');
       const qStr=(typeof quizzesForNote==='function'?quizzesForNote(n.id):[]).map(q=>q.title).join(' ');
@@ -1692,7 +1718,7 @@ function setupUploadSearch(f) {
 }
 function suggestDocCode(sid,nid,cat){
   const subMap={'bsnt26-ngoai':'NGOAI','bsnt26-san':'SAN','bsnt26-gp':'GP','bsnt26-hs':'HS','bsnt26-sl':'SL','bsnt26-dt':'DT'};
-  const catMap={'Bộ môn':'BM','Tự soạn · AI':'AI','Khóa trước':'KT','Tham khảo':'GL'};
+  const catMap={'Bộ môn':'BM','Tự soạn · AI':'AI','Khóa trước':'KT','Tham khảo':'GL','Bài soạn · Cá':'CA','Bài soạn · Bi':'BI','Bài soạn · LMD':'LMD','Bài soạn tại buổi học':'BH'};
   const pref=subMap[sid]||normalize(sub(sid).name).replace(/[^a-z0-9]/g,'').slice(0,4).toUpperCase()||'DOC';
   let num='00';
   if(nid){
@@ -1810,6 +1836,7 @@ function editFileForm(id){
   const cleanTags=String(f.tags||'').replace(/\s*\[?#[A-Za-z0-9_-]{2,24}\]?/g,'').trim();
   const formatOpts=[
     ...DOC_CATS.map(c=>[c.id,c.full]),
+    ...FILE_NOTE_KINDS.map(x=>[x.id,x.full]),
     ['PDF','PDF'],
     ['Slide','Slide (PPTX)'],
     ['Word','Word (DOCX)'],
@@ -1819,7 +1846,8 @@ function editFileForm(id){
   const curKind=formatOpts.some(([v])=>v===f.kind)?f.kind:'Bộ môn';
   const curCover=f.coverUrl||f.coverData||'';
   const quickTags=getQuickDocTags();
-  const catQuickHtml='<div class="cat-quick-row"><span class="muted" style="font-size:12px;width:100%">Chọn nhanh phân loại nguồn:</span>'+DOC_CATS.map(c=>'<button type="button" class="chip cat-pick-btn '+(curKind===c.id?'on':'')+'" data-catpick="'+esc(c.id)+'">'+esc(c.label)+'</button>').join('')+'</div>';
+  const noteCatBtns=FILE_NOTE_KINDS.map(x=>'<button type="button" class="chip cat-pick-btn '+(curKind===x.id?'on':'')+'" data-catpick="'+esc(x.id)+'">'+(x.iconId?personalIconSvg(x.iconId)+'<span>'+esc('Bài soạn · '+x.label)+'</span>':esc(x.label))+'</button>').join('');
+  const catQuickHtml='<div class="cat-quick-row"><span class="muted" style="font-size:12px;width:100%">Chọn nhanh phân loại nguồn:</span>'+DOC_CATS.map(c=>'<button type="button" class="chip cat-pick-btn '+(curKind===c.id?'on':'')+'" data-catpick="'+esc(c.id)+'">'+esc(c.label)+'</button>').join('')+noteCatBtns+'</div>';
   const personalTagHtml=PERSONAL_ICONS.map(ico=>'<button type="button" class="chip qtag-chip pi-qtag-chip '+ico.cls+' '+(hasTagInList(cleanTags,ico.label)?'on':'')+'" data-qtag="'+esc(ico.label)+'">'+personalIconSvg(ico.id)+'<span>'+esc(ico.label)+'</span></button>').join('');
   const qtagHtml='<div class="qtag-picker"><span class="muted" style="font-size:12px;display:block;margin-bottom:6px">Chạm để chọn / bỏ nhanh tag:</span><div class="filters" id="editQuickTags" style="margin:0">'+quickTags.map(t=>'<button type="button" class="chip qtag-chip '+(hasTagInList(cleanTags,t)?'on':'')+'" data-qtag="'+esc(t)+'">'+esc(t)+'</button>').join('')+'</div><span class="muted" style="font-size:12px;display:block;margin:10px 0 6px">Tag bài soạn cá nhân:</span><div class="filters" id="editPersonalTags" style="margin:0">'+personalTagHtml+'</div></div>';
   form('Cập nhật phân loại & thông tin tệp',
@@ -1873,12 +1901,24 @@ function editFileForm(id){
         }
         const idx=sharedFiles.findIndex(x=>x.id===id);
         if(idx>=0)sharedFiles[idx]={...mapSbRow(dbRow),data:newDriveLink?null:f.data};
+        const newRole=fileNoteRole({kind:v.kind,tags:mergedTags});
+        if(v.nid&&newRole){
+          if(typeof expandedLessonBars!=='undefined')expandedLessonBars.add(v.nid);
+          if(typeof openLessonDrawers!=='undefined')openLessonDrawers.set(v.nid,'personal');
+          if(newRole.type==='personal'&&typeof openPersonalPopdowns!=='undefined')openPersonalPopdowns.add(v.nid+'::'+newRole.iconId);
+        }
         dlg.close();render();askSyncAfterSave('Đã cập nhật phân loại cho "'+cleanName+'".');
         return;
       }
       f.name=cleanName;f.kind=v.kind;f.sid=v.sid;f.tid=v.tid||'';f.nid=v.nid||'';f.docCode=cleanCode;f.tags=mergedTags;f.updated=today();
       if(v.removeCover)f.coverData='';
       if(newCoverData)f.coverData=newCoverData;
+      const newRole=fileNoteRole({kind:v.kind,tags:mergedTags});
+      if(v.nid&&newRole){
+        if(typeof expandedLessonBars!=='undefined')expandedLessonBars.add(v.nid);
+        if(typeof openLessonDrawers!=='undefined')openLessonDrawers.set(v.nid,'personal');
+        if(newRole.type==='personal'&&typeof openPersonalPopdowns!=='undefined')openPersonalPopdowns.add(v.nid+'::'+newRole.iconId);
+      }
       await saved('Đã cập nhật phân loại tài liệu!');askSyncAfterSave('Đã cập nhật phân loại cho "'+cleanName+'".');
     },'Lưu thay đổi');
   const formEl=dlg.querySelector('form');
@@ -1913,7 +1953,7 @@ function noteDetail(n){
   const pBadge=pInfo?'<span class="pi-chip '+personalIconMeta(pInfo.iconId).cls+'">'+personalIconSvg(pInfo.iconId)+' Bài soạn cá nhân · '+esc(personalIconMeta(pInfo.iconId).label)+'</span>':(sLessonId?'<span class="badge">📝 Bài soạn tại buổi học</span>':'');
   const linkedLessonObjs=(Array.isArray(n.nids)?n.nids:[]).map(id=>note(id)).filter(x=>x&&x.id!==n.id&&x.id!==targetLessonId);
   const linkedLessonsBar=linkedLessonObjs.length?('<div class="filters" style="margin:0 0 10px"><span class="muted" style="font-size:12.5px;align-self:center">🔗 Liên kết với bài:</span>'+linkedLessonObjs.map(ln=>'<button type="button" class="chip" data-a="note" data-id="'+esc(ln.id)+'">'+esc(ln.name)+'</button>').join('')+'</div>'):'';
-  const personalBar=(!pInfo&&!sLessonId)?('<div class="filters" style="margin:0 0 12px"><span class="muted" style="font-size:12.5px;align-self:center">✍ Bài soạn cá nhân:</span>'+PERSONAL_ICONS.map(ico=>{const list=personalNotesForLessonByIcon(n.id,ico.id);if(!list.length)return '<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="'+esc(n.id+'::'+ico.id)+'">'+personalIconSvg(ico.id)+' + '+esc(ico.label)+'</button>';const first=list[0];return '<span class="pi-group-wrap">'+list.map((pn,idx)=>'<button type="button" class="pi-chip '+ico.cls+'" data-a="note" data-id="'+esc(pn.id)+'" title="'+esc(pn.name)+'">'+personalIconSvg(ico.id)+' '+esc(list.length>1?(ico.label+' · '+pn.name):ico.label)+(list.length===1&&pn.updatedBy?' · '+esc(pn.updatedBy):'')+'</button>').join('')+'<button type="button" class="chip pi-add-extra" data-a="newPersonalNoteExtra" data-id="'+esc(n.id+'::'+ico.id)+'" title="Tạo thêm bài soạn mới cho '+esc(ico.label)+'">+</button></span>'}).join('')+'<button type="button" class="chip" data-a="openSessionNote" data-id="'+esc(n.id)+'">📝 Bài soạn tại buổi học</button></div>'):(sLessonId?('<div class="filters" style="margin:0 0 12px"><span class="muted" style="font-size:12.5px;align-self:center">Chuyển thành bài cá nhân:</span>'+PERSONAL_ICONS.map(ico=>'<button type="button" class="chip pi-add-pill" data-a="convertSessionToPersonal" data-id="'+esc(n.id+'||'+sLessonId+'||'+ico.id)+'">'+personalIconSvg(ico.id)+' '+esc(ico.label)+'</button>').join('')+'</div>'):'');
+  const personalBar=(!pInfo&&!sLessonId)?('<div class="filters" style="margin:0 0 12px"><span class="muted" style="font-size:12.5px;align-self:center">✍ Bài soạn cá nhân:</span>'+PERSONAL_ICONS.map(ico=>{const list=personalNotesForLessonByIcon(n.id,ico.id);const fList=personalFilesForLessonByIcon(n.id,ico.id);if(!list.length&&!fList.length)return '<button type="button" class="chip pi-add-pill" data-a="newPersonalNote" data-id="'+esc(n.id+'::'+ico.id)+'">'+personalIconSvg(ico.id)+' + '+esc(ico.label)+'</button>';return '<span class="pi-group-wrap">'+list.map(pn=>'<button type="button" class="pi-chip '+ico.cls+'" data-a="note" data-id="'+esc(pn.id)+'" title="'+esc(pn.name)+'">'+personalIconSvg(ico.id)+' '+esc(list.length+fList.length>1?(ico.label+' · '+pn.name):ico.label)+(list.length===1&&!fList.length&&pn.updatedBy?' · '+esc(pn.updatedBy):'')+'</button>').join('')+fList.map(pf=>'<button type="button" class="pi-chip '+ico.cls+'" data-a="file" data-id="'+esc(pf.id)+'" title="'+esc(pf.name)+'">'+personalIconSvg(ico.id)+' 📎 '+esc(pf.name)+'</button>').join('')+'<button type="button" class="chip pi-add-extra" data-a="newPersonalNoteExtra" data-id="'+esc(n.id+'::'+ico.id)+'" title="Tạo thêm bài soạn mới cho '+esc(ico.label)+'">+</button></span>'}).join('')+'<button type="button" class="chip" data-a="openSessionNote" data-id="'+esc(n.id)+'">📝 Bài soạn tại buổi học</button>'+sessionFilesForLesson(n.id).map(sf=>'<button type="button" class="chip" data-a="file" data-id="'+esc(sf.id)+'" title="'+esc(sf.name)+'">📝 📎 '+esc(sf.name)+'</button>').join('')+'</div>'):(sLessonId?('<div class="filters" style="margin:0 0 12px"><span class="muted" style="font-size:12.5px;align-self:center">Chuyển thành bài cá nhân:</span>'+PERSONAL_ICONS.map(ico=>'<button type="button" class="chip pi-add-pill" data-a="convertSessionToPersonal" data-id="'+esc(n.id+'||'+sLessonId+'||'+ico.id)+'">'+personalIconSvg(ico.id)+' '+esc(ico.label)+'</button>').join('')+'</div>'):'');
   const tocPanel='<aside class="card nb-toc-panel"><div class="nb-toc-head"><span>☰ MỤC LỤC BÀI SOẠN</span><small>'+headings.length+' mục</small></div>'+(typeof renderTocTreeHtml==='function'?renderTocTreeHtml(headings,0,'view'):'')+'<div class="nb-toc-meta"><div>Cập nhật: <b>'+fmt(n.updated)+'</b>'+(n.updatedBy?' · '+esc(n.updatedBy):'')+'</div><div>'+(n.learned?'✓ Đã học':'Đang học')+' · Thành thạo <b>'+n.mastery+'%</b> · 📎 '+attached.length+' tệp</div>'+(st&&st.todos?'<div style="margin-top:6px">Checklist: <b>'+st.todosDone+'/'+st.todos+'</b> ('+pct+'%)'+progress(pct)+'</div>':'')+(n.tags?'<small class="muted" style="display:block;margin-top:4px">'+esc(n.tags)+'</small>':'')+'</div></aside>';
   const attachSection=section('Tài liệu gắn với bài học này ('+attached.length+')',btn(ic('up')+' Tải tài liệu vào bài này','uploadForNote',targetLessonId,'primary'))+
     (attached.length?'<div class="shelf compact">'+attached.map(docCard).join('')+'</div>':'<div class="card">'+empty('Chưa có tài liệu nào được gắn vào bài học này. Bấm “Tải tài liệu vào bài này” để thêm bài tự soạn, tài liệu khóa trước hoặc file bộ môn.')+'</div>');
