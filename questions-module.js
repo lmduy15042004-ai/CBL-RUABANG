@@ -6,6 +6,8 @@ const userLessonReadsMap = new Map();
 const openLessonDrawers = new Map(); // lessonId -> 'questions' | 'personal' | 'session' | 'quizzes' | 'files'
 const expandedLessonBars = new Set(); // lessonIds whose action bar is expanded
 const openPersonalPopdowns = new Set(); // 'lessonId::iconId' expanded author popdowns
+const openQReplyBoxes = new Set(); // questionIds whose reply composer is open
+const qReplyAuthorMap = new Map(); // questionId -> 'koi' | 'doraemon' | 'seiryu'
 let questionsRealtimeChannel = null;
 let questionsMissingTables = false;
 let lastQuestionsSyncAt = '';
@@ -226,6 +228,90 @@ async function toggleLessonQuestionResolved(qId, lessonId) {
   } catch {}
 }
 
+function parseQuestionContent(raw) {
+  const s = String(raw || '');
+  const m = s.match(/\n?<!--CBL_ANSWERS:(\[[\s\S]*?\])-->\s*$/);
+  if (!m) return { text: s, answers: [] };
+  let answers = [];
+  try {
+    const arr = JSON.parse(m[1]);
+    if (Array.isArray(arr)) answers = arr.filter(x => x && x.text);
+  } catch {}
+  return { text: s.slice(0, m.index).trimEnd(), answers };
+}
+
+function serializeQuestionContent(text, answers) {
+  const cleanText = String(text || '').trimEnd();
+  const list = Array.isArray(answers) ? answers.filter(x => x && x.text) : [];
+  if (!list.length) return cleanText;
+  return cleanText + '\n<!--CBL_ANSWERS:' + JSON.stringify(list) + '-->';
+}
+
+function defaultQReplyAuthorIcon() {
+  try {
+    const codeIco = localStorage.getItem('co_ba_la_member_icon');
+    if (codeIco && ['koi', 'doraemon', 'seiryu'].includes(codeIco)) return codeIco;
+  } catch {}
+  const nm = typeof normalize === 'function' ? normalize(getMemberName()) : '';
+  if (nm.includes('ca')) return 'koi';
+  if (nm.includes('bi')) return 'doraemon';
+  if (nm.includes('duy') || nm.includes('lmd')) return 'seiryu';
+  return 'doraemon';
+}
+
+async function addLessonQuestionAnswer(qId, lessonId, iconId, answerText) {
+  const txt = String(answerText || '').trim();
+  if (!txt) return toast('Hãy nhập nội dung giải thích thắc mắc.');
+  const list = getLessonQuestions(lessonId);
+  const q = list.find(x => x.id === qId);
+  if (!q) return;
+  const meta = typeof personalIconMeta === 'function' ? personalIconMeta(iconId) : { id: iconId, label: iconId };
+  const parsed = parseQuestionContent(q.content);
+  const nextAnswers = [
+    ...parsed.answers,
+    {
+      id: 'qa-' + uid(),
+      iconId: meta.id,
+      label: meta.label,
+      text: txt,
+      at: new Date().toISOString()
+    }
+  ];
+  q.content = serializeQuestionContent(parsed.text, nextAnswers);
+  q.is_resolved = true;
+  openQReplyBoxes.delete(qId);
+  updateLessonRowDom(lessonId);
+  const client = getSbClient();
+  if (!client || !currentUser) return toast('Đã lưu câu trả lời trên máy');
+  try {
+    const { error } = await client
+      .from('lesson_questions')
+      .update({ content: q.content, is_resolved: true })
+      .eq('id', qId);
+    if (error) throw error;
+    toast('Đã gửi giải thích (' + meta.label + ')!');
+  } catch (err) {
+    toast('Chưa đồng bộ được lên nhóm: ' + (err?.message || 'lỗi mạng'));
+  }
+}
+
+async function deleteLessonQuestionAnswer(qId, ansId, lessonId) {
+  const list = getLessonQuestions(lessonId);
+  const q = list.find(x => x.id === qId);
+  if (!q) return;
+  if (!confirm('Xóa câu trả lời giải thích này?')) return;
+  const parsed = parseQuestionContent(q.content);
+  const nextAnswers = parsed.answers.filter(a => a.id !== ansId);
+  q.content = serializeQuestionContent(parsed.text, nextAnswers);
+  updateLessonRowDom(lessonId);
+  const client = getSbClient();
+  if (!client || !currentUser) return;
+  try {
+    await client.from('lesson_questions').update({ content: q.content }).eq('id', qId);
+    toast('Đã xóa câu trả lời');
+  } catch {}
+}
+
 async function deleteLessonQuestion(qId, lessonId) {
   if (!confirm('Xóa thắc mắc này?')) return;
   removeQuestionFromMemory(qId);
@@ -254,19 +340,61 @@ function renderLessonDrawerHtml(lessonId, tab) {
 
   if (tab === 'questions') {
     const qs = getLessonQuestions(lessonId);
+    const icons = typeof PERSONAL_ICONS !== 'undefined' ? PERSONAL_ICONS : [
+      { id: 'koi', label: 'Cá' },
+      { id: 'doraemon', label: 'Bi' },
+      { id: 'seiryu', label: 'LMD' }
+    ];
     const listHtml = qs.length
       ? '<div class="lib-q-list">' + qs.map(q => {
           const canDel = currentUser && q.author_id === currentUser.id;
+          const parsed = parseQuestionContent(q.content);
+          const isReplyOpen = openQReplyBoxes.has(q.id);
+          const curIcon = qReplyAuthorMap.get(q.id) || defaultQReplyAuthorIcon();
+          const ansHtml = parsed.answers.length
+            ? '<div class="lib-q-answers">' + parsed.answers.map(ans => {
+                const icoHtml = typeof personalIconSvg === 'function' ? personalIconSvg(ans.iconId) : '';
+                return '<div class="lib-q-ans-item">' +
+                  '<div class="lib-q-ans-head">' +
+                    '<span class="lib-q-ans-author">' + icoHtml + '<b>' + esc(ans.label || 'Thành viên') + '</b></span>' +
+                    '<small>' + fmtQuestionTime(ans.at) + '</small>' +
+                    '<button type="button" class="lib-chip-del" data-a="delQAnswer" data-id="' + esc(q.id + '::' + ans.id + '::' + lessonId) + '" title="Xóa câu trả lời">✕</button>' +
+                  '</div>' +
+                  '<p class="lib-q-ans-body">' + esc(ans.text).replace(/\n/g, '<br>') + '</p>' +
+                '</div>';
+              }).join('') + '</div>'
+            : '';
+          const replyBoxHtml = isReplyOpen
+            ? '<div class="lib-q-reply-box" data-q-reply-box="' + esc(q.id) + '">' +
+                '<div class="lib-q-reply-authors">' +
+                  '<small class="muted">Người trả lời:</small>' +
+                  icons.map(ico => {
+                    const disp = ico.id === 'doraemon' ? 'Bi (Doraemon)' : ico.label;
+                    const icoHtml = typeof personalIconSvg === 'function' ? personalIconSvg(ico.id) : '';
+                    return '<button type="button" class="chip lib-q-author-chip' + (curIcon === ico.id ? ' on' : '') + '" data-a="pickQReplyAuthor" data-id="' + esc(q.id + '::' + ico.id) + '">' +
+                      icoHtml + '<span>' + esc(disp) + '</span>' +
+                    '</button>';
+                  }).join('') +
+                '</div>' +
+                '<div class="lib-q-reply-row">' +
+                  '<textarea class="lib-q-reply-input" data-q-reply-input="' + esc(q.id) + '" data-q-lesson="' + esc(lessonId) + '" rows="2" placeholder="Nhập giải thích thắc mắc tại đây (Enter để gửi, Shift+Enter xuống dòng)…"></textarea>' +
+                  '<button type="button" class="primary lib-q-reply-send" data-a="sendQAnswer" data-id="' + esc(q.id + '::' + lessonId) + '">Gửi giải thích</button>' +
+                '</div>' +
+              '</div>'
+            : '';
           return '<div class="lib-q-item' + (q.is_resolved ? ' is-resolved' : '') + '">' +
             '<div class="lib-q-head">' +
               '<b>' + esc(q.author_name || 'Thành viên') + '</b>' +
               '<small>' + fmtQuestionTime(q.created_at) + '</small>' +
               '<div class="lib-q-acts">' +
+                '<button type="button" class="chip lib-q-reply-btn' + (isReplyOpen ? ' on' : '') + '" data-a="toggleQReply" data-id="' + esc(q.id + '::' + lessonId) + '" title="Trả lời / Giải thích thắc mắc">💬 Trả lời' + (parsed.answers.length ? ' (' + parsed.answers.length + ')' : '') + '</button>' +
                 '<button type="button" class="chip lib-q-res-btn' + (q.is_resolved ? ' on' : '') + '" data-a="toggleQResolved" data-id="' + esc(q.id + '::' + lessonId) + '" title="Đánh dấu đã giải đáp">' + (q.is_resolved ? '✓ Đã giải đáp' : '○ Chưa giải đáp') + '</button>' +
                 (canDel ? '<button type="button" class="lib-chip-del" data-a="delQItem" data-id="' + esc(q.id + '::' + lessonId) + '" title="Xóa thắc mắc">✕</button>' : '') +
               '</div>' +
             '</div>' +
-            '<p class="lib-q-body">' + esc(q.content).replace(/\n/g, '<br>') + '</p>' +
+            '<p class="lib-q-body">' + esc(parsed.text).replace(/\n/g, '<br>') + '</p>' +
+            ansHtml +
+            replyBoxHtml +
           '</div>';
         }).join('') + '</div>'
       : '<small class="muted" style="display:block;margin-bottom:8px">Chưa có thắc mắc nào cho bài này. Nhập câu hỏi bên dưới để cả nhóm cùng trao đổi.</small>';
