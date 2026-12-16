@@ -665,17 +665,82 @@ function applyStudyLogData(state){
   return true;
 }
 const tableKeys=['subjects','topics','notes','events','sessions','files','reviews'];
-function saveFileBlob(id,data){if(!db||!db.objectStoreNames.contains('blobs'))return Promise.resolve();return new Promise((ok,no)=>{let tx=db.transaction('blobs','readwrite');tx.objectStore('blobs').put(data,id);tx.oncomplete=ok;tx.onerror=()=>no(tx.error)})}
-function loadFileBlob(id){if(!db||!db.objectStoreNames.contains('blobs'))return Promise.resolve(null);return new Promise((ok,no)=>{let r=db.transaction('blobs').objectStore('blobs').get(id);r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error)})}
+let dbOpenPromise=null;
+function openWorkspaceDb(){
+  return Promise.race([
+    new Promise((ok,no)=>{
+      let r=indexedDB.open('co-ba-la-workspace-v1',2);
+      r.onupgradeneeded=()=>{
+        if(!r.result.objectStoreNames.contains('workspace'))r.result.createObjectStore('workspace');
+        if(!r.result.objectStoreNames.contains('blobs'))r.result.createObjectStore('blobs');
+      };
+      r.onsuccess=()=>{
+        const d=r.result;
+        d.onversionchange=()=>{if(db===d)db=null;try{d.close()}catch{}};
+        d.onclose=()=>{if(db===d)db=null};
+        ok(d);
+      };
+      r.onerror=()=>no(r.error);
+      r.onblocked=()=>no(Error('IndexedDB blocked'));
+    }),
+    new Promise((_,no)=>setTimeout(()=>no(Error('IndexedDB timeout')),3500))
+  ]);
+}
+async function ensureDb(forceReopen=false){
+  if(forceReopen&&db){try{db.close()}catch{}db=null}
+  if(db)return db;
+  if(!dbOpenPromise){
+    dbOpenPromise=openWorkspaceDb().then(d=>{db=d;return d}).finally(()=>{dbOpenPromise=null});
+  }
+  return dbOpenPromise;
+}
+function isIdbClosingErr(err){
+  const msg=String(err?.message||err||'');
+  return err?.name==='InvalidStateError'||/closing|closed/i.test(msg);
+}
+async function saveFileBlob(id,data){
+  for(let attempt=0;attempt<2;attempt++){
+    let curDb;
+    try{curDb=await ensureDb(attempt>0)}catch{return}
+    if(!curDb||!curDb.objectStoreNames.contains('blobs'))return;
+    try{
+      await new Promise((ok,no)=>{
+        let tx=curDb.transaction('blobs','readwrite');
+        tx.objectStore('blobs').put(data,id);
+        tx.oncomplete=ok;
+        tx.onerror=()=>no(tx.error);
+      });
+      return;
+    }catch(err){
+      if(attempt===0&&isIdbClosingErr(err)){db=null;continue}
+      throw err;
+    }
+  }
+}
+async function loadFileBlob(id){
+  for(let attempt=0;attempt<2;attempt++){
+    let curDb;
+    try{curDb=await ensureDb(attempt>0)}catch{return null}
+    if(!curDb||!curDb.objectStoreNames.contains('blobs'))return null;
+    try{
+      return await new Promise((ok,no)=>{
+        let r=curDb.transaction('blobs').objectStore('blobs').get(id);
+        r.onsuccess=()=>ok(r.result||null);
+        r.onerror=()=>no(r.error);
+      });
+    }catch(err){
+      if(attempt===0&&isIdbClosingErr(err)){db=null;continue}
+      return null;
+    }
+  }
+  return null;
+}
 async function offloadHeavyFileBlobs(state){if(!state||!Array.isArray(state.files))return false;let changed=false;for(const f of state.files){if(f.data&&f.data.length>40000&&!/^bsnt26-.*-pdf$/.test(String(f.id))){await saveFileBlob(f.id,f.data);f.hasBlob=true;delete f.data;changed=true}}return changed}
 async function optimizeLegacyWorkspace(state){if(!state||state.perfOptVersion===1)return false;let changed=false;if(Array.isArray(state.files)){for(const f of state.files){const m=/^bsnt26-([a-z0-9]+)-pdf$/.exec(String(f.id));if(m){if(!f.pdfUrl){f.pdfUrl='assets/syllabi/'+m[1]+'.pdf';changed=true}if(f.data){delete f.data;changed=true}}else if(f.data&&f.data.length>40000){await saveFileBlob(f.id,f.data);f.hasBlob=true;delete f.data;changed=true}}}if(Array.isArray(window.THEC_MEC_STUDY_LOG)){const byEv=new Map(window.THEC_MEC_STUDY_LOG.map(x=>[x.eventId,x]));if(Array.isArray(state.events)){for(const ev of state.events){const srcItem=byEv.get(ev.id);if(srcItem&&ev.studyNote&&ev.studyNote.includes('data:image/')){ev.studyNote=srcItem.html;changed=true}}}if(Array.isArray(state.notes)){const byNote=new Map();for(const item of window.THEC_MEC_STUDY_LOG){for(const nid of (item.noteIds||[item.primaryNid])){if(nid)byNote.set(nid,item)}}for(const n of state.notes){const srcItem=byNote.get(n.id);if(srcItem&&n.body&&n.body.includes('data:image/')&&n.body.includes('Buổi học ngày')){n.body=n.body.replace(/<img[^>]+src="data:image\/[^"]+"[^>]*>/g,'');changed=true}}}}state.perfOptVersion=1;return true}
 async function init(){
   updateAvatar();
   try{
-    db=await Promise.race([
-      new Promise((ok,no)=>{let r=indexedDB.open('co-ba-la-workspace-v1',2);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('workspace'))r.result.createObjectStore('workspace');if(!r.result.objectStoreNames.contains('blobs'))r.result.createObjectStore('blobs')};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);r.onblocked=()=>no(Error('IndexedDB blocked'))}),
-      new Promise((_,no)=>setTimeout(()=>no(Error('IndexedDB timeout')),3500))
-    ]);
+    db=await ensureDb();
     S=await new Promise((ok,no)=>{let r=db.transaction('workspace').objectStore('workspace').get('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
   }catch(err){console.warn('IndexedDB init fallback:',err)}
   if(!S)S=seed();
@@ -718,7 +783,7 @@ async function init(){
   if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
   checkAppVersion()
 }
-let pending=Promise.resolve();async function persist(){if(!db)return;await offloadHeavyFileBlobs(S);let data=structuredClone(S),revision=S.rev++;data.rev=S.rev;pending=pending.catch(()=>{}).then(()=>new Promise((ok,no)=>{let tx=db.transaction('workspace','readwrite'),st=tx.objectStore('workspace'),r=st.get('data');r.onsuccess=()=>{if(r.result&&r.result.rev!==revision){tx.abort();return}st.put(data,'data')};tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(Error('Không lưu được thay đổi. Hãy tải lại trang để đọc bản đã lưu.'))}));return pending}
+let pending=Promise.resolve();async function persist(){try{await ensureDb()}catch{}if(!db)return;await offloadHeavyFileBlobs(S);let data=structuredClone(S),revision=S.rev++;data.rev=S.rev;pending=pending.catch(()=>{}).then(async()=>{for(let attempt=0;attempt<2;attempt++){const curDb=await ensureDb(attempt>0);try{await new Promise((ok,no)=>{let tx=curDb.transaction('workspace','readwrite'),st=tx.objectStore('workspace'),r=st.get('data');r.onsuccess=()=>{if(r.result&&r.result.rev!==revision){tx.abort();return}st.put(data,'data')};tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(tx.error||Error('Không lưu được thay đổi. Hãy tải lại trang để đọc bản đã lưu.'))});return}catch(err){if(attempt===0&&isIdbClosingErr(err)){db=null;continue}throw err}}});return pending}
 function toast(t){let el=$('#toast');if(!el){el=document.createElement('div');el.id='toast';el.className='toast';document.body.append(el)}if(dlg?.open&&el.parentElement!==dlg)dlg.append(el);else if(!dlg?.open&&el.parentElement!==document.body)document.body.append(el);el.textContent=t;el.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.display='none',3500)}
 async function saved(t='Đã lưu'){await persist();dlg.close();render();toast(t)}
 function modal(title,html){dlg.classList.remove('fullscreen-dialog');dlg.innerHTML='<div class="spread"><h2>'+esc(title)+'</h2>'+btn('✕','close','','link')+'</div>'+html;if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
