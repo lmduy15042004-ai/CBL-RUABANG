@@ -472,6 +472,10 @@ body.auth-locked>header,body.auth-locked>nav,body.auth-locked>main{display:none!
 .auth-forgot-btn{border:0;background:transparent;color:var(--blue);font-size:12.5px;font-weight:700;padding:2px 0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .auth-forgot-btn:hover{opacity:.82}
 .auth-forgot-btn:disabled{opacity:.55;cursor:default}
+.auth-rec-head{margin-bottom:14px}
+.auth-rec-head h2{margin:0 0 4px;font-size:18px;color:var(--ink)}
+.auth-rec-head p{margin:0;font-size:13px;color:var(--muted)}
+.auth-rec-back{width:100%;margin-top:8px;justify-content:center}
 .auth-gate-msg{margin:12px 0 0;padding:10px 12px;border-radius:10px;font-size:13px;font-weight:600;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
 .auth-gate-msg.ok{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
 .auth-gate-submit{width:100%;margin-top:16px;padding:12px 16px;font-size:15px;font-weight:700;justify-content:center}

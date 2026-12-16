@@ -332,6 +332,7 @@ function getSbClient(){
 }
 let authGateMode='login';
 let authGateChecked=false;
+let isPasswordRecoveryMode=/[?&#](type=recovery|recovery=1)\b/i.test(location.href);
 function verifyMemberActivationCode(rawCode){
   const code=String(rawCode||'').trim().toUpperCase();
   if(!code)return null;
@@ -342,12 +343,22 @@ function verifyMemberActivationCode(rawCode){
 function updateAuthGate(checking=false){
   const gate=$('#authGate');
   if(!gate)return;
-  const loadEl=$('#authGateLoading'),boxEl=$('#authGateBox');
+  const loadEl=$('#authGateLoading'),boxEl=$('#authGateBox'),recEl=$('#authRecoveryBox'),recEmailEl=$('#authRecEmail');
   if(checking){
     document.body.classList.add('auth-locked');
     gate.hidden=false;
     if(loadEl)loadEl.hidden=false;
     if(boxEl)boxEl.hidden=true;
+    if(recEl)recEl.hidden=true;
+    return;
+  }
+  if(isPasswordRecoveryMode){
+    document.body.classList.add('auth-locked');
+    gate.hidden=false;
+    if(loadEl)loadEl.hidden=true;
+    if(boxEl)boxEl.hidden=true;
+    if(recEl)recEl.hidden=false;
+    if(recEmailEl)recEmailEl.textContent=currentUser?.email?'Tài khoản: '+currentUser.email:'Nhập mật khẩu mới cho tài khoản Cỏ Ba Lá của bạn.';
     return;
   }
   const unlocked=Boolean(currentUser)||!isSbConfigured(getSbConfig());
@@ -355,6 +366,7 @@ function updateAuthGate(checking=false){
   gate.hidden=unlocked;
   if(loadEl)loadEl.hidden=true;
   if(boxEl)boxEl.hidden=unlocked;
+  if(recEl)recEl.hidden=true;
 }
 function bindAuthGate(){
   const gate=$('#authGate');
@@ -456,6 +468,60 @@ function bindAuthGate(){
       }
     };
   }
+  const recForm=$('#authRecoveryForm'),recPass1=$('#authRecPass1'),recPass2=$('#authRecPass2'),recMsg=$('#authRecMsg'),recSub=$('#authRecSubmit'),recBack=$('#authRecBack'),recEye1=$('#authRecEye1'),recEye2=$('#authRecEye2');
+  if(recEye1&&recPass1)recEye1.onclick=()=>{recPass1.type=recPass1.type==='password'?'text':'password';recEye1.textContent=recPass1.type==='password'?'👁':'🙈'};
+  if(recEye2&&recPass2)recEye2.onclick=()=>{recPass2.type=recPass2.type==='password'?'text':'password';recEye2.textContent=recPass2.type==='password'?'👁':'🙈'};
+  if(recBack){
+    recBack.onclick=()=>{
+      isPasswordRecoveryMode=false;
+      if(/[?&#](type=recovery|recovery=1|access_token|code=)/i.test(location.href)){
+        try{history.replaceState(null,'',location.pathname)}catch{}
+      }
+      updateAuthGate(false);
+    };
+  }
+  if(recForm){
+    recForm.onsubmit=async ev=>{
+      ev.preventDefault();
+      const client=getSbClient();
+      if(!client)return;
+      const p1=recPass1?.value||'';
+      const p2=recPass2?.value||'';
+      if(recMsg){recMsg.hidden=true;recMsg.textContent='';recMsg.classList.remove('ok')}
+      if(p1.length<6){
+        if(recMsg){recMsg.textContent='Mật khẩu mới phải có ít nhất 6 ký tự.';recMsg.hidden=false}
+        return;
+      }
+      if(p1!==p2){
+        if(recMsg){recMsg.textContent='Hai lần nhập mật khẩu chưa khớp.';recMsg.hidden=false}
+        return;
+      }
+      if(recSub){recSub.disabled=true;recSub.textContent='Đang lưu mật khẩu mới…'}
+      try{
+        const {data:sessData}=await client.auth.getSession();
+        if(!sessData?.session){
+          throw new Error('Phiên đặt lại mật khẩu đã hết hạn hoặc không hợp lệ. Hãy bấm "Quên mật khẩu" để gửi lại link mới.');
+        }
+        const {error}=await client.auth.updateUser({password:p1});
+        if(error)throw error;
+        isPasswordRecoveryMode=false;
+        try{history.replaceState(null,'',location.pathname)}catch{}
+        if(recMsg){recMsg.textContent='Đổi mật khẩu thành công! Đang vào Cỏ Ba Lá…';recMsg.classList.add('ok');recMsg.hidden=false}
+        toast('Đã đặt lại mật khẩu mới thành công!');
+        setUserFromSession(sessData.session);
+        updateAuthGate(false);
+        await syncSharedFiles(true);connectSharedStream();
+        if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
+        if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
+        if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
+        render();
+      }catch(err){
+        if(recMsg){recMsg.textContent=err?.message||'Không thể đặt lại mật khẩu.';recMsg.classList.remove('ok');recMsg.hidden=false}
+      }finally{
+        if(recSub){recSub.disabled=false;recSub.textContent='Lưu mật khẩu mới & Vào Cỏ Ba Lá'}
+      }
+    };
+  }
 }
 function setUserFromSession(session){
   const u=session?.user;
@@ -474,8 +540,9 @@ async function sendPasswordResetLink(email){
   if(!client)throw new Error('Chưa cấu hình Supabase.');
   const clean=String(email||'').trim();
   if(!clean||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean))throw new Error('Vui lòng nhập email hợp lệ.');
-  const redirectTo=(location.origin&&location.origin!=='null')?(location.origin+location.pathname):undefined;
-  const {error}=await client.auth.resetPasswordForEmail(clean,redirectTo?{redirectTo}:undefined);
+  const isLocal=!location.origin||location.origin==='null'||/localhost|127\.0\.0\.1/i.test(location.hostname);
+  const redirectTo=isLocal?'https://lmduy15042004-ai.github.io/CBL-RUABANG/?recovery=1':(location.origin+location.pathname+'?recovery=1');
+  const {error}=await client.auth.resetPasswordForEmail(clean,{redirectTo});
   if(error){
     const m=String(error.message||'');
     if(/rate limit/i.test(m))throw new Error('Bạn vừa gửi yêu cầu, hãy đợi khoảng 60 giây rồi thử lại.');
@@ -518,9 +585,12 @@ async function initAuth(){
     setUserFromSession(sessRes?.data?.session||null);
     client.auth.onAuthStateChange((ev,session)=>{
       const prevId=currentUser?.id;
+      if(ev==='PASSWORD_RECOVERY'){
+        isPasswordRecoveryMode=true;
+      }
       setUserFromSession(session);
       if(ev==='PASSWORD_RECOVERY'){
-        openResetPasswordModal();
+        updateAuthGate(false);
       }
       if(currentUser?.id!==prevId){
         if(currentUser){
