@@ -40,9 +40,29 @@ function quizNoteIds(qz) {
   return [...set];
 }
 
+function quizTopicIds(qz) {
+  if (!qz) return [];
+  const set = new Set();
+  if (Array.isArray(qz.tids)) qz.tids.forEach(id => { if (id) set.add(id); });
+  const hasExplicitNotes = (Array.isArray(qz.nids) && qz.nids.length > 0) || Boolean(qz.nid);
+  if (qz.tid && !hasExplicitNotes) set.add(qz.tid);
+  return [...set];
+}
+
+function quizzesForTopic(tid) {
+  if (!tid) return [];
+  return allQuizzes().filter(q => quizTopicIds(q).includes(tid));
+}
+
 function quizzesForNote(nid) {
   if (!nid) return [];
-  return allQuizzes().filter(q => quizNoteIds(q).includes(nid));
+  const ln = typeof note === 'function' ? note(nid) : null;
+  const lTid = ln?.tid || '';
+  return allQuizzes().filter(q => {
+    if (quizNoteIds(q).includes(nid)) return true;
+    if (lTid && quizTopicIds(q).includes(lTid)) return true;
+    return false;
+  });
 }
 
 function canDeleteQuiz(qz) {
@@ -81,13 +101,15 @@ function quizStats(qz) {
 function mapQuizRow(row) {
   const p = row.payload || {};
   const nids = Array.isArray(p.nids) && p.nids.length ? p.nids.filter(Boolean) : (row.nid ? [row.nid] : []);
+  const tids = Array.isArray(p.tids) && p.tids.length ? p.tids.filter(Boolean) : (row.tid && !nids.length ? [row.tid] : []);
   const qz = {
     id: row.id,
     userId: row.user_id || '',
     title: row.title || 'Bộ đề ôn tập',
     date: row.review_date || today(),
     sid: row.sid || '',
-    tid: row.tid || '',
+    tid: row.tid || tids[0] || '',
+    tids,
     nid: row.nid || nids[0] || '',
     nids,
     tags: p.tags || '',
@@ -166,19 +188,21 @@ async function saveQuizSet(qz, silentToast = false) {
   if (client && currentUser) {
     try {
       const linkedIds = quizNoteIds(qz);
+      const linkedTopicIds = quizTopicIds(qz);
       const row = {
         id: qz.id,
         user_id: qz.userId || currentUser.id,
         title: qz.title,
         review_date: qz.date,
         sid: qz.sid || '',
-        tid: qz.tid || '',
+        tid: linkedTopicIds[0] || qz.tid || '',
         nid: linkedIds[0] || '',
         source_file_name: qz.sourceFileName || '',
         created_by: qz.createdBy || getMemberName(),
         payload: {
           questions: qz.questions || [],
           nids: linkedIds,
+          tids: linkedTopicIds,
           tags: qz.tags || '',
           completed: Boolean(qz.completed),
           completedAt: qz.completedAt || '',
@@ -1205,23 +1229,43 @@ async function parseQuestionsWithAI(rawText, fileName, subjectName, onProgress) 
 }
 
 // --- Modal: + Tạo bộ đề ôn tập mới ---
-function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = []) {
-  if (!hostEl) return { getSelected: () => [], setSid: () => {} };
+function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialTids = []) {
+  if (!hostEl) return { getSelected: () => [], getSelectedTopics: () => [], setSid: () => {} };
   const selected = new Set((initialNids || []).filter(Boolean));
+  const selectedTopics = new Set((initialTids || []).filter(Boolean));
   let curSid = initialSid || '';
   let searchQ = '';
+  let lastClickedIdx = -1;
+
+  const getChapters = () => {
+    return (S.topics || []).filter(t =>
+      (!curSid || t.sid === curSid) &&
+      !String(t.id).includes('-topic-lesson-') &&
+      !String(t.id).startsWith('topic-note-')
+    );
+  };
 
   const getPool = () => {
-    const base = S.notes.filter(n => (!curSid || n.sid === curSid) && !(typeof isPersonalNote === 'function' && isPersonalNote(n)));
+    const base = S.notes.filter(n => (!curSid || n.sid === curSid) && !(typeof isPersonalNote === 'function' && isPersonalNote(n)) && !(typeof isSessionNote === 'function' && isSessionNote(n)));
     return base.sort((a, b) => (a.order || 999) - (b.order || 999));
   };
 
   function renderPicker() {
+    const chapters = getChapters();
     const pool = getPool();
     const nq = normalize(searchQ);
     const filtered = nq
       ? pool.filter(n => normalize([n.name, topic(n.tid), sub(n.sid).name].join(' ')).includes(nq))
       : pool;
+    const shown = filtered.slice(0, 120);
+
+    const selTopicChips = [...selectedTopics].map(tid => {
+      const tp = (S.topics || []).find(x => x.id === tid);
+      return tp
+        ? '<span class="qz-sel-chip is-topic-chip"><span>📚 ' + esc(tp.name) + '</span><button type="button" data-qz-unpick-topic="' + esc(tid) + '" aria-label="Bỏ chương">×</button></span>'
+        : '';
+    }).filter(Boolean).join('');
+
     const selChips = [...selected].map(id => {
       const nn = note(id);
       return nn
@@ -1229,16 +1273,28 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = []) {
         : '';
     }).filter(Boolean).join('');
 
+    const chapPickerHtml = chapters.length
+      ? '<div class="qz-chap-picker"><small class="muted" style="display:block;margin-bottom:4px">Gắn nhanh cả chương / chủ đề (tiết kiệm dung lượng):</small><div class="filters" style="margin:0;gap:5px">' +
+          chapters.map(t => {
+            const on = selectedTopics.has(t.id);
+            return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-qz-pick-topic="' + esc(t.id) + '" style="padding:3px 9px;font-size:12px">📚 ' + esc(t.name) + '</button>';
+          }).join('') +
+        '</div></div>'
+      : '';
+
     hostEl.innerHTML =
       '<div class="qz-multi-picker">' +
-        '<div class="qz-sel-chips">' + (selChips || '<small class="muted">Chưa gắn bài cụ thể (Đề tổng hợp) — chọn nhiều bài bên dưới</small>') + '</div>' +
+        '<div class="qz-sel-chips">' + ((selTopicChips + selChips) || '<small class="muted">Chưa gắn chương hoặc bài cụ thể (Đề tổng hợp) — chọn nhanh bên dưới</small>') + '</div>' +
+        chapPickerHtml +
         '<input type="search" class="qz-pick-search" value="' + esc(searchQ) + '" placeholder="🔍 Tìm tên bài học hoặc chương để gắn nhãn…">' +
+        '<small class="muted" style="display:block;margin:2px 0 4px">Mẹo: Giữ <b>Shift + bấm</b> để chọn liên tục nhiều bài cùng lúc.</small>' +
         '<div class="qz-pick-list">' +
-          (filtered.slice(0, 80).map(n => {
-            const on = selected.has(n.id);
-            return '<label class="qz-pick-item' + (on ? ' on' : '') + '">' +
-              '<input type="checkbox" data-qz-pick="' + esc(n.id) + '" ' + (on ? 'checked' : '') + '>' +
-              '<span><b>' + (n.order ? (n.order + '. ') : '') + esc(n.name) + '</b><small>' + esc(topic(n.tid)) + '</small></span>' +
+          (shown.map((n, idx) => {
+            const on = selected.has(n.id) || (n.tid && selectedTopics.has(n.tid));
+            const byChap = Boolean(n.tid && selectedTopics.has(n.tid));
+            return '<label class="qz-pick-item' + (on ? ' on' : '') + (byChap ? ' by-chap' : '') + '" data-qz-idx="' + idx + '">' +
+              '<input type="checkbox" data-qz-pick="' + esc(n.id) + '" data-qz-idx="' + idx + '" ' + (on ? 'checked' : '') + (byChap ? ' disabled' : '') + '>' +
+              '<span><b>' + (n.order ? (n.order + '. ') : '') + esc(n.name) + '</b><small>' + esc(topic(n.tid)) + (byChap ? ' · Đã gắn cả chương' : '') + '</small></span>' +
             '</label>';
           }).join('') || '<small class="muted" style="padding:8px;display:block">Không tìm thấy bài học khớp từ khóa.</small>') +
         '</div>' +
@@ -1248,16 +1304,45 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = []) {
     if (inp) {
       inp.oninput = () => {
         searchQ = inp.value;
+        lastClickedIdx = -1;
         const pos = inp.selectionStart;
         renderPicker();
         const nextInp = hostEl.querySelector('.qz-pick-search');
         if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch {} }
       };
     }
+    hostEl.querySelectorAll('[data-qz-pick-topic]').forEach(b => {
+      b.onclick = () => {
+        const tid = b.dataset.qzPickTopic;
+        if (selectedTopics.has(tid)) selectedTopics.delete(tid);
+        else selectedTopics.add(tid);
+        renderPicker();
+      };
+    });
+    hostEl.querySelectorAll('[data-qz-unpick-topic]').forEach(b => {
+      b.onclick = () => {
+        selectedTopics.delete(b.dataset.qzUnpickTopic);
+        renderPicker();
+      };
+    });
     hostEl.querySelectorAll('[data-qz-pick]').forEach(cb => {
-      cb.onchange = () => {
-        if (cb.checked) selected.add(cb.dataset.qzPick);
-        else selected.delete(cb.dataset.qzPick);
+      cb.onclick = ev => {
+        const idx = Number(cb.dataset.qzIdx);
+        const nid = cb.dataset.qzPick;
+        const targetState = cb.checked;
+        if (ev.shiftKey && lastClickedIdx >= 0 && idx >= 0) {
+          const [lo, hi] = [Math.min(lastClickedIdx, idx), Math.max(lastClickedIdx, idx)];
+          for (let i = lo; i <= hi; i++) {
+            const row = shown[i];
+            if (!row || (row.tid && selectedTopics.has(row.tid))) continue;
+            if (targetState) selected.add(row.id);
+            else selected.delete(row.id);
+          }
+        } else {
+          if (targetState) selected.add(nid);
+          else selected.delete(nid);
+        }
+        lastClickedIdx = idx;
         renderPicker();
       };
     });
@@ -1272,7 +1357,8 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = []) {
   renderPicker();
   return {
     getSelected: () => [...selected],
-    setSid: nextSid => { curSid = nextSid; renderPicker(); }
+    getSelectedTopics: () => [...selectedTopics],
+    setSid: nextSid => { curSid = nextSid; lastClickedIdx = -1; renderPicker(); }
   };
 }
 
@@ -1288,21 +1374,23 @@ function openEditQuizLinksModal(quizId) {
     field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false),
     async v => {
       const nids = pickerApi.getSelected();
+      const tids = pickerApi.getSelectedTopics();
       const firstNote = nids[0] ? note(nids[0]) : null;
       qz.sid = v.sid;
       qz.nids = nids;
       qz.nid = nids[0] || '';
-      qz.tid = firstNote?.tid || '';
+      qz.tids = tids;
+      qz.tid = tids[0] || firstNote?.tid || '';
       qz.tags = String(v.tags || '').trim();
       await saveQuizSet(qz, false);
       dlg.close();
       render();
-      toast('Đã cập nhật liên kết (' + nids.length + ' bài) & nhãn cho bộ đề!');
+      toast('Đã cập nhật liên kết (' + tids.length + ' chương, ' + nids.length + ' bài) & nhãn cho bộ đề!');
     },
     'Lưu liên kết & Nhãn'
   );
   const formEl = dlg.querySelector('form');
-  const pickerApi = setupQuizMultiNotePicker(formEl.querySelector('#quizEditLinksHost'), curSid, quizNoteIds(qz));
+  const pickerApi = setupQuizMultiNotePicker(formEl.querySelector('#quizEditLinksHost'), curSid, quizNoteIds(qz), quizTopicIds(qz));
   if (formEl.elements.sid) {
     formEl.elements.sid.onchange = () => pickerApi.setSid(formEl.elements.sid.value);
   }
@@ -1383,6 +1471,7 @@ function openCreateQuizModal(preset = {}) {
       const finalTitle = (v.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '') || ('Ôn tập ' + sub(v.sid).name);
       const finalDate = v.date || autoDate || today();
       const pickedNids = createPickerApi.getSelected();
+      const pickedTids = createPickerApi.getSelectedTopics();
       const linkedNote = pickedNids[0] ? note(pickedNids[0]) : null;
 
       const newQuiz = {
@@ -1391,7 +1480,8 @@ function openCreateQuizModal(preset = {}) {
         title: finalTitle.normalize('NFC'),
         date: finalDate,
         sid: v.sid,
-        tid: linkedNote?.tid || initTid || '',
+        tid: pickedTids[0] || linkedNote?.tid || initTid || '',
+        tids: pickedTids,
         nid: pickedNids[0] || '',
         nids: pickedNids,
         tags: String(v.tags || '').trim(),
@@ -1422,7 +1512,7 @@ function openCreateQuizModal(preset = {}) {
   // Sync multi-lesson picker when subject changes + auto-fill title/date on file pick
   const formEl = dlg.querySelector('form');
   const sidSel = formEl.elements.sid;
-  const createPickerApi = setupQuizMultiNotePicker(formEl.querySelector('#quizCreateLinksHost'), sid, initNids);
+  const createPickerApi = setupQuizMultiNotePicker(formEl.querySelector('#quizCreateLinksHost'), sid, initNids, initTid ? [initTid] : []);
   const fileIn = formEl.elements.quizFile;
   if (sidSel) {
     sidSel.onchange = () => createPickerApi.setSid(sidSel.value);

@@ -1347,6 +1347,7 @@ function renderLessonRow(n,showOrder=true){
 
   const sn=typeof sessionNoteForLesson==='function'?sessionNoteForLesson(n.id):null;
   const hasSession=Boolean(sn&&hasWrittenNote(sn));
+  const linkedQuizzes=typeof quizzesForNote==='function'?quizzesForNote(n.id):[];
   const barHtml=isBarOpen?('<div class="lib-lesson-sub-bar">'+renderLessonBarHtml(n)+'</div>'):'';
   const drawerHtml=(activeDrawer&&typeof renderLessonDrawerHtml==='function')
     ? '<div class="lib-lesson-drawer">'+renderLessonDrawerHtml(n.id,activeDrawer)+'</div>'
@@ -1359,6 +1360,7 @@ function renderLessonRow(n,showOrder=true){
       '<button type="button" class="lesson-name lib-lesson-title" data-a="toggleLessonBar" data-id="'+esc(n.id)+'">'+
         '<span class="lib-lesson-title-txt">'+prefix+esc(n.name)+'</span>'+
         '<span class="lib-lesson-title-right">'+
+          (linkedQuizzes.length?'<span class="lib-quiz-pill" title="Có '+linkedQuizzes.length+' bộ đề ôn tập">'+ic('quiz')+' '+linkedQuizzes.length+'</span>':'')+
           '<span class="lib-session-pill" data-session-pill'+(hasSession?'':' hidden')+'>✓ Đã học</span>'+
           '<span class="lib-q-badge lib-q-badge-inline" data-q-badge'+(unread>0?'':' hidden')+'>'+(unread>99?'99+':unread)+'</span>'+
           '<span class="lib-row-arrow" aria-hidden="true">▾</span>'+
@@ -1395,10 +1397,14 @@ function renderUnifiedOutlineSection(nq){
     const topicBlocks=subTopics.map(t=>{
       const chapNotes=subNotes.filter(n=>n.tid===t.id).filter(matchesNote);
       const chapFiles=filesForTopic(t.id).filter(f=>!nq||normalize([f.name,extractCode(f.tags),f.tags,t.name].join(' ')).includes(nq));
-      if(nq&&!chapNotes.length&&!chapFiles.length&&!normalize(t.name).includes(nq))return '';
+      const chapQuizzes=(typeof quizzesForTopic==='function'?quizzesForTopic(t.id):[]).filter(q=>!nq||normalize([q.title,q.tags,t.name].join(' ')).includes(nq));
+      if(nq&&!chapNotes.length&&!chapFiles.length&&!chapQuizzes.length&&!normalize(t.name).includes(nq))return '';
       const isChapOpen=Boolean(nq||libTag)||!libCollapsedChaps.has(t.id);
       const chapFilesHtml=chapFiles.length
         ? '<div class="lib-chap-files">'+chapFiles.map(f=>{const canDelF=!/^bsnt26-.*-pdf$/.test(String(f.id))&&(!f.shared||canDeleteShared(f));return '<span class="lib-mini-file-wrap"><button type="button" class="chip lib-chap-file-chip" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">'+docChipPrefix(f)+'<span>'+esc(f.name)+'</span></button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp" aria-label="Xóa tệp">✕</button>':'')+'</span>'}).join('')+'</div>'
+        : '';
+      const chapQuizzesHtml=chapQuizzes.length
+        ? '<div class="lib-chap-files lib-chap-quizzes">'+chapQuizzes.map(qz=>'<button type="button" class="chip lib-chap-quiz-chip" data-a="quizOpen" data-id="'+esc(qz.id)+'" title="Mở bộ đề ôn tập: '+esc(qz.title)+'">'+ic('quiz')+'<span>'+esc(qz.title)+'</span><small class="muted">('+(qz.questions?.length||0)+' câu)</small></button>').join('')+'</div>'
         : '';
       const lessonsHtml=isChapOpen
         ? (chapNotes.map(n=>renderLessonRow(n,true)).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
@@ -1407,10 +1413,12 @@ function renderUnifiedOutlineSection(nq){
           '<button type="button" class="lib-toggle-btn" data-a="toggleLibChap" data-id="'+esc(t.id)+'">'+
             '<span class="lib-toggle-caret">'+(isChapOpen?'▾':'▸')+'</span>'+
             '<h3 style="margin:0">'+esc(t.name)+'</h3>'+
-            '<small class="muted" style="font-weight:400"> · '+chapNotes.length+' bài'+(chapFiles.length?' · 📎 '+chapFiles.length+' tệp':'')+'</small>'+
+            '<small class="muted" style="font-weight:400"> · '+chapNotes.length+' bài'+(chapFiles.length?' · 📎 '+chapFiles.length+' tệp':'')+(chapQuizzes.length?' · '+chapQuizzes.length+' đề ôn tập':'')+'</small>'+
+            (chapQuizzes.length?'<span class="lib-quiz-pill lib-chap-quiz-badge" title="Chương có '+chapQuizzes.length+' bộ đề ôn tập">'+ic('quiz')+' '+chapQuizzes.length+'</span>':'')+
           '</button>'+
           btn('+ Thêm tài liệu vào chương','uploadForTopic',t.id,'link')+
         '</div>'+
+        chapQuizzesHtml+
         chapFilesHtml+
         lessonsHtml;
     }).filter(Boolean).join('');
