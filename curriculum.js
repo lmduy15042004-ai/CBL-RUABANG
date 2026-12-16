@@ -36,6 +36,57 @@ function installSyllabi(state) {
   return true;
 }
 
+function ensureAllSyllabusLessons(state) {
+  if (!state || !Array.isArray(state.subjects) || !Array.isArray(state.topics) || !Array.isArray(state.notes)) return false;
+  let changed = false;
+  const noteById = new Map();
+  for (const n of state.notes) {
+    if (n?.id && !noteById.has(n.id)) noteById.set(n.id, n);
+  }
+  for (const [index, book] of syllabi.entries()) {
+    const sid = 'bsnt26-' + book.key;
+    const fid = sid + '-pdf';
+    if (!state.subjects.some(s => s.id === sid)) {
+      state.subjects.push({ id: sid, name: book.name, color: palette[index], icon: '✧' });
+      changed = true;
+    }
+    const groups = new Map();
+    for (const [i, lesson] of book.lessons.entries()) {
+      if (!groups.has(lesson.group)) {
+        const gid = sid + '-group-' + groups.size;
+        groups.set(lesson.group, gid);
+        if (!state.topics.some(t => t.id === gid)) {
+          state.topics.push({ id: gid, sid, name: lesson.group });
+          changed = true;
+        }
+      }
+      const tid = groups.get(lesson.group);
+      const nid = sid + '-lesson-' + (i + 1);
+      const existing = noteById.get(nid);
+      if (!existing) {
+        const sourcePage = book.key === 'san' && i === 4 ? '1–2' : book.key === 'dt' && i === 5 ? '1–2' : lesson.page;
+        const body = '<p>Đề cương BSNT 2026 · ' + esc(book.name) + ' · Trang ' + sourcePage + '</p><h3>Nội dung ôn tập</h3><ul>' +
+          (lesson.scope.length ? lesson.scope : [lesson.name]).map(item => '<li>' + esc(item) + '</li>').join('') + '</ul>';
+        const createdNote = {
+          id: nid, sid, tid, name: lesson.name, tags: 'Đề cương BSNT 2026', body,
+          created: today(), updated: today(), due: '', step: 0, mastery: 0, learned: false,
+          syllabusKey: book.key, sourceFile: fid, order: i + 1
+        };
+        state.notes.push(createdNote);
+        noteById.set(nid, createdNote);
+        changed = true;
+      } else {
+        if (existing.sid !== sid) { existing.sid = sid; changed = true; }
+        if (existing.tid !== tid) { existing.tid = tid; changed = true; }
+        if (existing.syllabusKey !== book.key) { existing.syllabusKey = book.key; changed = true; }
+        if (existing.order !== i + 1) { existing.order = i + 1; changed = true; }
+        if (!existing.name) { existing.name = lesson.name; changed = true; }
+      }
+    }
+  }
+  return changed;
+}
+
 function curriculumPanel() {
   return '<section class="card curriculum"><h2>Đề cương BSNT 2026</h2>'+
     syllabi.map(book=>{

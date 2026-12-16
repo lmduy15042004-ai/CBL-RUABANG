@@ -766,6 +766,7 @@ async function init(){
   if(!Array.isArray(S.quizzes))S.quizzes=[];
   if(!S.subjects.length)S.syllabusVersion=0;
   const installed=installSyllabi(S);
+  const ensuredSyllabi=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
   const cleaned=enforceSyllabusOnly(S);
   const logApplied=applyStudyLogData(S);
   const eventsCleaned=cleanSeededEvents(S);
@@ -775,7 +776,7 @@ async function init(){
   try{opted=await optimizeLegacyWorkspace(S)}catch{}
   const sessMig=migrateLegacyNotesToSessionNotes(S);
   const sessTagMig=ensureSessionNoteTags(S);
-  if(db&&(prepped||installed||cleaned||logApplied||eventsCleaned||wordNotesMig||opted||sessMig||sessTagMig)){
+  if(db&&(prepped||installed||ensuredSyllabi||cleaned||logApplied||eventsCleaned||wordNotesMig||opted||sessMig||sessTagMig)){
     try{await persist()}catch(e){console.warn('persist fallback:',e)}
   }
   if(typeof loadLocalLessonReads==='function')loadLocalLessonReads();
@@ -786,7 +787,8 @@ async function init(){
   if(typeof syncSharedNotes==='function'){
     await syncSharedNotes(true);
     const remig=migrateWordPersonalNotesAndTopics(S);
-    if(remig)await persist();
+    const reEnsured=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
+    if(remig||reEnsured)await persist();
     for(const mn of S.notes.filter(x=>x&&x._needsCloudSync)){
       delete mn._needsCloudSync;
       if(typeof pushNoteToCloud==='function')await pushNoteToCloud(mn,true);
@@ -1256,7 +1258,8 @@ function renderUnifiedOutlineSection(nq){
         lessonsHtml;
     }).filter(Boolean).join('');
 
-    const ungrouped=subNotes.filter(n=>!n.tid).filter(matchesNote);
+    const validTopicIds=new Set(subTopics.map(t=>t.id));
+    const ungrouped=subNotes.filter(n=>!n.tid||!validTopicIds.has(n.tid)).filter(matchesNote);
     if(nq&&!topicBlocks&&!ungrouped.length&&!normalize(s.name).includes(nq))return '';
 
     const isSubOpen=Boolean(nq||libTag)||!libCollapsedSubs.has(s.id);
