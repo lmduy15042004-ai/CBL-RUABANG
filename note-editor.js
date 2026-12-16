@@ -452,10 +452,11 @@ async function syncSharedNotes(silent = true) {
       const nids = Array.isArray(row.nids)
         ? row.nids
         : (Array.isArray(metaBlk?.nids) ? metaBlk.nids : (existing?.nids || []));
+      const sylMatch = String(row.id || '').match(/^bsnt26-([a-z0-9]+)-lesson-(\d+)$/);
       const incoming = {
         id: row.id,
         sid: row.sid || (existing?.sid || S.subjects[0]?.id || ''),
-        tid: row.tid || (existing?.tid || ''),
+        tid: (sylMatch && existing?.tid) ? existing.tid : (row.tid || existing?.tid || ''),
         nids: [...new Set((nids || []).filter(Boolean))],
         name: row.name || (existing?.name || 'Bài soạn'),
         tags: row.tags || '',
@@ -463,7 +464,12 @@ async function syncSharedNotes(silent = true) {
         blocks: cleanBlocks && cleanBlocks.length ? cleanBlocks : (existing?.blocks || null),
         updatedBy: row.updated_by || 'Thành viên',
         updated: row.updated || today(),
-        updatedAtMs: cloudTs || Date.now()
+        updatedAtMs: cloudTs || Date.now(),
+        ...(sylMatch ? {
+          syllabusKey: existing?.syllabusKey || sylMatch[1],
+          sourceFile: existing?.sourceFile || ('bsnt26-' + sylMatch[1] + '-pdf'),
+          order: existing?.order || Number(sylMatch[2])
+        } : {})
       };
       if (existing) {
         if (!existing.updatedAtMs || cloudTs >= existing.updatedAtMs) {
@@ -481,6 +487,8 @@ async function syncSharedNotes(silent = true) {
         changed = true;
       }
     }
+    if (typeof ensureAllSyllabusLessons === 'function' && ensureAllSyllabusLessons(S)) changed = true;
+    if (typeof repairTaggedAndCblNotes === 'function' && repairTaggedAndCblNotes(S)) changed = true;
     if (changed) {
       await persist();
       if (!dlg.open) render();

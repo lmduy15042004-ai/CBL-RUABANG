@@ -1057,7 +1057,7 @@ async function init(){
     const remig=migrateWordPersonalNotesAndTopics(S);
     const reEnsured=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
     const reRepaired=repairTaggedAndCblNotes(S);
-    if(remig||reEnsured||reRepaired)await persist();
+    if(remig||reEnsured||reRepaired){await persist();if(!dlg.open)render()}
     for(const mn of S.notes.filter(x=>x&&x._needsCloudSync)){
       delete mn._needsCloudSync;
       if(typeof pushNoteToCloud==='function')await pushNoteToCloud(mn,true);

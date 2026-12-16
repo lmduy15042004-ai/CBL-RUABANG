@@ -79,9 +79,74 @@ function ensureAllSyllabusLessons(state) {
         if (existing.sid !== sid) { existing.sid = sid; changed = true; }
         if (existing.tid !== tid) { existing.tid = tid; changed = true; }
         if (existing.syllabusKey !== book.key) { existing.syllabusKey = book.key; changed = true; }
+        if (existing.sourceFile !== fid) { existing.sourceFile = fid; changed = true; }
         if (existing.order !== i + 1) { existing.order = i + 1; changed = true; }
         if (!existing.name) { existing.name = lesson.name; changed = true; }
       }
+    }
+  }
+  const canonByKey = new Map();
+  if (typeof normalize === 'function') {
+    for (const book of syllabi) {
+      const sid = 'bsnt26-' + book.key;
+      for (const [i, lesson] of book.lessons.entries()) {
+        const nid = sid + '-lesson-' + (i + 1);
+        canonByKey.set(sid + '||' + normalize(lesson.name), nid);
+      }
+    }
+    const isPers = n => (typeof isPersonalNote === 'function' && isPersonalNote(n)) || /^pnote::/.test(String(n?.id || ''));
+    const isSess = n => (typeof isSessionNote === 'function' && isSessionNote(n)) || /^snote::/.test(String(n?.id || ''));
+    const toRemove = new Set();
+    for (const n of state.notes) {
+      if (!n || !n.id || n.syllabusKey || isPers(n) || isSess(n)) continue;
+      if (Array.isArray(n.nids) && n.nids.length > 0) continue;
+      const canonId = canonByKey.get((n.sid || '') + '||' + normalize(n.name || ''));
+      if (!canonId || canonId === n.id) continue;
+      const canon = noteById.get(canonId);
+      if (!canon) continue;
+      for (const other of state.notes) {
+        if (!other) continue;
+        if (Array.isArray(other.nids) && other.nids.includes(n.id)) {
+          other.nids = [...new Set(other.nids.map(x => x === n.id ? canonId : x))];
+          changed = true;
+        }
+        const pm = String(other.id || '').match(/^pnote::(.+?)::(doraemon|koi|seiryu)(?:::(.+))?$/);
+        if (pm && pm[1] === n.id) {
+          const curNids = Array.isArray(other.nids) ? other.nids.filter(Boolean) : [];
+          if (!curNids.includes(canonId)) {
+            other.nids = [...curNids, canonId];
+            changed = true;
+          }
+        }
+        if (other.id === ('snote::' + n.id)) {
+          const curNids = Array.isArray(other.nids) ? other.nids.filter(Boolean) : [];
+          if (!curNids.includes(canonId)) {
+            other.nids = [...curNids, canonId];
+            changed = true;
+          }
+        }
+      }
+      for (const arrKey of ['files', 'events', 'reviews']) {
+        if (Array.isArray(state[arrKey])) {
+          for (const item of state[arrKey]) {
+            if (item && item.nid === n.id) { item.nid = canonId; changed = true; }
+          }
+        }
+      }
+      if (n.learned && !canon.learned) { canon.learned = true; changed = true; }
+      if ((Number(n.mastery) || 0) > (Number(canon.mastery) || 0)) { canon.mastery = n.mastery; changed = true; }
+      const hasBody = typeof hasWrittenNote === 'function' ? hasWrittenNote(n) : Boolean(String(n.body || '').replace(/<[^>]+>/g, '').trim());
+      if (hasBody) {
+        n.nids = [canonId];
+        n.tid = canon.tid || n.tid || '';
+        changed = true;
+      } else {
+        toRemove.add(n.id);
+        changed = true;
+      }
+    }
+    if (toRemove.size) {
+      state.notes = state.notes.filter(x => x && !toRemove.has(x.id));
     }
   }
   return changed;
