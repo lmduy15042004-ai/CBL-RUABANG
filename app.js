@@ -1090,14 +1090,55 @@ function eventDetail(id){
   let n=note(e.nid),files=[...sharedFiles,...S.files].filter(f=>f.tid&&f.tid===e.tid);
   const isRec=recState.active&&recState.eventId===id;
   const rowsHtml=(e.summaryRows&&e.summaryRows.length)?'<table class="ai-summary-table"><tr><th>Chủ đề</th><th>Nội dung trọng tâm</th><th>Ghi chú / Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic)+'</b></td><td>'+esc(r.keyPoints)+'</td><td>'+esc(r.action)+'</td></tr>').join('')+'</table>':'';
-  const studyToolbar='<div class="editbar event-editbar">'+
-    Object.entries({h:'Tiêu đề',bold:'Đậm',italic:'Nghiêng',mark:'Tô sáng',insertUnorderedList:'Danh sách',image:'🖼 Thêm ảnh'}).map(([k,l])=>'<button type="button" class="'+(k==='image'?'img-add-btn':'')+'" data-efmt="'+k+'">'+l+'</button>').join('')+
+  const icoSvg=(d)=>'<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">'+d+'</svg>';
+  const studyToolbar='<div class="nb-toolbar wc-ribbon event-editbar" role="toolbar" aria-label="Thanh công cụ soạn thảo Word">'+
+    '<div class="nb-tb-group wc-styles-gal">'+
+      '<button type="button" data-efmt="p" title="Kiểu Chuẩn (Normal)">Chuẩn</button>'+
+      '<button type="button" data-efmt="h1" title="Tiêu đề 1 (Heading 1)"><b>H1</b></button>'+
+      '<button type="button" data-efmt="h2" title="Tiêu đề 2 (Heading 2)"><b>H2</b></button>'+
+      '<button type="button" data-efmt="h3" title="Tiêu đề 3 (Heading 3)"><b>H3</b></button>'+
+      '<button type="button" data-efmt="blockquote" title="Trích dẫn">❝</button>'+
+    '</div>'+
+    '<span class="nb-tb-sep"></span>'+
+    '<div class="nb-tb-group">'+
+      '<button type="button" data-efmt="bold" title="In đậm (Ctrl+B)"><b>B</b></button>'+
+      '<button type="button" data-efmt="italic" title="In nghiêng (Ctrl+I)"><i>I</i></button>'+
+      '<button type="button" data-efmt="underline" title="Gạch dưới (Ctrl+U)"><u>U</u></button>'+
+      '<button type="button" data-efmt="strikeThrough" title="Gạch ngang"><s>ab</s></button>'+
+      '<button type="button" data-efmt="subscript" title="Chỉ số dưới">x₂</button>'+
+      '<button type="button" data-efmt="superscript" title="Chỉ số trên">x²</button>'+
+      '<button type="button" data-efmt="mark" title="Tô sáng chữ"><span style="background:#ffeb98;padding:0 4px;border-radius:3px;color:#111">ab</span></button>'+
+      '<button type="button" data-efmt="red" title="Màu chữ đỏ"><span style="color:#dc2626;border-bottom:2px solid #dc2626;line-height:1">A</span></button>'+
+      '<button type="button" data-efmt="blue" title="Màu chữ xanh"><span style="color:#142c70;border-bottom:2px solid #142c70;line-height:1">A</span></button>'+
+      '<button type="button" data-efmt="removeFormat" title="Xóa định dạng">✕<sub>A</sub></button>'+
+    '</div>'+
+    '<span class="nb-tb-sep"></span>'+
+    '<div class="nb-tb-group">'+
+      '<button type="button" data-efmt="insertUnorderedList" title="Danh sách gạch đầu dòng">'+icoSvg('<circle cx="2.5" cy="4" r="1.1"/><rect x="5" y="3.2" width="9" height="1.5"/><circle cx="2.5" cy="8" r="1.1"/><rect x="5" y="7.2" width="9" height="1.5"/><circle cx="2.5" cy="12" r="1.1"/><rect x="5" y="11.2" width="9" height="1.5"/>')+'</button>'+
+      '<button type="button" data-efmt="insertOrderedList" title="Danh sách đánh số">'+icoSvg('<path d="M1.5 2.5h1.4v3.2h-.9V3.3h-.5zm0 4.8h1.8v.8h-.9v.4h.9v.8H1.5v-.8h.9v-.4h-.9zm0 4.3h1.8v2.4H1.5v-.7h1v-.2h-.7v-.6h.7v-.2h-1zM5 3.2h9v1.5H5zm0 4h9v1.5H5zm0 4h9v1.5H5z"/>')+'</button>'+
+      '<button type="button" data-efmt="outdent" title="Giảm thụt lề">'+icoSvg('<path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm0 3.5h8v1.5H6zm-4 3.5h12V15H2zM4.5 6.3L2 8.5l2.5 2.2z"/>')+'</button>'+
+      '<button type="button" data-efmt="indent" title="Tăng thụt lề">'+icoSvg('<path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm0 3.5h8v1.5H6zm-4 3.5h12V15H2zM2 6.3l2.5 2.2L2 10.7z"/>')+'</button>'+
+      '<button type="button" data-efmt="justifyLeft" title="Căn trái">'+icoSvg('<path d="M2 3h12v1.5H2zm0 3.5h8V8H2zm0 3.5h12v1.5H2zm0 3.5h8V15H2z"/>')+'</button>'+
+      '<button type="button" data-efmt="justifyCenter" title="Căn giữa">'+icoSvg('<path d="M2 3h12v1.5H2zm2 3.5h8V8H4zm-2 3.5h12v1.5H2zm2 3.5h8V15H4z"/>')+'</button>'+
+      '<button type="button" data-efmt="justifyRight" title="Căn phải">'+icoSvg('<path d="M2 3h12v1.5H2zm4 3.5h8V8H6zm-4 3.5h12v1.5H2zm4 3.5h8V15H6z"/>')+'</button>'+
+      '<button type="button" data-efmt="justifyFull" title="Căn đều">'+icoSvg('<path d="M2 3h12v1.5H2zm0 3.5h12V8H2zm0 3.5h12v1.5H2zm0 3.5h12V15H2z"/>')+'</button>'+
+    '</div>'+
+    '<span class="nb-tb-sep"></span>'+
+    '<div class="nb-tb-group">'+
+      '<button type="button" class="img-add-btn" data-efmt="image" title="Chèn hình ảnh">🖼 Ảnh</button>'+
+      '<button type="button" data-efmt="undo" title="Hoàn tác (Ctrl+Z)">↶</button>'+
+      '<button type="button" data-efmt="redo" title="Làm lại (Ctrl+Y)">↷</button>'+
+    '</div>'+
     '</div>';
-  const studyHtml='<div class="study-pad"><div class="spread"><h3>✦ Tự soạn bằng tay</h3><div class="row">'+(n?btn('Chép vào bài học','syncEventNoteToLesson',id,'link'):'')+btn('Lưu bài soạn','saveEventNote',id,'primary')+'</div></div>'+
+  const rulerTicks=Array.from({length:17},(_,i)=>'<span style="left:'+(i*6.25)+'%">'+(i||'')+'</span>').join('');
+  const studyHtml='<div class="study-pad event-word-pad"><div class="spread"><h3>✦ Tự soạn bằng tay</h3><div class="row">'+(n?btn('Chép vào bài học','syncEventNoteToLesson',id,'link'):'')+btn('Lưu bài soạn','saveEventNote',id,'primary')+'</div></div>'+
     studyToolbar+
-    '<div id="eventStudyEditor" class="study-editor" contenteditable="true" role="textbox" aria-label="Tự soạn bằng tay" data-placeholder="Ghi chép kiến thức, chèn ảnh minh họa hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">'+studyNoteToHtml(e.studyNote||'')+'</div>'+
+    '<div class="event-word-canvas">'+
+      '<div class="wc-ruler event-word-ruler" aria-hidden="true"><div class="wc-ruler-inner">'+rulerTicks+'</div></div>'+
+      '<div id="eventStudyEditor" class="study-editor event-word-page" contenteditable="true" role="textbox" aria-label="Tự soạn bằng tay" data-placeholder="Ghi chép kiến thức, chèn ảnh minh họa hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">'+studyNoteToHtml(e.studyNote||'')+'</div>'+
+    '</div>'+
     '<input hidden style="display:none" type="file" id="eventStudyImg" accept="image/*" multiple>'+
-    '<small class="muted">Mẹo: Bấm <b>🖼 Thêm ảnh</b> để chọn nhiều ảnh từ máy/điện thoại, hoặc dán ảnh trực tiếp (Ctrl+V).</small></div>';
+    '<small class="muted">Mẹo: Bấm <b>🖼 Ảnh</b> để chọn nhiều ảnh từ máy/điện thoại, hoặc dán ảnh trực tiếp (Ctrl+V).</small></div>';
   const recHtml='<div class="rec-box"><div class="spread"><h3>🎙 Thu âm &amp; AI Script</h3>'+(!getGeminiKey()?btn('Cài Gemini Key','geminiConfig','','link'):'<small class="muted">Đã sẵn sàng Gemini AI</small>')+'</div>'+
     '<div class="row" style="margin-top:8px">'+btn(isRec?'⏹ Dừng ghi âm':'🎙 Bắt đầu ghi âm','toggleRec',id,isRec?'primary':'')+(isRec?'<span class="rec-status"><i class="rec-dot"></i>Đang ghi <span id="recClock">'+fmtSec(recState.seconds)+'</span></span>':'')+(e.audioData&&!isRec?'<button type="button" id="aiSummarizeBtn" class="primary" data-a="aiSummarize" data-id="'+esc(id)+'">✨ AI tạo Script &amp; Bảng tóm tắt</button>':'')+(!e.audioData&&!isRec&&(e.transcript||e.studyNote)?'<button type="button" id="aiSummarizeBtn" data-a="aiSummarize" data-id="'+esc(id)+'">✨ Tạo bảng tóm tắt</button>':'')+'</div>'+
     (isRec?'<div id="recLiveScript" class="script-box">'+esc(recState.liveText||'Đang lắng nghe giọng nói tiếng Việt…')+'</div>':'')+
@@ -1106,6 +1147,23 @@ function eventDetail(id){
     rowsHtml+'</div>';
   modal(e.name,'<span class="badge">'+esc(status(e))+'</span><p>'+esc(sub(e.sid).name)+' · '+esc(topic(e.tid))+'</p><p>'+fmt(e.date)+' · '+e.start+'–'+e.end+' · '+((new Date(e.date+'T'+e.end)-new Date(e.date+'T'+e.start))/60000)+' phút</p><small>Ưu tiên '+esc(e.priority)+'</small><p>'+esc(e.memo)+'</p>'+studyHtml+recHtml+section('Lịch trình')+'<table><tr><th>Thời gian</th><th>Nội dung</th></tr>'+e.agenda.map(a=>'<tr><td>'+esc(a[0])+'</td><td>'+esc(a[1])+'</td></tr>').join('')+'</table>'+section('Tài liệu liên quan')+(n?btn(esc(n.name),'note',n.id):'')+files.map(f=>btn(esc(f.name),'file',f.id)).join('')+(!n&&!files.length?empty('Chưa có tài liệu liên kết.'):'')+(e.result?'<p>Đã học '+e.result.minutes+' phút · Mức hiểu '+e.result.understand+'/5 · '+esc(e.result.memo)+'</p>':'')+'<div class="actions">'+btn('Chỉnh sửa','editEvent',id)+btn('Xóa','delEvent',id)+(e.status!=='Đã hoàn thành'?(e.status!=='Đang học'?btn('Bắt đầu học','startEvent',id):'')+btn('Hoàn thành','finishEvent',id,'primary'):'')+'</div>');
   const ed=$('#eventStudyEditor'), bar=dlg.querySelector('.event-editbar'), imgIn=$('#eventStudyImg');
+  const syncEventFmtState=()=>{
+    if(!bar||!ed)return;
+    const stateCmds=['bold','italic','underline','strikeThrough','subscript','superscript','insertUnorderedList','insertOrderedList','justifyLeft','justifyCenter','justifyRight','justifyFull'];
+    stateCmds.forEach(c=>{
+      const btnEl=bar.querySelector('[data-efmt="'+c+'"]');
+      if(btnEl){try{btnEl.classList.toggle('on',Boolean(document.queryCommandState(c)))}catch{}}
+    });
+    let blk='p';
+    try{
+      const v=String(document.queryCommandValue('formatBlock')||'').replace(/[<>]/g,'').toLowerCase();
+      if(['p','h1','h2','h3','blockquote'].includes(v))blk=v;
+    }catch{}
+    ['p','h1','h2','h3','blockquote'].forEach(t=>{
+      const btnEl=bar.querySelector('[data-efmt="'+t+'"]');
+      if(btnEl)btnEl.classList.toggle('on',blk===t);
+    });
+  };
   if(bar){
     bar.onmousedown=ev=>ev.preventDefault();
     bar.onclick=ev=>{
@@ -1113,10 +1171,19 @@ function eventDetail(id){
       const k=b.dataset.efmt;
       if(k==='image'){imgIn?.click();return}
       ed?.focus();
-      const cmds={h:['formatBlock','h3'],mark:['hiliteColor','#ffeb98']};
+      const cmds={
+        p:['formatBlock','p'],h1:['formatBlock','h1'],h2:['formatBlock','h2'],h3:['formatBlock','h3'],blockquote:['formatBlock','blockquote'],
+        mark:['hiliteColor','#ffeb98'],red:['foreColor','#dc2626'],blue:['foreColor','#142c70']
+      };
       const [cmd,val]=cmds[k]||[k,null];
       document.execCommand(cmd,false,val);
+      syncEventFmtState();
     };
+  }
+  if(ed){
+    ed.addEventListener('keyup',syncEventFmtState);
+    ed.addEventListener('mouseup',syncEventFmtState);
+    ed.addEventListener('focus',syncEventFmtState);
   }
   if(imgIn){
     imgIn.onchange=async ev=>{
