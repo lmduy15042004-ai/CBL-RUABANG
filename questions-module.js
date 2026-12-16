@@ -417,7 +417,12 @@ function updateLessonBadgeOnly(lessonId) {
   const qCount = qs.length;
   const unresolved = qs.filter(q => !q.is_resolved).length;
   const unread = getUnreadQuestionCount(lessonId);
+  const sn = typeof sessionNoteForLesson === 'function' ? sessionNoteForLesson(lessonId) : null;
+  const hasSession = Boolean(sn && typeof hasWrittenNote === 'function' && hasWrittenNote(sn));
+  row.classList.toggle('has-session', hasSession);
   row.classList.toggle('has-questions', qCount > 0);
+  const sessPill = row.querySelector('[data-session-pill]');
+  if (sessPill) sessPill.hidden = !hasSession;
   const topBubble = row.querySelector('[data-q-top-bubble]');
   if (topBubble) {
     topBubble.hidden = qCount <= 0;

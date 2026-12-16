@@ -1172,18 +1172,21 @@ function renderLessonRow(n,showOrder=true){
   const isBarOpen=(typeof expandedLessonBars!=='undefined'&&expandedLessonBars.has(n.id))||Boolean(activeDrawer);
   const prefix=showOrder&&n.order?(n.order+'. '):'';
 
+  const sn=typeof sessionNoteForLesson==='function'?sessionNoteForLesson(n.id):null;
+  const hasSession=Boolean(sn&&hasWrittenNote(sn));
   const barHtml=isBarOpen?('<div class="lib-lesson-sub-bar">'+renderLessonBarHtml(n)+'</div>'):'';
   const drawerHtml=(activeDrawer&&typeof renderLessonDrawerHtml==='function')
     ? '<div class="lib-lesson-drawer">'+renderLessonDrawerHtml(n.id,activeDrawer)+'</div>'
     : '';
   const topBubbleTxt=unresolved>0?(unresolved+' thắc mắc'):(qCount+' thắc mắc');
 
-  return '<div class="lib-lesson-item'+(isBarOpen?' is-bar-open':'')+(qCount>0?' has-questions':'')+'" data-lesson-id="'+esc(n.id)+'">'+
+  return '<div class="lib-lesson-item'+(isBarOpen?' is-bar-open':'')+(hasSession?' has-session':'')+(qCount>0?' has-questions':'')+'" data-lesson-id="'+esc(n.id)+'">'+
     '<button type="button" class="lib-q-top-bubble" data-q-top-bubble data-a="toggleLessonDrawer" data-id="'+esc(n.id+'::questions')+'"'+(qCount>0?'':' hidden')+' title="Mở thắc mắc bài học">💬 '+esc(topBubbleTxt)+'</button>'+
     '<div class="lib-lesson-head">'+
       '<button type="button" class="lesson-name lib-lesson-title" data-a="toggleLessonBar" data-id="'+esc(n.id)+'">'+
         '<span class="lib-lesson-title-txt">'+prefix+esc(n.name)+'</span>'+
         '<span class="lib-lesson-title-right">'+
+          '<span class="lib-session-pill" data-session-pill'+(hasSession?'':' hidden')+'>✓ Đã học</span>'+
           '<span class="lib-q-badge lib-q-badge-inline" data-q-badge'+(unread>0?'':' hidden')+'>'+(unread>99?'99+':unread)+'</span>'+
           '<span class="lib-row-arrow" aria-hidden="true">▾</span>'+
         '</span>'+
@@ -1285,13 +1288,12 @@ function library(){
   let max=Math.max(1,Math.ceil(items.length/12));pg=Math.min(pg,max-1);let slice=items.slice(pg*12,pg*12+12);
   const statusLabel=!configured?'○ Chưa cấu hình Supabase':(!currentUser?'○ Chưa đăng nhập thành viên':(sharedOnline?'● '+esc(getMemberName())+' · Đã đồng bộ '+sharedFiles.length+' tài liệu nhóm':'○ Đang kết nối Supabase…'));
   const kindButtons=[['','Tất cả'],...DOC_CATS.map(c=>[c.id,c.label]),['Bài soạn','Bài soạn'],['PDF','PDF'],['Slide','Slide'],['Word','Word'],['Hình ảnh','Hình ảnh']];
-  return head('Thư viện & Bài soạn','Kho tài liệu nhóm, đề cương theo môn/chương, bài soạn Word và ôn tập đến hạn trong cùng một nơi.',topActions)+
+  return head('Thư viện & Bài soạn','Kho tài liệu nhóm, đề cương theo môn/chương và bài soạn Word trong cùng một nơi.',topActions)+
     '<div class="card"><div class="spread row" style="margin-bottom:10px"><span class="sync-pill '+((configured&&currentUser&&sharedOnline)?'':'off')+'">'+statusLabel+'</span><div class="row">'+(!configured?btn('Cấu hình Supabase','sbConfig','','chip'):(!currentUser?btn('Đăng nhập thành viên','openAuth','','chip primary'):btn('Tài khoản: '+esc(getMemberName()),'openAuth','','chip')+(getLocalUnsyncedFiles().length?btn('☁ Đẩy '+getLocalUnsyncedFiles().length+' tệp lên mây','pushLocalFiles','','chip primary'):'')+btn('↻ Đồng bộ','syncShared','','chip')))+'</div></div>'+
     '<input id="libQuery" type="search" aria-label="Tìm tài liệu" placeholder="Tìm tên bài, chương, tệp, #mã tag (vd: #NGOAI-05), phân loại, người đăng…" value="'+esc(query)+'">'+
     '<div class="filters">'+btn('Tài liệu nhóm ('+sharedFiles.length+')'+(onlyShared?' ×':''),'toggleShared','','chip '+(onlyShared?'on':''))+kindButtons.map(([k,l])=>btn(l+(k&&kind===k?' ×':''),'kind',k,'chip '+((!k&&!kind&&!onlyShared&&!libTag)||(k&&kind===k)?'on':''))).join('')+((onlyShared||kind||libSub||libTag||query)?btn('✕ Bỏ bộ lọc','clearLibFilters','','chip filter-clear-btn'):'')+'</div>'+
     '<div class="filters">'+[['','Tất cả môn'],...pairs(S.subjects)].map(([id,t])=>btn(esc(t)+(id&&libSub===id?' ×':''),'libSub',id,'chip '+(libSub===id?'on':''))).join('')+'</div>'+
     (()=>{const usedTags=getUsedLibraryTags();return usedTags.length?'<div class="filters lib-tag-row"><span class="muted" style="font-size:12px;align-self:center">🏷 Tag:</span>'+usedTags.map(tg=>btn(esc(tg.label)+' ('+tg.count+')'+(libTag===tg.key?' ×':''),'libTag',tg.key,'chip '+(libTag===tg.key?'on':''))).join('')+'</div>':''})()+'</div>'+
-    renderDueNotesReviewSection()+
     renderUnifiedOutlineSection(nq)+
     '<div class="spread section"><h2>Kho tài liệu ('+items.length+')</h2><div>'+btn('Lưới','grid','','chip '+(!list?'on':''))+btn('Danh sách','list','','chip '+(list?'on':''))+'</div></div>'+
     S.subjects.map(s=>{let a=slice.filter(n=>n.sid===s.id);return a.length?section(esc(s.icon)+' '+esc(s.name),'<small>'+items.filter(x=>x.sid===s.id).length+' mục</small>')+'<div class="shelf '+(list?'listview':'')+'">'+a.map(docCard).join('')+'</div>':''}).join('')+
