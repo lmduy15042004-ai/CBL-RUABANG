@@ -738,6 +738,14 @@ body.dark .lib-4btn.is-open{background:#1b2c4e;color:#93c5fd}
 .lib-4btn-cnt b{font-size:13px;font-variant-numeric:tabular-nums}
 .lib-q-badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center;box-shadow:0 1px 4px rgba(220,38,38,.45)}
 .lib-q-badge[hidden]{display:none!important}
+.lib-lesson-item.has-questions{position:relative;overflow:visible;margin:14px 0 8px;padding:6px 10px 4px;border:1.5px solid #ef4444;border-radius:12px;background:rgba(254,242,242,.72);content-visibility:visible}
+body.dark .lib-lesson-item.has-questions{background:rgba(127,29,29,.22);border-color:#f87171}
+.lib-lesson-item.has-questions .lib-lesson-title{color:#b91c1c}
+body.dark .lib-lesson-item.has-questions .lib-lesson-title{color:#fca5a5}
+.lib-q-top-bubble{position:absolute;top:-11px;right:14px;display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;border:1.5px solid #fff;background:#dc2626;color:#fff;font-size:11px;font-weight:700;line-height:1.3;cursor:pointer;box-shadow:0 2px 6px rgba(220,38,38,.32);z-index:2;transition:transform .12s ease,background .15s ease}
+.lib-q-top-bubble:hover{background:#b91c1c;transform:translateY(-1px)}
+body.dark .lib-q-top-bubble{border-color:#0f172a}
+.lib-q-top-bubble[hidden]{display:none!important}
 .lib-lesson-drawer{margin-top:8px;animation:enter .12s ease}
 .lib-drawer-inner{padding:11px 14px;border-radius:11px;border:1px solid var(--line);background:var(--pale)}
 .lib-drawer-col{display:flex;flex-direction:column;gap:8px}

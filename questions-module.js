@@ -406,7 +406,22 @@ function renderLessonDrawerHtml(lessonId, tab) {
 function updateLessonBadgeOnly(lessonId) {
   const row = document.querySelector('.lib-lesson-item[data-lesson-id="' + CSS.escape(lessonId) + '"]');
   if (!row) return;
+  const qs = getLessonQuestions(lessonId);
+  const qCount = qs.length;
+  const unresolved = qs.filter(q => !q.is_resolved).length;
   const unread = getUnreadQuestionCount(lessonId);
+  row.classList.toggle('has-questions', qCount > 0);
+  const topBubble = row.querySelector('[data-q-top-bubble]');
+  if (topBubble) {
+    topBubble.hidden = qCount <= 0;
+    if (qCount > 0) {
+      topBubble.textContent = '💬 ' + (unresolved > 0 ? (unresolved + ' thắc mắc') : (qCount + ' thắc mắc'));
+    }
+  }
+  const qTabBtn = row.querySelector('[data-drawer-tab="questions"] > span:first-of-type');
+  if (qTabBtn) {
+    qTabBtn.textContent = 'Thắc mắc' + (qCount ? ' (' + qCount + ')' : '');
+  }
   row.querySelectorAll('[data-q-badge]').forEach(badge => {
     badge.textContent = unread > 99 ? '99+' : String(unread);
     badge.hidden = unread <= 0;

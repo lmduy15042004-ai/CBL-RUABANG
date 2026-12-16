@@ -1104,6 +1104,9 @@ function renderLessonBarHtml(n){
 }
 
 function renderLessonRow(n,showOrder=true){
+  const qs=typeof getLessonQuestions==='function'?getLessonQuestions(n.id):[];
+  const qCount=qs.length;
+  const unresolved=qs.filter(q=>!q.is_resolved).length;
   const unread=typeof getUnreadQuestionCount==='function'?getUnreadQuestionCount(n.id):0;
   const activeDrawer=(typeof openLessonDrawers!=='undefined'&&openLessonDrawers.get(n.id))||'';
   const isBarOpen=(typeof expandedLessonBars!=='undefined'&&expandedLessonBars.has(n.id))||Boolean(activeDrawer);
@@ -1113,8 +1116,10 @@ function renderLessonRow(n,showOrder=true){
   const drawerHtml=(activeDrawer&&typeof renderLessonDrawerHtml==='function')
     ? '<div class="lib-lesson-drawer">'+renderLessonDrawerHtml(n.id,activeDrawer)+'</div>'
     : '';
+  const topBubbleTxt=unresolved>0?(unresolved+' thắc mắc'):(qCount+' thắc mắc');
 
-  return '<div class="lib-lesson-item'+(isBarOpen?' is-bar-open':'')+'" data-lesson-id="'+esc(n.id)+'">'+
+  return '<div class="lib-lesson-item'+(isBarOpen?' is-bar-open':'')+(qCount>0?' has-questions':'')+'" data-lesson-id="'+esc(n.id)+'">'+
+    '<button type="button" class="lib-q-top-bubble" data-q-top-bubble data-a="toggleLessonDrawer" data-id="'+esc(n.id+'::questions')+'"'+(qCount>0?'':' hidden')+' title="Mở thắc mắc bài học">💬 '+esc(topBubbleTxt)+'</button>'+
     '<div class="lib-lesson-head">'+
       '<button type="button" class="lesson-name lib-lesson-title" data-a="toggleLessonBar" data-id="'+esc(n.id)+'">'+
         '<span class="lib-lesson-title-txt">'+prefix+esc(n.name)+'</span>'+
