@@ -8,6 +8,14 @@ const expandedLessonBars = new Set(); // lessonIds whose action bar is expanded
 const openPersonalPopdowns = new Set(); // 'lessonId::iconId' expanded author popdowns
 const openQReplyBoxes = new Set(); // questionIds whose reply composer is open
 const qReplyAuthorMap = new Map(); // questionId -> 'koi' | 'doraemon' | 'seiryu'
+const qReplyDraftMap = new Map(); // questionId -> { text, links: [], images: [], linkFormOpen: false }
+
+function getQReplyDraft(qId) {
+  if (!qReplyDraftMap.has(qId)) {
+    qReplyDraftMap.set(qId, { text: '', links: [], images: [], linkFormOpen: false });
+  }
+  return qReplyDraftMap.get(qId);
+}
 let questionsRealtimeChannel = null;
 let questionsMissingTables = false;
 let lastQuestionsSyncAt = '';
@@ -235,16 +243,27 @@ function parseQuestionContent(raw) {
   let answers = [];
   try {
     const arr = JSON.parse(m[1]);
-    if (Array.isArray(arr)) answers = arr.filter(x => x && x.text);
+    if (Array.isArray(arr)) {
+      answers = arr.filter(x => x && (x.text || (Array.isArray(x.links) && x.links.length) || (Array.isArray(x.images) && x.images.length)));
+    }
   } catch {}
   return { text: s.slice(0, m.index).trimEnd(), answers };
 }
 
 function serializeQuestionContent(text, answers) {
   const cleanText = String(text || '').trimEnd();
-  const list = Array.isArray(answers) ? answers.filter(x => x && x.text) : [];
+  const list = Array.isArray(answers)
+    ? answers.filter(x => x && (x.text || (Array.isArray(x.links) && x.links.length) || (Array.isArray(x.images) && x.images.length)))
+    : [];
   if (!list.length) return cleanText;
   return cleanText + '\n<!--CBL_ANSWERS:' + JSON.stringify(list) + '-->';
+}
+
+function formatAnswerTextWithLinks(text) {
+  const safe = esc(text || '');
+  return safe
+    .replace(/(https?:\/\/[^\s<]+)/gi, '<a href="$1" target="_blank" rel="noopener">$1</a>')
+    .replace(/\n/g, '<br>');
 }
 
 function defaultQReplyAuthorIcon() {
@@ -260,25 +279,31 @@ function defaultQReplyAuthorIcon() {
 }
 
 async function addLessonQuestionAnswer(qId, lessonId, iconId, answerText) {
-  const txt = String(answerText || '').trim();
-  if (!txt) return toast('Hãy nhập nội dung giải thích thắc mắc.');
+  const draft = getQReplyDraft(qId);
+  const txt = String(answerText != null ? answerText : (draft.text || '')).trim();
+  const links = Array.isArray(draft.links) ? draft.links.filter(l => l && l.url) : [];
+  const images = Array.isArray(draft.images) ? draft.images.filter(Boolean) : [];
+  if (!txt && !links.length && !images.length) {
+    return toast('Hãy nhập nội dung giải thích, gắn link phác đồ hoặc thêm hình ảnh.');
+  }
   const list = getLessonQuestions(lessonId);
   const q = list.find(x => x.id === qId);
   if (!q) return;
   const meta = typeof personalIconMeta === 'function' ? personalIconMeta(iconId) : { id: iconId, label: iconId };
   const parsed = parseQuestionContent(q.content);
-  const nextAnswers = [
-    ...parsed.answers,
-    {
-      id: 'qa-' + uid(),
-      iconId: meta.id,
-      label: meta.label,
-      text: txt,
-      at: new Date().toISOString()
-    }
-  ];
+  const ansObj = {
+    id: 'qa-' + uid(),
+    iconId: meta.id,
+    label: meta.label,
+    text: txt,
+    at: new Date().toISOString()
+  };
+  if (links.length) ansObj.links = links;
+  if (images.length) ansObj.images = images;
+  const nextAnswers = [...parsed.answers, ansObj];
   q.content = serializeQuestionContent(parsed.text, nextAnswers);
   q.is_resolved = true;
+  qReplyDraftMap.delete(qId);
   openQReplyBoxes.delete(qId);
   updateLessonRowDom(lessonId);
   const client = getSbClient();
@@ -354,15 +379,45 @@ function renderLessonDrawerHtml(lessonId, tab) {
           const ansHtml = parsed.answers.length
             ? '<div class="lib-q-answers">' + parsed.answers.map(ans => {
                 const icoHtml = typeof personalIconSvg === 'function' ? personalIconSvg(ans.iconId) : '';
+                const ansLinksHtml = Array.isArray(ans.links) && ans.links.length
+                  ? '<div class="lib-q-ans-links">' + ans.links.map(lk =>
+                      '<a class="lib-q-link-pill" href="' + esc(lk.url) + '" target="_blank" rel="noopener">🔗 ' + esc(lk.label || lk.url) + '</a>'
+                    ).join('') + '</div>'
+                  : '';
+                const ansImgsHtml = Array.isArray(ans.images) && ans.images.length
+                  ? '<div class="lib-q-ans-imgs">' + ans.images.map((src, idx) =>
+                      '<img class="lib-q-ans-img" src="' + esc(src) + '" alt="Ảnh giải thích ' + (idx + 1) + '" data-a="zoomQImg" data-id="' + esc(q.id + '::' + ans.id + '::' + idx + '::' + lessonId) + '" title="Bấm để xem ảnh lớn">'
+                    ).join('') + '</div>'
+                  : '';
                 return '<div class="lib-q-ans-item">' +
                   '<div class="lib-q-ans-head">' +
                     '<span class="lib-q-ans-author">' + icoHtml + '<b>' + esc(ans.label || 'Thành viên') + '</b></span>' +
                     '<small>' + fmtQuestionTime(ans.at) + '</small>' +
                     '<button type="button" class="lib-chip-del" data-a="delQAnswer" data-id="' + esc(q.id + '::' + ans.id + '::' + lessonId) + '" title="Xóa câu trả lời">✕</button>' +
                   '</div>' +
-                  '<p class="lib-q-ans-body">' + esc(ans.text).replace(/\n/g, '<br>') + '</p>' +
+                  (ans.text ? '<p class="lib-q-ans-body">' + formatAnswerTextWithLinks(ans.text) + '</p>' : '') +
+                  ansLinksHtml +
+                  ansImgsHtml +
                 '</div>';
               }).join('') + '</div>'
+            : '';
+          const draft = isReplyOpen ? getQReplyDraft(q.id) : null;
+          const draftLinksHtml = draft && draft.links.length
+            ? '<div class="lib-q-draft-links">' + draft.links.map((lk, idx) =>
+                '<span class="qz-sel-chip"><span>🔗 ' + esc(lk.label || lk.url) + '</span><button type="button" data-a="delQReplyDraftLink" data-id="' + esc(q.id + '::' + idx + '::' + lessonId) + '" title="Bỏ link">×</button></span>'
+              ).join('') + '</div>'
+            : '';
+          const draftImgsHtml = draft && draft.images.length
+            ? '<div class="lib-q-draft-imgs">' + draft.images.map((src, idx) =>
+                '<div class="lib-q-draft-thumb"><img src="' + esc(src) + '" alt="Ảnh đính kèm"><button type="button" data-a="delQReplyDraftImg" data-id="' + esc(q.id + '::' + idx + '::' + lessonId) + '" title="Bỏ ảnh">✕</button></div>'
+              ).join('') + '</div>'
+            : '';
+          const draftLinkFormHtml = draft && draft.linkFormOpen
+            ? '<div class="lib-q-link-form">' +
+                '<input type="url" class="lib-q-link-url" data-q-link-url="' + esc(q.id) + '" placeholder="Dán link phác đồ / tài liệu (https://…)">' +
+                '<input type="text" class="lib-q-link-label" data-q-link-label="' + esc(q.id) + '" placeholder="Tên hiển thị (vd: Phác đồ Từ Dũ)">' +
+                '<button type="button" class="chip on" data-a="addQReplyLink" data-id="' + esc(q.id + '::' + lessonId) + '">Gắn link</button>' +
+              '</div>'
             : '';
           const replyBoxHtml = isReplyOpen
             ? '<div class="lib-q-reply-box" data-q-reply-box="' + esc(q.id) + '">' +
@@ -375,9 +430,17 @@ function renderLessonDrawerHtml(lessonId, tab) {
                       icoHtml + '<span>' + esc(disp) + '</span>' +
                     '</button>';
                   }).join('') +
+                  '<div class="lib-q-reply-tools">' +
+                    '<button type="button" class="chip img-add-btn" data-a="pickQReplyImg" data-id="' + esc(q.id + '::' + lessonId) + '" title="Thêm hình minh họa / chụp phác đồ">🖼 Thêm ảnh</button>' +
+                    '<button type="button" class="chip' + (draft?.linkFormOpen ? ' on' : '') + '" data-a="toggleQReplyLink" data-id="' + esc(q.id + '::' + lessonId) + '" title="Gắn link phác đồ / tài liệu">🔗 + Link phác đồ</button>' +
+                    '<input hidden style="display:none" type="file" accept="image/*" multiple data-q-reply-file="' + esc(q.id) + '" data-q-lesson="' + esc(lessonId) + '">' +
+                  '</div>' +
                 '</div>' +
+                draftLinkFormHtml +
+                draftLinksHtml +
+                draftImgsHtml +
                 '<div class="lib-q-reply-row">' +
-                  '<textarea class="lib-q-reply-input" data-q-reply-input="' + esc(q.id) + '" data-q-lesson="' + esc(lessonId) + '" rows="2" placeholder="Nhập giải thích thắc mắc tại đây (Enter để gửi, Shift+Enter xuống dòng)…"></textarea>' +
+                  '<textarea class="lib-q-reply-input" data-q-reply-input="' + esc(q.id) + '" data-q-lesson="' + esc(lessonId) + '" rows="2" placeholder="Nhập giải thích thắc mắc, dán link hoặc dán ảnh (Ctrl+V)…">' + esc(draft?.text || '') + '</textarea>' +
                   '<button type="button" class="primary lib-q-reply-send" data-a="sendQAnswer" data-id="' + esc(q.id + '::' + lessonId) + '">Gửi giải thích</button>' +
                 '</div>' +
               '</div>'

@@ -822,6 +822,18 @@ body.dark .lib-pi-popdown{background:rgba(30,41,59,.55);border-left-color:#47556
 .lib-q-reply-row{display:flex;gap:8px;align-items:flex-end}
 .lib-q-reply-input{flex:1;min-height:46px;resize:vertical;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:13px;line-height:1.45}
 .lib-q-reply-send{flex-shrink:0;white-space:nowrap}
+.lib-q-reply-tools{margin-left:auto;display:flex;flex-wrap:wrap;gap:5px}
+.lib-q-link-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lib-q-link-url,.lib-q-link-label{flex:1;min-width:160px;padding:6px 9px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:12.5px}
+.lib-q-draft-links,.lib-q-ans-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.lib-q-link-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:#eaf2ff;color:#1b4f9c;border:1px solid #bfd6ff;font-size:12px;font-weight:700;text-decoration:none}
+.lib-q-link-pill:hover{filter:brightness(.96)}
+body.dark .lib-q-link-pill{background:#21345c;color:#a9cbff;border-color:#3a5691}
+.lib-q-draft-imgs,.lib-q-ans-imgs{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.lib-q-draft-thumb{position:relative;width:72px;height:72px;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--panel)}
+.lib-q-draft-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.lib-q-draft-thumb button{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:999px;border:0;background:rgba(15,23,42,.75);color:#fff;font-size:11px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.lib-q-ans-img{max-width:220px;max-height:170px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;object-fit:cover}
 .lib-q-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;font-size:12.5px}
 .lib-q-head small{color:var(--muted)}
 .lib-q-acts{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
