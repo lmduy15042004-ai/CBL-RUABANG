@@ -1,0 +1,361 @@
+// study-sync.js — Đồng bộ lịch học (user_events) & tiến độ cá nhân (user_study_state) PC <-> iPhone (v2.2.39)
+'use strict';
+
+let studySyncChannel = null;
+let studySyncMissingTables = false;
+let studySyncOnline = false;
+let studyStatePushTimer = null;
+let studyStateDirty = false;
+let lastStudyStateUpdatedAtMs = 0;
+
+function isMissingTableErr(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return code === '42P01' || code === 'PGRST205' || /relation.*(user_events|user_study_state)|does not exist|schema cache/i.test(msg);
+}
+
+function sanitizeEventPayload(ev) {
+  const copy = { ...ev };
+  delete copy._updatedAtMs;
+  if (typeof copy.audioData === 'string' && copy.audioData.length > 512000) {
+    delete copy.audioData;
+  }
+  return copy;
+}
+
+async function pushUserEvent(ev) {
+  if (!ev || !ev.id) return false;
+  ev._updatedAtMs = Date.now();
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return false;
+  try {
+    const payload = sanitizeEventPayload(ev);
+    const { data, error } = await client
+      .from('user_events')
+      .upsert(
+        { id: ev.id, user_id: currentUser.id, payload, is_deleted: false },
+        { onConflict: 'id' }
+      )
+      .select('id,updated_at');
+    if (error) {
+      if (isMissingTableErr(error)) {
+        studySyncMissingTables = true;
+        studySyncOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    const row = Array.isArray(data) ? data[0] : null;
+    if (row?.updated_at) ev._updatedAtMs = Date.parse(row.updated_at) || ev._updatedAtMs;
+    studySyncOnline = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteUserEvent(id) {
+  if (!id) return false;
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return false;
+  try {
+    const { error } = await client
+      .from('user_events')
+      .upsert(
+        { id: String(id), user_id: currentUser.id, payload: {}, is_deleted: true },
+        { onConflict: 'id' }
+      );
+    if (error) {
+      if (isMissingTableErr(error)) {
+        studySyncMissingTables = true;
+        studySyncOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    studySyncOnline = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function syncUserEvents(silent = true) {
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return false;
+  try {
+    const { data, error } = await client
+      .from('user_events')
+      .select('id,payload,is_deleted,updated_at')
+      .eq('user_id', currentUser.id)
+      .order('updated_at', { ascending: false });
+    if (error) {
+      if (isMissingTableErr(error)) {
+        studySyncMissingTables = true;
+        studySyncOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    studySyncMissingTables = false;
+    studySyncOnline = true;
+    const cloudIds = new Set();
+    let changed = false;
+
+    for (const row of (data || [])) {
+      if (!row || !row.id) continue;
+      cloudIds.add(row.id);
+      const cloudTs = row.updated_at ? Date.parse(row.updated_at) : 0;
+      const idx = S.events.findIndex(x => x && x.id === row.id);
+      if (row.is_deleted) {
+        if (idx >= 0) {
+          S.events.splice(idx, 1);
+          changed = true;
+        }
+        continue;
+      }
+      const p = row.payload && typeof row.payload === 'object' ? row.payload : null;
+      if (!p || !p.date) continue;
+      if (idx >= 0) {
+        const cur = S.events[idx];
+        const localTs = Number(cur._updatedAtMs || 0);
+        if (!localTs || cloudTs >= localTs) {
+          const keepAudio = cur.audioData && !p.audioData ? cur.audioData : (p.audioData || '');
+          S.events[idx] = { ...cur, ...p, id: row.id, _updatedAtMs: cloudTs || Date.now() };
+          if (keepAudio) S.events[idx].audioData = keepAudio;
+          changed = true;
+        }
+      } else {
+        S.events.push({ ...p, id: row.id, _updatedAtMs: cloudTs || Date.now() });
+        changed = true;
+      }
+    }
+
+    const localOnly = S.events.filter(ev => ev && ev.id && !ev.demo && !cloudIds.has(ev.id));
+    for (const ev of localOnly) {
+      pushUserEvent(ev).catch(() => {});
+    }
+
+    if (changed) {
+      await persist();
+      if (!dlg.open && (page === 'home' || page === 'cal' || page === 'stats')) render();
+    }
+    if (!silent) toast('Đã đồng bộ ' + (data || []).filter(r => !r.is_deleted).length + ' buổi học.');
+    return true;
+  } catch (err) {
+    if (!silent) toast('Lỗi đồng bộ lịch học: ' + (err?.message || 'lỗi mạng'));
+    return false;
+  }
+}
+
+function buildLessonProgressSnapshot() {
+  const out = {};
+  for (const n of (S.notes || [])) {
+    if (!n || !n.id) continue;
+    const mastery = Number(n.mastery || 0);
+    const learned = Boolean(n.learned);
+    const due = String(n.due || '');
+    const step = Number(n.step || 0);
+    if (!learned && mastery <= 0 && !due && step <= 0) continue;
+    out[n.id] = {
+      mastery,
+      learned,
+      due,
+      step,
+      updatedAtMs: Number(n._progUpdatedAtMs || n.updatedAtMs || 0)
+    };
+  }
+  return out;
+}
+
+function mergeById(localArr, cloudArr) {
+  const map = new Map();
+  for (const x of (cloudArr || [])) {
+    if (x && x.id) map.set(x.id, x);
+  }
+  let localAdded = false;
+  for (const x of (localArr || [])) {
+    if (x && x.id && !map.has(x.id)) {
+      map.set(x.id, x);
+      localAdded = true;
+    }
+  }
+  return { merged: [...map.values()], localAdded };
+}
+
+function scheduleStudyStateSync(delayMs = 450) {
+  studyStateDirty = true;
+  if (studyStatePushTimer) clearTimeout(studyStatePushTimer);
+  studyStatePushTimer = setTimeout(() => {
+    studyStatePushTimer = null;
+    pushUserStudyState().catch(() => {});
+  }, delayMs);
+}
+
+async function pushUserStudyState() {
+  if (studyStatePushTimer) {
+    clearTimeout(studyStatePushTimer);
+    studyStatePushTimer = null;
+  }
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return false;
+  studyStateDirty = false;
+  try {
+    const payload = {
+      user_id: currentUser.id,
+      sessions: (S.sessions || []).filter(x => x && !x.demo),
+      reviews: (S.reviews || []).filter(x => x && !x.demo),
+      lesson_progress: buildLessonProgressSnapshot(),
+      intervals: Array.isArray(S.intervals) && S.intervals.length ? S.intervals : [1, 3, 7, 14, 30]
+    };
+    const { data, error } = await client
+      .from('user_study_state')
+      .upsert(payload, { onConflict: 'user_id' })
+      .select('updated_at');
+    if (error) {
+      if (isMissingTableErr(error)) {
+        studySyncMissingTables = true;
+        studySyncOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    const row = Array.isArray(data) ? data[0] : null;
+    if (row?.updated_at) lastStudyStateUpdatedAtMs = Date.parse(row.updated_at) || Date.now();
+    studySyncOnline = true;
+    return true;
+  } catch {
+    studyStateDirty = true;
+    return false;
+  }
+}
+
+async function syncUserStudyState(silent = true) {
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return false;
+  try {
+    const { data, error } = await client
+      .from('user_study_state')
+      .select('sessions,reviews,lesson_progress,intervals,updated_at')
+      .eq('user_id', currentUser.id)
+      .maybeSingle();
+    if (error) {
+      if (isMissingTableErr(error)) {
+        studySyncMissingTables = true;
+        studySyncOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    studySyncMissingTables = false;
+    studySyncOnline = true;
+    if (!data) {
+      const hasLocal = (S.sessions || []).some(x => x && !x.demo) ||
+        (S.reviews || []).some(x => x && !x.demo) ||
+        Object.keys(buildLessonProgressSnapshot()).length > 0;
+      if (hasLocal) pushUserStudyState().catch(() => {});
+      return true;
+    }
+
+    const cloudTs = data.updated_at ? Date.parse(data.updated_at) : 0;
+    let changed = false;
+    let needsPush = false;
+
+    const sMerge = mergeById((S.sessions || []).filter(x => x && !x.demo), Array.isArray(data.sessions) ? data.sessions : []);
+    if (sMerge.merged.length !== (S.sessions || []).filter(x => x && !x.demo).length) {
+      S.sessions = [...(S.sessions || []).filter(x => x && x.demo), ...sMerge.merged];
+      changed = true;
+    }
+    if (sMerge.localAdded) needsPush = true;
+
+    const rMerge = mergeById((S.reviews || []).filter(x => x && !x.demo), Array.isArray(data.reviews) ? data.reviews : []);
+    if (rMerge.merged.length !== (S.reviews || []).filter(x => x && !x.demo).length) {
+      S.reviews = [...(S.reviews || []).filter(x => x && x.demo), ...rMerge.merged];
+      changed = true;
+    }
+    if (rMerge.localAdded) needsPush = true;
+
+    const cloudProg = data.lesson_progress && typeof data.lesson_progress === 'object' ? data.lesson_progress : {};
+    for (const [nid, cp] of Object.entries(cloudProg)) {
+      if (!cp || typeof cp !== 'object') continue;
+      const n = (S.notes || []).find(x => x && x.id === nid);
+      if (!n) continue;
+      const lTs = Number(n._progUpdatedAtMs || 0);
+      const cTs = Number(cp.updatedAtMs || cloudTs || 0);
+      if (cTs > lTs || (!lTs && (cp.learned || cp.mastery || cp.due))) {
+        const nextLearned = Boolean(cp.learned);
+        const nextMastery = Number(cp.mastery || 0);
+        const nextDue = String(cp.due || '');
+        const nextStep = Number(cp.step || 0);
+        if (n.learned !== nextLearned || Number(n.mastery || 0) !== nextMastery || String(n.due || '') !== nextDue || Number(n.step || 0) !== nextStep) {
+          n.learned = nextLearned;
+          n.mastery = nextMastery;
+          n.due = nextDue;
+          n.step = nextStep;
+          n._progUpdatedAtMs = cTs || Date.now();
+          changed = true;
+        }
+      } else if (lTs > cTs) {
+        needsPush = true;
+      }
+    }
+
+    if (Array.isArray(data.intervals) && data.intervals.length && cloudTs > lastStudyStateUpdatedAtMs) {
+      if (JSON.stringify(data.intervals) !== JSON.stringify(S.intervals)) {
+        S.intervals = data.intervals;
+        changed = true;
+      }
+    }
+    lastStudyStateUpdatedAtMs = Math.max(lastStudyStateUpdatedAtMs, cloudTs);
+
+    if (changed) {
+      await persist();
+      if (!dlg.open) render();
+    }
+    if (needsPush) scheduleStudyStateSync(300);
+    if (!silent) toast('Đã đồng bộ tiến độ & lịch sử ôn tập!');
+    return true;
+  } catch (err) {
+    if (!silent) toast('Lỗi đồng bộ tiến độ: ' + (err?.message || 'lỗi mạng'));
+    return false;
+  }
+}
+
+function connectStudySyncStreams(force = false) {
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return;
+  if (!force && studySyncChannel && studySyncChannel.state === 'joined') return;
+  if (studySyncChannel) {
+    try { client.removeChannel(studySyncChannel); } catch {}
+    studySyncChannel = null;
+  }
+  try {
+    studySyncChannel = client
+      .channel('cobala-user-study-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_events', filter: 'user_id=eq.' + currentUser.id },
+        () => { syncUserEvents(true); }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_study_state', filter: 'user_id=eq.' + currentUser.id },
+        () => { syncUserStudyState(true); }
+      )
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') studySyncOnline = true;
+      });
+  } catch {}
+}
+
+if (typeof window !== 'undefined' && !window._cblStudySyncUnloadBound) {
+  window._cblStudySyncUnloadBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && studyStateDirty) {
+      pushUserStudyState().catch(() => {});
+    }
+  });
+  window.addEventListener('beforeunload', () => {
+    if (studyStateDirty) pushUserStudyState().catch(() => {});
+  });
+}

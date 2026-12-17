@@ -327,3 +327,104 @@ drop trigger if exists trg_lesson_questions_updated_at on public.lesson_question
 create trigger trg_lesson_questions_updated_at
   before update on public.lesson_questions
   for each row execute function public.cobala_set_updated_at();
+
+-- 12. Đồng bộ lịch học (user_events) & tiến độ cá nhân (user_study_state) PC <-> iPhone (v2.2.39)
+create table if not exists public.user_events (
+  id text primary key,
+  user_id uuid not null default auth.uid(),
+  payload jsonb not null default '{}'::jsonb,
+  is_deleted boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_user_events_user_updated
+  on public.user_events (user_id, updated_at desc);
+
+alter table public.user_events enable row level security;
+grant select, insert, update, delete on table public.user_events to anon, authenticated;
+
+drop policy if exists "cobala_read_user_events" on public.user_events;
+create policy "cobala_read_user_events"
+  on public.user_events for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "cobala_insert_user_events" on public.user_events;
+create policy "cobala_insert_user_events"
+  on public.user_events for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "cobala_update_user_events" on public.user_events;
+create policy "cobala_update_user_events"
+  on public.user_events for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "cobala_delete_user_events" on public.user_events;
+create policy "cobala_delete_user_events"
+  on public.user_events for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop trigger if exists trg_user_events_updated_at on public.user_events;
+create trigger trg_user_events_updated_at
+  before update on public.user_events
+  for each row execute function public.cobala_set_updated_at();
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'user_events'
+  ) then
+    alter publication supabase_realtime add table public.user_events;
+  end if;
+end $$;
+
+create table if not exists public.user_study_state (
+  user_id uuid primary key default auth.uid(),
+  sessions jsonb not null default '[]'::jsonb,
+  reviews jsonb not null default '[]'::jsonb,
+  lesson_progress jsonb not null default '{}'::jsonb,
+  intervals jsonb not null default '[1,3,7,14,30]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.user_study_state enable row level security;
+grant select, insert, update, delete on table public.user_study_state to anon, authenticated;
+
+drop policy if exists "cobala_read_user_study_state" on public.user_study_state;
+create policy "cobala_read_user_study_state"
+  on public.user_study_state for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "cobala_insert_user_study_state" on public.user_study_state;
+create policy "cobala_insert_user_study_state"
+  on public.user_study_state for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "cobala_update_user_study_state" on public.user_study_state;
+create policy "cobala_update_user_study_state"
+  on public.user_study_state for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop trigger if exists trg_user_study_state_updated_at on public.user_study_state;
+create trigger trg_user_study_state_updated_at
+  before update on public.user_study_state
+  for each row execute function public.cobala_set_updated_at();
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'user_study_state'
+  ) then
+    alter publication supabase_realtime add table public.user_study_state;
+  end if;
+end $$;
