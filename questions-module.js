@@ -72,8 +72,9 @@ function upsertQuestionInMemory(q) {
     list.sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
   }
   lessonQuestionsMap.set(q.lesson_id, list);
-  if (q.created_at && (!lastQuestionsSyncAt || q.created_at > lastQuestionsSyncAt)) {
-    lastQuestionsSyncAt = q.created_at;
+  const ts = q.updated_at || q.created_at || '';
+  if (ts && (!lastQuestionsSyncAt || ts > lastQuestionsSyncAt)) {
+    lastQuestionsSyncAt = ts;
   }
   return idx < 0;
 }
@@ -147,9 +148,15 @@ async function syncQuestionsDelta() {
     const { data, error } = await client
       .from('lesson_questions')
       .select('*')
-      .gt('created_at', lastQuestionsSyncAt)
-      .order('created_at', { ascending: true });
-    if (error || !data || !data.length) return;
+      .gt('updated_at', lastQuestionsSyncAt)
+      .order('updated_at', { ascending: true });
+    if (error) {
+      if (/column.*updated_at|42703/i.test(error.message || '')) {
+        return syncQuestionsInitial();
+      }
+      return;
+    }
+    if (!data || !data.length) return;
     const touchedLessons = new Set();
     for (const q of data) {
       upsertQuestionInMemory(q);
@@ -164,9 +171,10 @@ async function syncQuestionsDelta() {
   } catch {}
 }
 
-function connectQuestionsStream() {
+function connectQuestionsStream(force = false) {
   const client = getSbClient();
   if (!client || !currentUser) return;
+  if (!force && questionsRealtimeChannel && questionsRealtimeChannel.state === 'joined') return;
   if (questionsRealtimeChannel) {
     try { client.removeChannel(questionsRealtimeChannel); } catch {}
     questionsRealtimeChannel = null;

@@ -300,3 +300,30 @@ from public.shared_notes
 where id not like 'pnote::%'
   and id not like 'snote::%'
 on conflict (id) do nothing;
+
+-- 11. Server-clock updated_at triggers & lesson_questions delta sync index (v2.2.38)
+alter table public.lesson_questions
+  add column if not exists updated_at timestamptz not null default now();
+
+create index if not exists idx_lesson_questions_updated_at
+  on public.lesson_questions (updated_at desc);
+
+create or replace function public.cobala_set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_shared_notes_updated_at on public.shared_notes;
+create trigger trg_shared_notes_updated_at
+  before update on public.shared_notes
+  for each row execute function public.cobala_set_updated_at();
+
+drop trigger if exists trg_lesson_questions_updated_at on public.lesson_questions;
+create trigger trg_lesson_questions_updated_at
+  before update on public.lesson_questions
+  for each row execute function public.cobala_set_updated_at();

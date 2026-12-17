@@ -691,13 +691,16 @@ function askSyncAfterSave(summaryText){
     dlg.close();
   };
 }
-function triggerAutoSyncIfNeeded(){
+function triggerAutoSyncIfNeeded(force=false){
   if(!currentUser||!getSbClient())return;
-  if(Date.now()-lastAutoSyncAt<15000)return;
+  if(!force&&Date.now()-lastAutoSyncAt<15000)return;
   lastAutoSyncAt=Date.now();
   syncSharedFiles(true);
-  if(typeof syncSharedQuizzes==='function')syncSharedQuizzes(true);
-  if(typeof syncSharedNotes==='function')syncSharedNotes(true);
+  connectSharedStream();
+  if(typeof syncSharedQuizzes==='function'){syncSharedQuizzes(true);connectQuizStream()}
+  if(typeof syncSharedNotes==='function'){syncSharedNotes(true);connectNotesStream()}
+  if(typeof syncQuestionsDelta==='function'){syncQuestionsDelta();connectQuestionsStream()}
+  if(typeof checkAppVersion==='function')checkAppVersion();
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')triggerAutoSyncIfNeeded()});
 window.addEventListener('focus',()=>triggerAutoSyncIfNeeded());
@@ -719,9 +722,10 @@ async function syncSharedFiles(silent=true){
     if(!silent)toast('Lỗi đồng bộ: '+(err.message||'Kiểm tra lại kết nối Supabase.'));
   }
 }
-function connectSharedStream(){
+function connectSharedStream(force=false){
   const client=getSbClient();
   if(!client||!currentUser)return;
+  if(!force&&sbChannel&&sbChannel.state==='joined')return;
   if(sbChannel){try{client.removeChannel(sbChannel)}catch{}sbChannel=null}
   try{
     sbChannel=client.channel('cobala-shared-files')
@@ -2436,12 +2440,4 @@ async function checkAppVersion(){
     }
   }catch{}
 }
-document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'){
-    syncSharedFiles(true);
-    connectSharedStream();
-    if(typeof syncSharedQuizzes==='function'){syncSharedQuizzes(true);connectQuizStream()}if(typeof syncSharedNotes==='function'){syncSharedNotes(true);connectNotesStream()}if(typeof syncQuestionsDelta==='function'){syncQuestionsDelta();connectQuestionsStream()}
-    checkAppVersion();
-  }
-});
 setInterval(checkAppVersion,60000);

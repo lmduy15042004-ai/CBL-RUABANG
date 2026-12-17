@@ -509,9 +509,7 @@ async function pushNoteToCloud(noteObj, silent = true) {
     const blocksPayload = linkedIds.length
       ? [...cleanBlocks, { id: '__meta_nids__', type: 'meta', nids: linkedIds }]
       : cleanBlocks;
-    const payload = {
-      id: noteObj.id,
-      user_id: currentUser.id,
+    const updatePayload = {
       sid: noteObj.sid || '',
       tid: noteObj.tid || '',
       name: noteObj.name || 'Bài soạn',
@@ -522,7 +520,21 @@ async function pushNoteToCloud(noteObj, silent = true) {
       updated: noteObj.updated || today(),
       updated_at: new Date().toISOString()
     };
-    const { error } = await client.from('shared_notes').upsert(payload, { onConflict: 'id' });
+    const updRes = await client
+      .from('shared_notes')
+      .update(updatePayload)
+      .eq('id', noteObj.id)
+      .select('id,updated_at');
+    let serverRow = Array.isArray(updRes.data) ? updRes.data[0] : null;
+    let error = updRes.error;
+    if (!error && !serverRow) {
+      const insRes = await client
+        .from('shared_notes')
+        .insert({ ...updatePayload, id: noteObj.id, user_id: currentUser.id })
+        .select('id,updated_at');
+      error = insRes.error;
+      serverRow = Array.isArray(insRes.data) ? insRes.data[0] : null;
+    }
     if (error) {
       if (/relation.*shared_notes|does not exist|schema cache/i.test(error.message || '')) {
         sharedNotesMissingTable = true;
@@ -533,8 +545,9 @@ async function pushNoteToCloud(noteObj, silent = true) {
     }
     sharedNotesMissingTable = false;
     sharedNotesOnline = true;
-    noteObj.updatedBy = payload.updated_by;
-    noteObj.updatedAtMs = Date.now();
+    noteObj.updatedBy = updatePayload.updated_by;
+    const serverTs = serverRow?.updated_at ? Date.parse(serverRow.updated_at) : 0;
+    noteObj.updatedAtMs = serverTs || Date.now();
     return true;
   } catch (err) {
     if (!silent) toast('Chưa đồng bộ được lên đám mây: ' + (err.message || 'lỗi mạng'));
@@ -542,17 +555,48 @@ async function pushNoteToCloud(noteObj, silent = true) {
   }
 }
 
-function connectNotesStream() {
+function handleRemoteNoteDelete(deletedId) {
+  if (!deletedId) return;
+  const idx = S.notes.findIndex(x => x && x.id === deletedId);
+  if (idx < 0) return;
+  const target = S.notes[idx];
+  if (target.syllabusKey) {
+    target.blocks = [];
+    target.body = '';
+    target.learned = false;
+    target.updatedBy = '';
+    target.updatedAtMs = Date.now();
+  } else {
+    S.notes.splice(idx, 1);
+    for (const k of ['files', 'events']) {
+      S[k].filter(a => a && a.nid === deletedId).forEach(a => { a.nid = ''; });
+    }
+    S.reviews = S.reviews.filter(r => r && r.nid !== deletedId);
+    if (activeNote === deletedId) activeNote = '';
+  }
+  persist().then(() => { if (!dlg.open) render(); }).catch(() => {});
+}
+
+function connectNotesStream(force = false) {
   const client = getSbClient();
   if (!client || !currentUser) return;
+  if (!force && sbNotesChannel && sbNotesChannel.state === 'joined') return;
   if (sbNotesChannel) {
     try { client.removeChannel(sbNotesChannel); } catch {}
     sbNotesChannel = null;
   }
   try {
     sbNotesChannel = client.channel('cobala-shared-notes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'shared_notes' }, () => {
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'shared_notes' }, () => {
         syncSharedNotes(true);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'shared_notes' }, () => {
+        syncSharedNotes(true);
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'shared_notes' }, payload => {
+        const oldId = payload?.old?.id;
+        if (oldId) handleRemoteNoteDelete(oldId);
+        else syncSharedNotes(true);
       })
       .subscribe(status => {
         if (status === 'SUBSCRIBED') sharedNotesOnline = true;

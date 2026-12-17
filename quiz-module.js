@@ -193,9 +193,10 @@ async function syncSharedQuizzes(silent = true) {
   }
 }
 
-function connectQuizStream() {
+function connectQuizStream(force = false) {
   const client = getSbClient();
   if (!client || !currentUser) return;
+  if (!force && quizRealtimeChannel && quizRealtimeChannel.state === 'joined') return;
   if (quizRealtimeChannel) {
     try { client.removeChannel(quizRealtimeChannel); } catch {}
     quizRealtimeChannel = null;
