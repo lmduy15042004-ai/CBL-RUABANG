@@ -1177,7 +1177,142 @@ function saveEventStudyToLibrary(e, rawHtml=''){
   e.savedLibraryNoteId=savedNote.id;
   return savedNote;
 }
-function eventForm(e={},d=focus,preset={}){if(!needSub())return;let sid=e.sid||preset.sid||S.subjects[0].id;const initNids=eventNoteIds(e.id?e:preset);const initTids=eventTopicIds(e.id?e:preset);const hasMultiPicker=typeof setupQuizMultiNotePicker==='function';form(e.id?'Chỉnh sửa buổi học':'Thêm lịch học',field('Tên buổi học','name',e.name||preset.name,'text',true)+subjectFields(sid,e.tid||preset.tid)+field('Ngày học','date',e.date||d,'date',true)+'<div class="two">'+field('Giờ bắt đầu','start',e.start||'19:00','time',true)+field('Giờ kết thúc','end',e.end||'21:00','time',true)+select('Loại hoạt động','type',types.map(t=>[t,t]),e.type)+select('Mức độ ưu tiên','priority',['Bình thường','Cao','Thấp'].map(t=>[t,t]),e.priority)+'</div>'+(hasMultiPicker?'<label>Liên kết nhiều bài học trong Thư viện (giống phần Ôn tập)<div id="eventLinksHost"></div></label>':select('Bài soạn liên kết','nid',[['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===sid))],e.nid||preset.id))+select('Mốc học tập','milestone',[['','Không đánh dấu'],['Hoàn thành môn học','Hoàn thành môn học'],['Bắt đầu học kỳ','Bắt đầu học kỳ']],e.milestone)+field('Ghi chú','memo',e.memo)+'<label>Ảnh nền thẻ buổi học (tùy chọn)<input type="file" name="posterFile" accept="image/png,image/jpeg,image/webp"></label>'+(e.posterImage?'<img class="poster-preview" src="'+esc(e.posterImage)+'" alt="Ảnh nền hiện tại"><label style="display:flex;align-items:center;gap:8px;font-weight:500"><input style="width:auto" type="checkbox" name="removePoster" value="1"> Xóa ảnh nền hiện tại</label>':'')+(!e.id?select('Lặp lại','repeat',[[0,'Một lần'],[1,'Hằng ngày'],[7,'Hằng tuần']],0)+field('Số lần (gồm buổi đầu)','count',4,'number'):'')+'<label>Lịch trình · mỗi dòng gồm giờ và nội dung<textarea name="agenda" placeholder="19:00 Đọc tổng quan">'+esc((e.agenda||[]).map(a=>a.join(' ')).join('\n'))+'</textarea></label>',async (v,f)=>{if(v.end<=v.start)throw Error('Giờ kết thúc phải sau giờ bắt đầu.');let count=Number(v.repeat)?Number(v.count):1;if(!Number.isInteger(count)||count<1||count>365)throw Error('Chọn từ 1 đến 365 lần.');let agenda=v.agenda.split('\n').filter(x=>x.trim()).map(x=>{let m=x.trim().match(/^(\d\d:\d\d(?:[–-]\d\d:\d\d)?)\s+(.+)$/);if(!m)throw Error('Mỗi mục lịch trình cần có giờ và nội dung.');return m.slice(1)});let posterImage=v.removePoster?'':(e.posterImage||'');const pf=f.elements.posterFile?.files?.[0];if(pf)posterImage=await compressImage(pf,900);let {repeat,count:unused,posterFile:unused2,removePoster:unused3,...data}=v;const nids=pickerApi?pickerApi.getSelected():(v.nid?[v.nid]:[]);const tids=pickerApi?pickerApi.getSelectedTopics():(v.tid?[v.tid]:[]);const firstNote=nids[0]?note(nids[0]):null;data.nids=nids;data.nid=nids[0]||'';data.tids=tids;data.tid=v.tid||tids[0]||firstNote?.tid||'';if(e.id)Object.assign(e,data,{agenda,posterImage});else for(let i=0;i<count;i++)S.events.push({...data,id:uid(),date:plus(v.date,i*Number(repeat||0)),agenda,posterImage,status:'Chưa bắt đầu'});await saved('Đã lưu thông tin buổi học')});let pickerApi=null;if(hasMultiPicker){const fEl=dlg.querySelector('form');const host=fEl?.querySelector('#eventLinksHost');if(host){pickerApi=setupQuizMultiNotePicker(host,sid,initNids,initTids);if(fEl.elements.sid){const origChange=fEl.elements.sid.onchange;fEl.elements.sid.onchange=()=>{if(typeof origChange==='function')origChange();pickerApi.setSid(fEl.elements.sid.value)}}}}}
+function to12h(hhmm){
+  const m=String(hhmm||'19:00').match(/^(\d{1,2}):(\d{2})$/);
+  let h=m?Number(m[1]):19,min=m?Number(m[2]):0;
+  h=Math.max(0,Math.min(23,h));min=Math.max(0,Math.min(59,min));
+  const ap=h>=12?'PM':'AM';
+  const h12=h%12||12;
+  return {h12,min,ap};
+}
+function to24h(h12,min,ap){
+  let h=Number(h12)%12;
+  if(ap==='PM')h+=12;
+  return pad(h)+':'+pad(Math.max(0,Math.min(59,Number(min)||0)));
+}
+function fmt12hLabel(hhmm){
+  const {h12,min,ap}=to12h(hhmm);
+  return h12+':'+pad(min)+' '+ap;
+}
+function timeWheelField(label,name,val){
+  const v=/^\d{2}:\d{2}$/.test(String(val||''))?val:'19:00';
+  return '<button type="button" class="tw-card" data-tw-trigger="'+esc(name)+'">'+
+    '<small>'+esc(label)+'</small>'+
+    '<strong data-tw-display="'+esc(name)+'">'+esc(fmt12hLabel(v))+'</strong>'+
+    '<input type="hidden" name="'+esc(name)+'" value="'+esc(v)+'" required>'+
+  '</button>';
+}
+function mountTimeWheelPickers(formEl){
+  const wrap=formEl?.querySelector('.tw-wrap');
+  if(!wrap)return;
+  const pop=wrap.querySelector('.tw-pop');
+  if(!pop)return;
+  const ITEM_H=34;
+  let activeName='';
+  let closeTimer=null;
+  const hrs=Array.from({length:12},(_,i)=>i+1);
+  const mins=Array.from({length:60},(_,i)=>i);
+  const aps=['AM','PM'];
+  const buildCol=(key,items,fmtFn)=>'<div class="tw-col" data-tw-col="'+key+'">'+
+    items.map(v=>'<div class="tw-item" data-tw-val="'+esc(String(v))+'">'+esc(fmtFn(v))+'</div>').join('')+
+  '</div>';
+  pop.innerHTML='<div class="tw-band" aria-hidden="true"></div>'+
+    '<div class="tw-cols">'+
+      buildCol('h',hrs,v=>String(v))+
+      buildCol('m',mins,v=>pad(v))+
+      buildCol('ap',aps,v=>v)+
+    '</div>'+
+    '<div class="tw-foot"><button type="button" class="tw-done">Xong</button></div>';
+  const getCol=k=>pop.querySelector('[data-tw-col="'+k+'"]');
+  const syncVisual=(col,idx)=>{
+    const items=col.querySelectorAll('.tw-item');
+    items.forEach((el,i)=>el.classList.toggle('active',i===idx));
+  };
+  const readActive=()=>{
+    const hCol=getCol('h'),mCol=getCol('m'),apCol=getCol('ap');
+    const hi=Math.max(0,Math.min(11,Math.round(hCol.scrollTop/ITEM_H)));
+    const mi=Math.max(0,Math.min(59,Math.round(mCol.scrollTop/ITEM_H)));
+    const ai=Math.max(0,Math.min(1,Math.round(apCol.scrollTop/ITEM_H)));
+    return {hi,mi,ai,h12:hrs[hi],min:mins[mi],ap:aps[ai]};
+  };
+  const commit=()=>{
+    if(!activeName)return;
+    const {hi,mi,ai,h12,min,ap}=readActive();
+    syncVisual(getCol('h'),hi);
+    syncVisual(getCol('m'),mi);
+    syncVisual(getCol('ap'),ai);
+    const val=to24h(h12,min,ap);
+    const inp=formEl.querySelector('input[name="'+activeName+'"]');
+    const disp=wrap.querySelector('[data-tw-display="'+activeName+'"]');
+    if(inp)inp.value=val;
+    if(disp)disp.textContent=fmt12hLabel(val);
+  };
+  const openFor=name=>{
+    activeName=name;
+    wrap.querySelectorAll('.tw-card').forEach(c=>c.classList.toggle('on',c.dataset.twTrigger===name));
+    pop.classList.toggle('align-right',name==='end');
+    pop.hidden=false;
+    const inp=formEl.querySelector('input[name="'+name+'"]');
+    const {h12,min,ap}=to12h(inp?.value||'19:00');
+    const hIdx=hrs.indexOf(h12),mIdx=min,apIdx=aps.indexOf(ap);
+    requestAnimationFrame(()=>{
+      getCol('h').scrollTop=hIdx*ITEM_H;
+      getCol('m').scrollTop=mIdx*ITEM_H;
+      getCol('ap').scrollTop=apIdx*ITEM_H;
+      syncVisual(getCol('h'),hIdx);
+      syncVisual(getCol('m'),mIdx);
+      syncVisual(getCol('ap'),apIdx);
+    });
+  };
+  const closePop=()=>{
+    pop.hidden=true;
+    activeName='';
+    wrap.querySelectorAll('.tw-card').forEach(c=>c.classList.remove('on'));
+  };
+  wrap.querySelectorAll('.tw-card').forEach(card=>{
+    card.onclick=ev=>{
+      ev.preventDefault();
+      const name=card.dataset.twTrigger;
+      if(!pop.hidden&&activeName===name)closePop();
+      else openFor(name);
+    };
+  });
+  pop.querySelector('.tw-done').onclick=ev=>{ev.preventDefault();commit();closePop()};
+  ['h','m','ap'].forEach(k=>{
+    const col=getCol(k);
+    col.addEventListener('scroll',()=>{
+      clearTimeout(col._twT);
+      commit();
+      col._twT=setTimeout(()=>{
+        const idx=Math.round(col.scrollTop/ITEM_H);
+        col.scrollTo({top:idx*ITEM_H,behavior:'smooth'});
+      },90);
+    },{passive:true});
+    col.addEventListener('click',ev=>{
+      const it=ev.target.closest('.tw-item');if(!it)return;
+      const idx=[...col.querySelectorAll('.tw-item')].indexOf(it);
+      if(idx>=0){
+        col.scrollTo({top:idx*ITEM_H,behavior:'smooth'});
+        setTimeout(commit,120);
+      }
+    });
+  });
+  const onOutside=ev=>{
+    if(pop.hidden)return;
+    if(!wrap.contains(ev.target))closePop();
+  };
+  const onKey=ev=>{
+    if(ev.key==='Escape'&&!pop.hidden){ev.stopPropagation();closePop()}
+  };
+  clearTimeout(closeTimer);
+  document.addEventListener('mousedown',onOutside);
+  document.addEventListener('keydown',onKey);
+  dlg.addEventListener('close',()=>{
+    document.removeEventListener('mousedown',onOutside);
+    document.removeEventListener('keydown',onKey);
+  },{once:true});
+}
+function eventForm(e={},d=focus,preset={}){if(!needSub())return;let sid=e.sid||preset.sid||S.subjects[0].id;const initNids=eventNoteIds(e.id?e:preset);const initTids=eventTopicIds(e.id?e:preset);const hasMultiPicker=typeof setupQuizMultiNotePicker==='function';form(e.id?'Chỉnh sửa buổi học':'Thêm lịch học',field('Tên buổi học','name',e.name||preset.name,'text',true)+subjectFields(sid,e.tid||preset.tid)+field('Ngày học','date',e.date||d,'date',true)+'<div class="tw-wrap"><div class="tw-pop" hidden></div><div class="tw-cards">'+timeWheelField('Bắt đầu','start',e.start||'19:00')+timeWheelField('Kết thúc','end',e.end||'21:00')+'</div></div>'+'<div class="two">'+select('Loại hoạt động','type',types.map(t=>[t,t]),e.type)+select('Mức độ ưu tiên','priority',['Bình thường','Cao','Thấp'].map(t=>[t,t]),e.priority)+'</div>'+(hasMultiPicker?'<label>Liên kết nhiều bài học trong Thư viện (giống phần Ôn tập)<div id="eventLinksHost"></div></label>':select('Bài soạn liên kết','nid',[['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===sid))],e.nid||preset.id))+select('Mốc học tập','milestone',[['','Không đánh dấu'],['Hoàn thành môn học','Hoàn thành môn học'],['Bắt đầu học kỳ','Bắt đầu học kỳ']],e.milestone)+field('Ghi chú','memo',e.memo)+'<label>Ảnh nền thẻ buổi học (tùy chọn)<input type="file" name="posterFile" accept="image/png,image/jpeg,image/webp"></label>'+(e.posterImage?'<img class="poster-preview" src="'+esc(e.posterImage)+'" alt="Ảnh nền hiện tại"><label style="display:flex;align-items:center;gap:8px;font-weight:500"><input style="width:auto" type="checkbox" name="removePoster" value="1"> Xóa ảnh nền hiện tại</label>':'')+(!e.id?select('Lặp lại','repeat',[[0,'Một lần'],[1,'Hằng ngày'],[7,'Hằng tuần']],0)+field('Số lần (gồm buổi đầu)','count',4,'number'):'')+'<label>Lịch trình · mỗi dòng gồm giờ và nội dung<textarea name="agenda" placeholder="19:00 Đọc tổng quan">'+esc((e.agenda||[]).map(a=>a.join(' ')).join('\n'))+'</textarea></label>',async (v,f)=>{if(v.end<=v.start)throw Error('Giờ kết thúc phải sau giờ bắt đầu.');let count=Number(v.repeat)?Number(v.count):1;if(!Number.isInteger(count)||count<1||count>365)throw Error('Chọn từ 1 đến 365 lần.');let agenda=v.agenda.split('\n').filter(x=>x.trim()).map(x=>{let m=x.trim().match(/^(\d\d:\d\d(?:[–-]\d\d:\d\d)?)\s+(.+)$/);if(!m)throw Error('Mỗi mục lịch trình cần có giờ và nội dung.');return m.slice(1)});let posterImage=v.removePoster?'':(e.posterImage||'');const pf=f.elements.posterFile?.files?.[0];if(pf)posterImage=await compressImage(pf,900);let {repeat,count:unused,posterFile:unused2,removePoster:unused3,...data}=v;const nids=pickerApi?pickerApi.getSelected():(v.nid?[v.nid]:[]);const tids=pickerApi?pickerApi.getSelectedTopics():(v.tid?[v.tid]:[]);const firstNote=nids[0]?note(nids[0]):null;data.nids=nids;data.nid=nids[0]||'';data.tids=tids;data.tid=v.tid||tids[0]||firstNote?.tid||'';if(e.id)Object.assign(e,data,{agenda,posterImage});else for(let i=0;i<count;i++)S.events.push({...data,id:uid(),date:plus(v.date,i*Number(repeat||0)),agenda,posterImage,status:'Chưa bắt đầu'});await saved('Đã lưu thông tin buổi học')});const fEl=dlg.querySelector('form');mountTimeWheelPickers(fEl);let pickerApi=null;if(hasMultiPicker){const host=fEl?.querySelector('#eventLinksHost');if(host){pickerApi=setupQuizMultiNotePicker(host,sid,initNids,initTids);if(fEl.elements.sid){const origChange=fEl.elements.sid.onchange;fEl.elements.sid.onchange=()=>{if(typeof origChange==='function')origChange();pickerApi.setSid(fEl.elements.sid.value)}}}}}
 
 function getGeminiKey(){try{return (localStorage.getItem('co_ba_la_gemini_key')||'').trim()}catch{return ''}}
 function geminiConfigForm(){
