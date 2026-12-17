@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10254f"/>
+      <stop offset="55%" stop-color="#1c6158"/>
+      <stop offset="100%" stop-color="#3fa37c"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <rect width="320" height="320" fill="url(#grid)"/>
+  <circle cx="222" cy="150" r="95" fill="#86efac" fill-opacity="0.14"/>
+  <!-- DNA double helix -->
+  <g transform="rotate(28 190 160)" stroke="#e9fff5" stroke-opacity="0.74" stroke-linecap="round">
+    <path d="M150 48c0 46 80 54 80 108s-80 62-80 116" stroke-width="7"/>
+    <path d="M230 48c0 46-80 54-80 108s80 62 80 116" stroke-width="7" stroke-opacity="0.58"/>
+    <path d="M156 76h68M170 106h40M170 214h40M156 244h68M158 144h64M158 176h64" stroke-width="4.5" stroke-opacity="0.55"/>
+  </g>
+</svg>

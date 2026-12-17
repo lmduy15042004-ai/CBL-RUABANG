@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#192a63"/>
+      <stop offset="55%" stop-color="#9e2f5b"/>
+      <stop offset="100%" stop-color="#eb7882"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <rect width="320" height="320" fill="url(#grid)"/>
+  <circle cx="242" cy="118" r="88" fill="#ffb8c6" fill-opacity="0.14"/>
+  <g stroke="#fff2f4" stroke-opacity="0.72" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M196 184c36-29 60-53 60-80 0-19-14-33-31-33-12 0-22 6-29 16-7-10-17-16-29-16-17 0-31 14-31 33 0 27 24 51 60 80Z" fill="#fff" fill-opacity="0.08"/>
+    <circle cx="196" cy="216" r="34" stroke-width="6" stroke-opacity="0.5"/>
+    <path d="M196 250v38M178 272h36" stroke-width="6" stroke-opacity="0.5"/>
+    <path d="M62 232c28-14 48-28 70-20" stroke-width="3.5" stroke-opacity="0.35"/>
+  </g>
+</svg>

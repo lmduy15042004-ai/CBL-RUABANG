@@ -669,6 +669,9 @@ body.dark .doc-ico.cat-ai{color:#c4b5fd}
 .clip-meta{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
 .clip-meta .icon{width:14px;height:14px;stroke-width:2;flex-shrink:0}
 h4.clip-meta .icon{width:15px;height:15px}
+.poster.has-bg:after,.cover.has-img:before{display:none!important}
+.cover.has-img small,.cover.has-img b{text-shadow:0 1px 6px rgba(10,18,48,.55)}
+.poster.has-bg small,.poster.has-bg strong{text-shadow:0 1px 6px rgba(10,18,48,.55)}
 #libQuery{font-size:16px}
 @media(max-width:740px){
   .outline-group{gap:6px}

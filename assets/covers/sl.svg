@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f2b54"/>
+      <stop offset="55%" stop-color="#146c78"/>
+      <stop offset="100%" stop-color="#2ea5a0"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <rect width="320" height="320" fill="url(#grid)"/>
+  <circle cx="215" cy="155" r="95" fill="#7be3db" fill-opacity="0.14"/>
+  <!-- Clean ECG pulse line -->
+  <path d="M16 178h72l20-34 22 68 28-114 26 126 22-46h98" stroke="#e6fffa" stroke-opacity="0.78" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16 218h288" stroke="#e6fffa" stroke-opacity="0.18" stroke-width="2" stroke-dasharray="6 8"/>
+  <circle cx="158" cy="98" r="7" fill="#fff" fill-opacity="0.85"/>
+</svg>

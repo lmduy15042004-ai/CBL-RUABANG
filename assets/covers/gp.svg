@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10235c"/>
+      <stop offset="55%" stop-color="#2c4490"/>
+      <stop offset="100%" stop-color="#5b7ed1"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <rect width="320" height="320" fill="url(#grid)"/>
+  <circle cx="220" cy="145" r="92" fill="#93b4ff" fill-opacity="0.14"/>
+  <!-- Stylized ribcage & spine anatomy line-art -->
+  <g stroke="#e8f0ff" stroke-opacity="0.68" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M196 58v204"/>
+    <path d="M138 96c24-12 92-12 116 0"/>
+    <path d="M126 128c28-14 112-14 140 0"/>
+    <path d="M128 162c26-14 110-14 136 0"/>
+    <path d="M138 196c22-12 94-12 116 0"/>
+    <path d="M154 228c16-8 68-8 84 0"/>
+    <circle cx="196" cy="96" r="6" fill="#e8f0ff" fill-opacity="0.45"/>
+    <circle cx="196" cy="128" r="6" fill="#e8f0ff" fill-opacity="0.45"/>
+    <circle cx="196" cy="162" r="6" fill="#e8f0ff" fill-opacity="0.45"/>
+    <circle cx="196" cy="196" r="6" fill="#e8f0ff" fill-opacity="0.45"/>
+  </g>
+</svg>
