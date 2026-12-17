@@ -866,3 +866,7 @@ body.dark .lib-q-link-pill{background:#21345c;color:#a9cbff;border-color:#3a5691
 .lib-q-compose{display:flex;gap:8px;align-items:center}
 .lib-q-input{flex:1;min-width:0;padding:7px 11px!important;font-size:13.5px!important;border-radius:9px}
 .lib-q-send{height:36px;padding:0 14px;flex-shrink:0}
+.event-edit-top{padding:5px 12px!important;font-size:12.5px!important;font-weight:700!important;border-radius:999px!important;border:1px solid #cbd5e1!important;background:#fff!important;color:#142c70!important;min-height:0!important}
+.event-edit-top:hover{background:#f1f5f9!important}
+.event-linked-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.event-linked-chips .chip{padding:4px 10px!important;font-size:12px!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

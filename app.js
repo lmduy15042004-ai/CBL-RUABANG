@@ -1104,7 +1104,80 @@ function selectDay(d){modal(fmt(d,true),(eventsOn(d).map(eventRow).join('')||emp
 function subjectFields(sid,tid){return '<div class="two">'+select('Môn học','sid',pairs(S.subjects),sid)+select('Chủ đề','tid',pairs(S.topics.filter(t=>t.sid===sid)),tid)+'</div>'}
 function updateTopics(f){f.tid.innerHTML=opts(pairs(S.topics.filter(t=>t.sid===f.sid.value)),null);if(f.nid)f.nid.innerHTML=opts([['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===f.sid.value))],'')}
 const needSub=()=>{if(S.subjects.length)return true;subjectForm();toast('Hãy tạo môn học đầu tiên.');return false};
-function eventForm(e={},d=focus,preset={}){if(!needSub())return;let sid=e.sid||preset.sid||S.subjects[0].id;form(e.id?'Chỉnh sửa buổi học':'Thêm lịch học',field('Tên buổi học','name',e.name||preset.name,'text',true)+subjectFields(sid,e.tid||preset.tid)+field('Ngày học','date',e.date||d,'date',true)+'<div class="two">'+field('Giờ bắt đầu','start',e.start||'19:00','time',true)+field('Giờ kết thúc','end',e.end||'21:00','time',true)+select('Loại hoạt động','type',types.map(t=>[t,t]),e.type)+select('Mức độ ưu tiên','priority',['Bình thường','Cao','Thấp'].map(t=>[t,t]),e.priority)+'</div>'+select('Bài soạn liên kết','nid',[['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===sid))],e.nid||preset.id)+select('Mốc học tập','milestone',[['','Không đánh dấu'],['Hoàn thành môn học','Hoàn thành môn học'],['Bắt đầu học kỳ','Bắt đầu học kỳ']],e.milestone)+field('Ghi chú','memo',e.memo)+'<label>Ảnh nền thẻ buổi học (tùy chọn)<input type="file" name="posterFile" accept="image/png,image/jpeg,image/webp"></label>'+(e.posterImage?'<img class="poster-preview" src="'+esc(e.posterImage)+'" alt="Ảnh nền hiện tại"><label style="display:flex;align-items:center;gap:8px;font-weight:500"><input style="width:auto" type="checkbox" name="removePoster" value="1"> Xóa ảnh nền hiện tại</label>':'')+(!e.id?select('Lặp lại','repeat',[[0,'Một lần'],[1,'Hằng ngày'],[7,'Hằng tuần']],0)+field('Số lần (gồm buổi đầu)','count',4,'number'):'')+'<label>Lịch trình · mỗi dòng gồm giờ và nội dung<textarea name="agenda" placeholder="19:00 Đọc tổng quan">'+esc((e.agenda||[]).map(a=>a.join(' ')).join('\n'))+'</textarea></label>',async (v,f)=>{if(v.end<=v.start)throw Error('Giờ kết thúc phải sau giờ bắt đầu.');let count=Number(v.repeat)?Number(v.count):1;if(!Number.isInteger(count)||count<1||count>365)throw Error('Chọn từ 1 đến 365 lần.');let agenda=v.agenda.split('\n').filter(x=>x.trim()).map(x=>{let m=x.trim().match(/^(\d\d:\d\d(?:[–-]\d\d:\d\d)?)\s+(.+)$/);if(!m)throw Error('Mỗi mục lịch trình cần có giờ và nội dung.');return m.slice(1)});let posterImage=v.removePoster?'':(e.posterImage||'');const pf=f.elements.posterFile?.files?.[0];if(pf)posterImage=await compressImage(pf,900);let {repeat,count:unused,posterFile:unused2,removePoster:unused3,...data}=v;if(e.id)Object.assign(e,data,{agenda,posterImage});else for(let i=0;i<count;i++)S.events.push({...data,id:uid(),date:plus(v.date,i*Number(repeat||0)),agenda,posterImage,status:'Chưa bắt đầu'});await saved()})}
+function eventNoteIds(e){
+  if(!e)return [];
+  const set=new Set();
+  if(Array.isArray(e.nids))e.nids.forEach(id=>{if(id)set.add(id)});
+  if(e.nid)set.add(e.nid);
+  return [...set];
+}
+function eventTopicIds(e){
+  if(!e)return [];
+  const set=new Set();
+  if(Array.isArray(e.tids))e.tids.forEach(id=>{if(id)set.add(id)});
+  if(e.tid)set.add(e.tid);
+  return [...set];
+}
+function hasEventStudyContent(html){
+  if(!html)return false;
+  if(/<img\b/i.test(html))return true;
+  return String(html).replace(/<[^>]+>/g,' ').replace(/&nbsp;/gi,' ').trim().length>0;
+}
+function saveEventStudyToLibrary(e, rawHtml=''){
+  if(!e)return null;
+  const html=clean(rawHtml||e.studyNote||'');
+  if(!hasEventStudyContent(html))return null;
+  e.studyNote=html;
+  const linkedIds=eventNoteIds(e).filter(nid=>Boolean(note(nid)));
+  const primaryLesson=linkedIds[0]?note(linkedIds[0]):null;
+  const snId=primaryLesson?('snote::'+primaryLesson.id):('snote::event::'+e.id);
+  const existing=S.notes.find(x=>x&&x.id===snId);
+  const headerHtml='<h3>📝 '+esc(e.name||'Buổi học')+' ('+fmt(e.date)+')</h3>';
+  const blockHtml=headerHtml+html;
+  const stamp=Date.now();
+  let savedNote=existing;
+  if(existing){
+    const cur=String(existing.body||'');
+    if(existing.id===('snote::event::'+e.id)){
+      existing.name=(e.name||'Buổi học')+' · Bài soạn tại buổi học ('+fmt(e.date)+')';
+      existing.body=clean(blockHtml);
+    }else if(!cur.includes(html.slice(0,80))){
+      existing.body=clean(cur+(cur?'<hr>':'')+blockHtml);
+    }
+    existing.sid=e.sid||existing.sid;
+    existing.tid=e.tid||primaryLesson?.tid||existing.tid||'';
+    existing.nids=[...new Set([...(Array.isArray(existing.nids)?existing.nids:[]),...linkedIds])];
+    if(!hasTagInList(existing.tags||'','Bài soạn tại buổi học')){
+      existing.tags=[existing.tags,'Bài soạn tại buổi học'].filter(Boolean).join(', ');
+    }
+    existing.updated=today();
+    existing.updatedAtMs=stamp;
+    existing.learned=true;
+    if(typeof pushNoteToCloud==='function')pushNoteToCloud(existing,true);
+  }else{
+    savedNote={
+      id:snId,
+      name:primaryLesson?primaryLesson.name+' · Bài soạn tại buổi học':((e.name||'Buổi học')+' · Bài soạn tại buổi học ('+fmt(e.date)+')'),
+      sid:e.sid||primaryLesson?.sid||S.subjects[0]?.id||'',
+      tid:e.tid||primaryLesson?.tid||'',
+      nids:linkedIds,
+      tags:'Bài soạn tại buổi học',
+      body:clean(blockHtml),
+      created:today(),
+      updated:today(),
+      updatedAtMs:stamp,
+      due:'',
+      step:0,
+      mastery:0,
+      learned:true
+    };
+    S.notes.push(savedNote);
+    if(typeof pushNoteToCloud==='function')pushNoteToCloud(savedNote,true);
+  }
+  e.savedLibraryNoteId=savedNote.id;
+  return savedNote;
+}
+function eventForm(e={},d=focus,preset={}){if(!needSub())return;let sid=e.sid||preset.sid||S.subjects[0].id;const initNids=eventNoteIds(e.id?e:preset);const initTids=eventTopicIds(e.id?e:preset);const hasMultiPicker=typeof setupQuizMultiNotePicker==='function';form(e.id?'Chỉnh sửa buổi học':'Thêm lịch học',field('Tên buổi học','name',e.name||preset.name,'text',true)+subjectFields(sid,e.tid||preset.tid)+field('Ngày học','date',e.date||d,'date',true)+'<div class="two">'+field('Giờ bắt đầu','start',e.start||'19:00','time',true)+field('Giờ kết thúc','end',e.end||'21:00','time',true)+select('Loại hoạt động','type',types.map(t=>[t,t]),e.type)+select('Mức độ ưu tiên','priority',['Bình thường','Cao','Thấp'].map(t=>[t,t]),e.priority)+'</div>'+(hasMultiPicker?'<label>Liên kết nhiều bài học trong Thư viện (giống phần Ôn tập)<div id="eventLinksHost"></div></label>':select('Bài soạn liên kết','nid',[['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===sid))],e.nid||preset.id))+select('Mốc học tập','milestone',[['','Không đánh dấu'],['Hoàn thành môn học','Hoàn thành môn học'],['Bắt đầu học kỳ','Bắt đầu học kỳ']],e.milestone)+field('Ghi chú','memo',e.memo)+'<label>Ảnh nền thẻ buổi học (tùy chọn)<input type="file" name="posterFile" accept="image/png,image/jpeg,image/webp"></label>'+(e.posterImage?'<img class="poster-preview" src="'+esc(e.posterImage)+'" alt="Ảnh nền hiện tại"><label style="display:flex;align-items:center;gap:8px;font-weight:500"><input style="width:auto" type="checkbox" name="removePoster" value="1"> Xóa ảnh nền hiện tại</label>':'')+(!e.id?select('Lặp lại','repeat',[[0,'Một lần'],[1,'Hằng ngày'],[7,'Hằng tuần']],0)+field('Số lần (gồm buổi đầu)','count',4,'number'):'')+'<label>Lịch trình · mỗi dòng gồm giờ và nội dung<textarea name="agenda" placeholder="19:00 Đọc tổng quan">'+esc((e.agenda||[]).map(a=>a.join(' ')).join('\n'))+'</textarea></label>',async (v,f)=>{if(v.end<=v.start)throw Error('Giờ kết thúc phải sau giờ bắt đầu.');let count=Number(v.repeat)?Number(v.count):1;if(!Number.isInteger(count)||count<1||count>365)throw Error('Chọn từ 1 đến 365 lần.');let agenda=v.agenda.split('\n').filter(x=>x.trim()).map(x=>{let m=x.trim().match(/^(\d\d:\d\d(?:[–-]\d\d:\d\d)?)\s+(.+)$/);if(!m)throw Error('Mỗi mục lịch trình cần có giờ và nội dung.');return m.slice(1)});let posterImage=v.removePoster?'':(e.posterImage||'');const pf=f.elements.posterFile?.files?.[0];if(pf)posterImage=await compressImage(pf,900);let {repeat,count:unused,posterFile:unused2,removePoster:unused3,...data}=v;const nids=pickerApi?pickerApi.getSelected():(v.nid?[v.nid]:[]);const tids=pickerApi?pickerApi.getSelectedTopics():(v.tid?[v.tid]:[]);const firstNote=nids[0]?note(nids[0]):null;data.nids=nids;data.nid=nids[0]||'';data.tids=tids;data.tid=v.tid||tids[0]||firstNote?.tid||'';if(e.id)Object.assign(e,data,{agenda,posterImage});else for(let i=0;i<count;i++)S.events.push({...data,id:uid(),date:plus(v.date,i*Number(repeat||0)),agenda,posterImage,status:'Chưa bắt đầu'});await saved('Đã lưu thông tin buổi học')});let pickerApi=null;if(hasMultiPicker){const fEl=dlg.querySelector('form');const host=fEl?.querySelector('#eventLinksHost');if(host){pickerApi=setupQuizMultiNotePicker(host,sid,initNids,initTids);if(fEl.elements.sid){const origChange=fEl.elements.sid.onchange;fEl.elements.sid.onchange=()=>{if(typeof origChange==='function')origChange();pickerApi.setSid(fEl.elements.sid.value)}}}}}
 
 function getGeminiKey(){try{return (localStorage.getItem('co_ba_la_gemini_key')||'').trim()}catch{return ''}}
 function geminiConfigForm(){
@@ -1281,7 +1354,9 @@ function bindRichImagePaste(editorEl){
 }
 function eventDetail(id){
   let e=eventBy(id);if(!e)return;
-  let n=note(e.nid),files=[...sharedFiles,...S.files].filter(f=>f.tid&&f.tid===e.tid);
+  const linkedNotes=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);
+  const linkedTids=new Set(eventTopicIds(e));
+  let n=linkedNotes[0]||null,files=[...sharedFiles,...S.files].filter(f=>f.tid&&linkedTids.has(f.tid));
   const isRec=recState.active&&recState.eventId===id;
   const rowsHtml=(e.summaryRows&&e.summaryRows.length)?'<table class="ai-summary-table"><tr><th>Chủ đề</th><th>Nội dung trọng tâm</th><th>Ghi chú / Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic)+'</b></td><td>'+esc(r.keyPoints)+'</td><td>'+esc(r.action)+'</td></tr>').join('')+'</table>':'';
   const icoSvg=(d)=>'<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">'+d+'</svg>';
@@ -1325,21 +1400,23 @@ function eventDetail(id){
     '</div>'+
     '</div>';
   const rulerTicks=Array.from({length:17},(_,i)=>'<span style="left:'+(i*6.25)+'%">'+(i||'')+'</span>').join('');
-  const studyHtml='<div class="study-pad event-word-pad"><div class="spread"><h3>✦ Tự soạn bằng tay</h3><div class="row">'+(n?btn('Chép vào bài học','syncEventNoteToLesson',id,'link'):'')+btn('Lưu bài soạn','saveEventNote',id,'primary')+'</div></div>'+
+  const studyHtml='<div class="study-pad event-word-pad"><div class="spread"><h3>✦ Tự soạn bằng tay</h3><div class="row">'+(linkedNotes.length?btn('Lưu vào thư viện ('+linkedNotes.length+' bài)','syncEventNoteToLesson',id,'link'):btn('Lưu vào thư viện','syncEventNoteToLesson',id,'link'))+btn('Lưu bài soạn','saveEventNote',id,'primary')+'</div></div>'+
     studyToolbar+
     '<div class="event-word-canvas">'+
       '<div class="wc-ruler event-word-ruler" aria-hidden="true"><div class="wc-ruler-inner">'+rulerTicks+'</div></div>'+
       '<div id="eventStudyEditor" class="study-editor event-word-page" contenteditable="true" role="textbox" aria-label="Tự soạn bằng tay" data-placeholder="Ghi chép kiến thức, chèn ảnh minh họa hoặc dán ảnh chụp (Ctrl+V) trực tiếp tại đây…">'+studyNoteToHtml(e.studyNote||'')+'</div>'+
     '</div>'+
     '<input hidden style="display:none" type="file" id="eventStudyImg" accept="image/*" multiple>'+
-    '<small class="muted">Mẹo: Bấm <b>Ảnh</b> trên thanh công cụ để chọn nhiều ảnh từ máy/điện thoại, hoặc dán ảnh trực tiếp (Ctrl+V).</small></div>';
+    '<small class="muted">Mẹo: Khi bấm <b>Hoàn thành</b> buổi học, bài soạn tại đây sẽ tự động được lưu về <b>Thư viện</b> (mục Bài soạn tại buổi học) cho các bài đã liên kết.</small></div>';
   const recHtml='<div class="rec-box"><div class="spread"><h3>🎙 Thu âm &amp; AI Script</h3>'+(!getGeminiKey()?btn('Cài Gemini Key','geminiConfig','','link'):'<small class="muted">Đã sẵn sàng Gemini AI</small>')+'</div>'+
     '<div class="row" style="margin-top:8px">'+btn(isRec?'⏹ Dừng ghi âm':'🎙 Bắt đầu ghi âm','toggleRec',id,isRec?'primary':'')+(isRec?'<span class="rec-status"><i class="rec-dot"></i>Đang ghi <span id="recClock">'+fmtSec(recState.seconds)+'</span></span>':'')+(e.audioData&&!isRec?'<button type="button" id="aiSummarizeBtn" class="primary" data-a="aiSummarize" data-id="'+esc(id)+'">✨ AI tạo Script &amp; Bảng tóm tắt</button>':'')+(!e.audioData&&!isRec&&(e.transcript||e.studyNote)?'<button type="button" id="aiSummarizeBtn" data-a="aiSummarize" data-id="'+esc(id)+'">✨ Tạo bảng tóm tắt</button>':'')+'</div>'+
     (isRec?'<div id="recLiveScript" class="script-box">'+esc(recState.liveText||'Đang lắng nghe giọng nói tiếng Việt…')+'</div>':'')+
     (e.audioData?'<audio class="rec-audio" controls src="'+esc(e.audioData)+'"></audio>':'')+
     (e.transcript?'<label style="margin-top:10px">Script buổi học<textarea id="eventTranscriptInput" rows="4">'+esc(e.transcript)+'</textarea></label><div class="row">'+btn('Lưu script','saveTranscript',id)+btn('Chèn vào bài soạn','appendAiToNote',id,'link')+'</div>':'')+
     rowsHtml+'</div>';
-  modal(e.name,'<span class="badge">'+esc(status(e))+'</span><p>'+esc(sub(e.sid).name)+' · '+esc(topic(e.tid))+'</p><p>'+fmt(e.date)+' · '+e.start+'–'+e.end+' · '+((new Date(e.date+'T'+e.end)-new Date(e.date+'T'+e.start))/60000)+' phút</p><small>Ưu tiên '+esc(e.priority)+'</small><p>'+esc(e.memo)+'</p>'+studyHtml+recHtml+section('Lịch trình')+'<table><tr><th>Thời gian</th><th>Nội dung</th></tr>'+e.agenda.map(a=>'<tr><td>'+esc(a[0])+'</td><td>'+esc(a[1])+'</td></tr>').join('')+'</table>'+section('Tài liệu liên quan')+(n?btn(esc(n.name),'note',n.id):'')+files.map(f=>btn(esc(f.name),'file',f.id)).join('')+(!n&&!files.length?empty('Chưa có tài liệu liên kết.'):'')+(e.result?'<p>Đã học '+e.result.minutes+' phút · Mức hiểu '+e.result.understand+'/5 · '+esc(e.result.memo)+'</p>':'')+'<div class="actions">'+btn('Chỉnh sửa','editEvent',id)+btn('Xóa','delEvent',id)+(e.status!=='Đã hoàn thành'?(e.status!=='Đang học'?btn('Bắt đầu học','startEvent',id):'')+btn('Hoàn thành','finishEvent',id,'primary'):'')+'</div>');
+  const linkedChipsHtml=linkedNotes.length?'<div class="event-linked-chips">'+linkedNotes.map(ln=>btn('📘 '+esc(ln.name),'note',ln.id,'chip')).join('')+'</div>':'';
+  const savedLibBtn=e.savedLibraryNoteId&&note(e.savedLibraryNoteId)?btn('📂 Mở bài soạn trong Thư viện','note',e.savedLibraryNoteId,'link'):'';
+  modal(e.name,'<div class="spread" style="align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><span class="badge">'+esc(status(e))+'</span><div class="row">'+savedLibBtn+btn('✎ Chỉnh sửa','editEvent',id,'event-edit-top')+'</div></div><p>'+esc(sub(e.sid).name)+' · '+esc(topic(e.tid))+'</p><p>'+fmt(e.date)+' · '+e.start+'–'+e.end+' · '+((new Date(e.date+'T'+e.end)-new Date(e.date+'T'+e.start))/60000)+' phút</p><small>Ưu tiên '+esc(e.priority)+'</small>'+linkedChipsHtml+'<p>'+esc(e.memo)+'</p>'+studyHtml+recHtml+section('Lịch trình')+'<table><tr><th>Thời gian</th><th>Nội dung</th></tr>'+e.agenda.map(a=>'<tr><td>'+esc(a[0])+'</td><td>'+esc(a[1])+'</td></tr>').join('')+'</table>'+section('Tài liệu liên quan')+linkedNotes.map(ln=>btn('📘 '+esc(ln.name),'note',ln.id)).join('')+files.map(f=>btn(esc(f.name),'file',f.id)).join('')+(!linkedNotes.length&&!files.length?empty('Chưa có tài liệu liên kết.'):'')+(e.result?'<p>Đã học '+e.result.minutes+' phút · Mức hiểu '+e.result.understand+'/5 · '+esc(e.result.memo)+'</p>':'')+'<div class="actions">'+btn('Chỉnh sửa','editEvent',id)+btn('Xóa','delEvent',id)+(e.status!=='Đã hoàn thành'?(e.status!=='Đang học'?btn('Bắt đầu học','startEvent',id):'')+btn('Hoàn thành','finishEvent',id,'primary'):'')+'</div>');
   const ed=$('#eventStudyEditor'), bar=dlg.querySelector('.event-editbar'), imgIn=$('#eventStudyImg');
   const syncEventFmtState=()=>{
     if(!bar||!ed)return;
@@ -1387,7 +1464,7 @@ function eventDetail(id){
   }
   bindRichImagePaste(ed);
 }
-function finish(id){let e=eventBy(id);form('Ghi nhận buổi học',field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});let n=note(e.nid);if(n){n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0])}await saved('Đã cập nhật tiến độ')})}
+function finish(id){let e=eventBy(id);form('Ghi nhận buổi học',field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});const savedSn=saveEventStudyToLibrary(e);const linked=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);linked.forEach(n=>{n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0])});await saved(savedSn?'Đã hoàn thành & tự động lưu bài soạn về Thư viện!':'Đã cập nhật tiến độ')})}
 const allDocs=()=>[...sharedFiles.map(f=>({...f,shared:true})),...S.files,...S.notes.map(n=>({...n,kind:'Bài soạn'}))], normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
 function docCard(n){
   let s=sub(n.sid);
@@ -2145,14 +2222,14 @@ function download(data,filename){let url=URL.createObjectURL(new Blob([data],{ty
 function validBackup(v){if(!v||!tableKeys.every(k=>Array.isArray(v[k])&&new Set(v[k].map(x=>x.id)).size===v[k].length&&v[k].every(x=>x&&typeof x.id==='string'))||!Array.isArray(v.intervals)||!v.intervals.length||!v.intervals.every(x=>Number.isInteger(x)&&x>0))return false;let dt=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\d$/.test(x)&&dateKey(local(x))===x,subject=x=>v.subjects.some(s=>s.id===x.sid);return v.subjects.every(x=>typeof x.name==='string'&&/^#[0-9a-f]{6}$/i.test(x.color))&&v.topics.every(subject)&&v.notes.every(x=>subject(x)&&typeof x.body==='string'&&dt(x.created)&&dt(x.updated)&&(!x.due||dt(x.due))&&Number.isFinite(x.mastery))&&v.files.every(x=>subject(x)&&/^data:[\w.+/-]*;base64,[\w+/=]*$/.test(x.data)&&dt(x.updated))&&v.events.every(x=>subject(x)&&dt(x.date)&&[x.start,x.end].every(v=>/^([01]\d|2[0-3]):[0-5]\d$/.test(v))&&x.end>x.start&&types.includes(x.type)&&Array.isArray(x.agenda)&&x.agenda.every(a=>Array.isArray(a)&&a.length===2))&&v.sessions.every(x=>dt(x.date)&&Number.isFinite(x.minutes)&&x.minutes>=0)}
 function clearDemo(){if(!confirm('Xóa dữ liệu mẫu? Nội dung bạn tự tạo sẽ được giữ lại.'))return;for(let k of ['notes','events','files','sessions','reviews'])S[k]=S[k].filter(x=>!x.demo);let refs=[...S.notes,...S.events,...S.files];S.topics=S.topics.filter(t=>!t.demo||refs.some(x=>x.tid===t.id));S.subjects=S.subjects.filter(s=>!s.demo||[...refs,...S.topics,...S.sessions].some(x=>x.sid===s.id));for(let x of [...S.files,...S.events])if(x.nid&&!note(x.nid))x.nid='';return saved('Đã xóa dữ liệu mẫu')}
 async function action(a,id){if(typeof handleQuizAction==='function'&&await handleQuizAction(a,id))return;let n=note(id),e=eventBy(id);switch(a){
-case 'close':return dlg.close();case 'toReview':return go('review');case 'toCal':return go('cal');case 'toLib':return go('lib');case 'newEvent':return eventForm({},id||today());case 'event':return eventDetail(id);case 'editEvent':return eventForm(e);case 'quickWriteNote':{if(!e)return;const linked=note(e.nid);if(linked)return noteForm(linked);return noteForm({sid:e.sid,tid:e.tid,name:e.name,_linkEventId:e.id})}case 'delEvent':return removeItem('events',id);case 'startEvent':e.status='Đang học';return saved();case 'finishEvent':return finish(id);case 'day':return selectDay(id);case 'view':view=id;break;case 'today':focus=today();year=fy(focus);semester='';break;case 'prev':case 'next':{let sign=a==='prev'?-1:1;if(view==='Năm học'){year+=sign;focus=year+'-09-01'}else{if(view==='Tháng'){let d=local(focus);focus=dateKey(new Date(d.getFullYear(),d.getMonth()+sign,1,12))}else focus=plus(focus,sign*(view==='Tuần'?7:1));year=fy(focus);semester=''}break}
+case 'close':return dlg.close();case 'toReview':return go('review');case 'toCal':return go('cal');case 'toLib':return go('lib');case 'newEvent':return eventForm({},id||today());case 'event':return eventDetail(id);case 'editEvent':{const ed=$('#eventStudyEditor');if(e&&ed)e.studyNote=clean(ed.innerHTML||'');return eventForm(e);}case 'quickWriteNote':{if(!e)return;const linked=note(e.nid);if(linked)return noteForm(linked);return noteForm({sid:e.sid,tid:e.tid,name:e.name,_linkEventId:e.id})}case 'delEvent':return removeItem('events',id);case 'startEvent':e.status='Đang học';return saved();case 'finishEvent':{const ed=$('#eventStudyEditor');if(e&&ed)e.studyNote=clean(ed.innerHTML||'');return finish(id);}case 'day':return selectDay(id);case 'view':view=id;break;case 'today':focus=today();year=fy(focus);semester='';break;case 'prev':case 'next':{let sign=a==='prev'?-1:1;if(view==='Năm học'){year+=sign;focus=year+'-09-01'}else{if(view==='Tháng'){let d=local(focus);focus=dateKey(new Date(d.getFullYear(),d.getMonth()+sign,1,12))}else focus=plus(focus,sign*(view==='Tuần'?7:1));year=fy(focus);semester=''}break}
 case 'kind':kind=(id&&kind===id)?'':id;if(!id){onlyShared=false;libTag=''}pg=0;break;case 'libSub':libSub=(id&&libSub===id)?'':id;pg=0;break;case 'libTag':libTag=(id&&libTag===id)?'':id;pg=0;break;case 'clearLibFilters':onlyShared=false;kind='';libSub='';libTag='';query='';pg=0;break;case 'list':case 'grid':list=a==='list';break;case 'pagePrev':pg--;break;case 'pageNext':pg++;break;
 case 'upload':return upload();case 'uploadForNote':{const nn=note(id);return upload(nn?{sid:nn.sid,tid:nn.tid,nid:nn.id}:{})}case 'uploadForTopic':{const tt=S.topics.find(x=>x.id===id);return upload(tt?{sid:tt.sid,tid:tt.id,nid:''}:{})}case 'uploadForSub':return upload({sid:id,tid:'',nid:''});case 'toggleLibSub':{if(libCollapsedSubs.has(id))libCollapsedSubs.delete(id);else libCollapsedSubs.add(id);break}case 'toggleLibChap':{if(libCollapsedChaps.has(id))libCollapsedChaps.delete(id);else libCollapsedChaps.add(id);break}case 'libExpandAll':{libCollapsedSubs.clear();libCollapsedChaps.clear();break}case 'libCollapseAll':{const subs=libSub?S.subjects.filter(s=>s.id===libSub):S.subjects;subs.forEach(s=>{libCollapsedSubs.add(s.id);S.topics.filter(t=>t.sid===s.id).forEach(t=>libCollapsedChaps.add(t.id))});break}case 'toggleLibDue':{libDueCollapsed=!libDueCollapsed;break}case 'closeReviewNote':{reviewId='';showAnswer=false;break}case 'libTab':libTab=id;activeNote='';pg=0;break;case 'file':return fileDetail(id);case 'editFile':return editFileForm(id);case 'convertWordToNotion':return typeof convertStoredWordFileToNotion==='function'?convertStoredWordFileToNotion(id):toast('Chức năng đang tải.');case 'importWordNote':return typeof importLocalWordToNewNotionNote==='function'?importLocalWordToNewNotionNote():toast('Chức năng đang tải.');case 'delFile':return deleteLocalFileById(id);case 'delSharedFile':return deleteSharedFileById(id);case 'toggleShared':onlyShared=!onlyShared;pg=0;break;case 'syncShared':await pushLocalFilesToCloud(true);if(typeof syncSharedNotes==='function')await syncSharedNotes(true);return syncSharedFiles(false);case 'pushLocalFiles':await pushLocalFilesToCloud(false);return syncSharedFiles(true);case 'openAuth':return authModal('login');case 'authTab':return authModal(id);case 'editDisplayName':return editDisplayNameForm();case 'logout':{const client=getSbClient();if(client)await client.auth.signOut();setUserFromSession(null);sharedFiles=[];sharedOnline=false;dlg.close();render();toast('Đã đăng xuất');return}case 'sbConfig':return sbConfigForm();case 'gdriveConfig':return typeof gdriveConfigForm==='function'?gdriveConfigForm():toast('Chưa tải mô-đun Google Drive.');
 case 'geminiConfig':return geminiConfigForm();
 case 'toggleRec':return toggleEventRec(id);
 case 'aiSummarize':return aiSummarizeEvent(id);
-case 'saveEventNote':{let e=eventBy(id);if(!e)return;e.studyNote=clean($('#eventStudyEditor')?.innerHTML||'');await persist();toast('Đã lưu bài soạn buổi học (kèm hình ảnh)');return}
-case 'syncEventNoteToLesson':{let e=eventBy(id);if(!e)return;let html=clean($('#eventStudyEditor')?.innerHTML||'');e.studyNote=html;let linked=note(e.nid);if(linked&&html){linked.body=clean((linked.body||'')+'<h3>📝 Cập nhật từ buổi học '+fmt(e.date)+'</h3>'+html);linked.updated=today();linked.learned=true}await persist();toast('Đã lưu và chép nội dung sang bài học!');return}
+case 'saveEventNote':{let e=eventBy(id);if(!e)return;e.studyNote=clean($('#eventStudyEditor')?.innerHTML||'');const autoSaved=e.status==='Đã hoàn thành'?saveEventStudyToLibrary(e,e.studyNote):null;await persist();toast(autoSaved?'Đã lưu bài soạn & đồng bộ về Thư viện!':'Đã lưu bài soạn buổi học (kèm hình ảnh)');return}
+case 'syncEventNoteToLesson':{let e=eventBy(id);if(!e)return;let html=clean($('#eventStudyEditor')?.innerHTML||'');const savedSn=saveEventStudyToLibrary(e,html);await persist();toast(savedSn?'Đã lưu bài soạn buổi học vào Thư viện!':'Chưa có nội dung bài soạn để lưu.');if(savedSn)eventDetail(id);return}
 case 'saveTranscript':{let e=eventBy(id);if(!e)return;e.transcript=$('#eventTranscriptInput')?.value||'';await persist();toast('Đã lưu script buổi học');return}
 case 'appendAiToNote':{let e=eventBy(id);if(!e)return;let cur=clean($('#eventStudyEditor')?.innerHTML||studyNoteToHtml(e.studyNote||''));let add='';if(e.summaryRows?.length){add+='<h3>Bảng tóm tắt AI</h3><table><tr><th>Chủ đề</th><th>Trọng tâm</th><th>Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic)+'</b></td><td>'+esc(r.keyPoints)+'</td><td>'+esc(r.action)+'</td></tr>').join('')+'</table>'}if(e.transcript){add+='<h3>Script buổi học</h3><p>'+esc(e.transcript).replace(/\n/g,'<br>')+'</p>'}e.studyNote=clean(cur+add);await persist();toast('Đã chèn vào bài soạn');eventDetail(id);return}case 'noteFontDec':setNoteFontSize(getNoteFontSize()-1);return;case 'noteFontInc':setNoteFontSize(getNoteFontSize()+1);return;case 'noteFontReset':setNoteFontSize(17);return;case 'noteFontMenu':toggleNoteFontMenu(document.querySelector('[data-a="noteFontMenu"]'));return;
 case 'note':activeNote=id;libTab='notes';dlg.close();return go('lib');case 'allNotes':activeNote='';break;case 'notesMode':notesMode=id;break;case 'notesBook':notesBook=id;break;case 'newNote':return noteForm(notesMode==='syllabus'&&page==='notes'&&S.subjects.some(s=>s.id==='bsnt26-'+notesBook)?{sid:'bsnt26-'+notesBook}:{});case 'newPersonalNote':{const parts=String(id||'').split('::');const lessonId=parts[0]||'';const iconId=parts[1]||'doraemon';const existingPn=personalNoteFor(lessonId,iconId);if(existingPn)return noteForm(existingPn);const parentLn=note(lessonId);if(!parentLn)return;return noteForm({sid:parentLn.sid,tid:parentLn.tid,tags:personalIconMeta(iconId).label,name:parentLn.name+' · '+personalIconMeta(iconId).label,_personalLessonId:lessonId,_authorIcon:iconId});}
