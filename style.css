@@ -666,6 +666,9 @@ body.dark .doc-ico.cat-ref{color:#5eead4}
 body.dark .doc-ico.cat-ai{color:#c4b5fd}
 .doc-mini-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:800;letter-spacing:.2px;flex-shrink:0}
 .lib-mini-file>span:last-child,.lib-chap-file-chip>span:last-child,.nb-attach-chip>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
+.clip-meta{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
+.clip-meta .icon{width:14px;height:14px;stroke-width:2;flex-shrink:0}
+h4.clip-meta .icon{width:15px;height:15px}
 #libQuery{font-size:16px}
 @media(max-width:740px){
   .outline-group{gap:6px}

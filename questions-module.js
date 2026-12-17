@@ -523,7 +523,7 @@ function renderLessonDrawerHtml(lessonId, tab) {
               const canDelF = !pf.shared || canDeleteShared(pf);
               return '<div class="lib-pi-poprow">' +
                 '<button type="button" class="lib-pi-poplink" data-a="file" data-id="' + esc(pf.id) + '" title="' + esc(pf.name) + '">' +
-                  '<span>📎 ' + esc(pf.name) + '</span>' +
+                  '<span class="clip-meta">' + ic('clip') + ' ' + esc(pf.name) + '</span>' +
                   '<small class="muted">' + (pf.uploadedBy ? esc(pf.uploadedBy) + ' · ' : '') + fmt(pf.updated) + '</small>' +
                 '</button>' +
                 '<div class="row" style="gap:4px;flex-shrink:0">' +
@@ -585,7 +585,7 @@ function renderLessonDrawerHtml(lessonId, tab) {
         return '<div class="lib-pi-slot lib-session-slot">' +
           '<div class="lib-drawer-row">' +
             '<span class="pi-chip pi-session-badge">📝 Tại buổi học</span>' +
-            '<strong style="font-size:12.5px">📎 ' + esc(sf.name) + '</strong>' +
+            '<strong class="clip-meta" style="font-size:12.5px">' + ic('clip') + ' ' + esc(sf.name) + '</strong>' +
             '<small class="muted">' + (sf.uploadedBy ? esc(sf.uploadedBy) + ' · ' : '') + fmt(sf.updated) + '</small>' +
             '<div class="row" style="margin-left:auto;gap:4px">' +
               '<button type="button" class="chip" data-a="file" data-id="' + esc(sf.id) + '">👁 Xem tệp</button>' +

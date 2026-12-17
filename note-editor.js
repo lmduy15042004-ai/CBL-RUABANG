@@ -1214,7 +1214,7 @@ function openNotionNoteEditor(n = {}) {
         '</div>'
       : '';
     attachStrip.innerHTML =
-      '<div class="nb-attach-head"><h4>📎 Tài liệu đính kèm (' + attached.length + ')</h4></div>' +
+      '<div class="nb-attach-head"><h4 class="clip-meta">' + (typeof ic === 'function' ? ic('clip') : '') + ' Tài liệu đính kèm (' + attached.length + ')</h4></div>' +
       '<div class="nb-attach-chips">' + chipsHtml + '</div>' +
       (catSelectOpts ? '<select id="nbAttachKindSel" class="nb-attach-kind-sel" title="Phân loại tài liệu khi tải lên hoặc gắn link">' + catSelectOpts + '</select>' : '') +
       '<div class="nb-attach-actions">' +
