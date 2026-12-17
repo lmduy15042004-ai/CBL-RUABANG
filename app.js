@@ -1083,15 +1083,17 @@ function clock(){let e=upcoming()[0],el=$('#count');if(!el||!e)return;if(el.data
 const quick=(k,l,a)=>btn(ic(k)+l,a);
 function subjectCoverUrl(sid){
   const s=String(sid||'');
+  const v=encodeURIComponent(document.querySelector('meta[name="app-version"]')?.content||'2.2.31');
+  const q=v?'?v='+v:'';
   const m=s.match(/^bsnt26-(ngoai|san|gp|sl|hs|dt)$/);
-  if(m)return 'assets/covers/'+m[1]+'.svg';
+  if(m)return 'assets/covers/'+m[1]+'.svg'+q;
   const nm=normalize(sub(sid)?.name||'');
-  if(/ngoai/.test(nm))return 'assets/covers/ngoai.svg';
-  if(/san|phu khoa/.test(nm))return 'assets/covers/san.svg';
-  if(/giai phau/.test(nm))return 'assets/covers/gp.svg';
-  if(/sinh ly/.test(nm))return 'assets/covers/sl.svg';
-  if(/hoa sinh/.test(nm))return 'assets/covers/hs.svg';
-  if(/di truyen/.test(nm))return 'assets/covers/dt.svg';
+  if(/ngoai/.test(nm))return 'assets/covers/ngoai.svg'+q;
+  if(/san|phu khoa/.test(nm))return 'assets/covers/san.svg'+q;
+  if(/giai phau/.test(nm))return 'assets/covers/gp.svg'+q;
+  if(/sinh ly/.test(nm))return 'assets/covers/sl.svg'+q;
+  if(/hoa sinh/.test(nm))return 'assets/covers/hs.svg'+q;
+  if(/di truyen/.test(nm))return 'assets/covers/dt.svg'+q;
   return '';
 }
 function home(){let e=upcoming()[0],week=upcoming().filter(e=>e.date<=plus(monday(today()),6)).slice(0,2);const eBg=e?(e.posterImage||subjectCoverUrl(e.sid)):'';return '<section class="hero"><div class="eyebrow">'+ic('cal')+' &nbsp;'+esc(fmt(today(),true))+'</div><h1>Chào mừng trở lại!</h1><p>Hôm nay bạn sẽ chinh phục kiến thức nào?</p><div class="meta"><span>'+ic('clock')+minutes(weekTime())+' giờ tuần này</span><span>'+ic('fire')+streak()+' ngày liên tiếp</span><span>'+ic('review')+due().length+' bài cần ôn</span></div><div class="actions">'+quick('plus','Thêm lịch học','newEvent')+quick('notes','Viết bài soạn','newNote')+quick('up','Tải tài liệu','upload')+quick('review','Bắt đầu ôn tập','toReview')+'</div></section>'+section('Kế hoạch học tập',btn('Xem lịch học','toCal','','link'))+'<div class="layout"><article class="card next">'+(e?'<div class="poster'+(eBg?' has-bg':'')+'"'+(eBg?' style="background:linear-gradient(180deg,rgba(16,35,92,.22),rgba(16,35,92,.72)),url(\''+esc(eBg)+'\') center/cover no-repeat"':'')+'><small>CỎ BA LÁ</small><strong>'+esc(sub(e.sid).name.toUpperCase())+'</strong></div><div class="info"><span class="eyebrow" style="color:#be4850">● &nbsp; Buổi học tiếp theo</span><h3>'+esc(e.name)+'</h3><small>'+esc(sub(e.sid).name)+' · '+esc(topic(e.tid))+'</small><p class="meta"><small>'+fmt(e.date)+' &nbsp;·&nbsp; '+e.start+'–'+e.end+' · '+((new Date(e.date+'T'+e.end)-new Date(e.date+'T'+e.start))/60000)+' phút</small></p><div class="next-links">'+btn(ic('notes')+' ✦ Tự soạn · AI','quickWriteNote',e.id,'link')+(note(e.nid)?btn(ic('book')+' Xem bài soạn','note',e.nid,'link'):'')+'</div><div id="count" class="clock" data-id="'+esc(e.id)+'"></div>'+btn('Chi tiết buổi học','event',e.id,'link')+'</div>':empty('Chưa có buổi học sắp tới.')+btn('Thêm lịch học','newEvent'))+'</article><article class="card"><div class="spread"><h3>Lịch tuần này</h3><small>'+fmt(monday(today())).slice(0,-5)+' – '+fmt(plus(monday(today()),6))+'</small></div>'+weekStrip()+(week.map(eventRow).join('')||empty('Tuần này chưa có buổi học sắp tới.'))+'</article></div>'+section('Thư viện gần đây',btn('Mở thư viện','toLib','','link'))+'<div class="shelf compact">'+allDocs().sort((a,b)=>b.updated.localeCompare(a.updated)).slice(0,4).map(docCard).join('')+'</div>'}
