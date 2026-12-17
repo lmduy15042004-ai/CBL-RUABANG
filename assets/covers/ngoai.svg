@@ -2,40 +2,40 @@
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="320" y2="320" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#142c70"/>
-      <stop offset="52%" stop-color="#b83244"/>
-      <stop offset="100%" stop-color="#e86f3a"/>
+      <stop offset="52%" stop-color="#3568a8"/>
+      <stop offset="100%" stop-color="#e98498"/>
     </linearGradient>
-    <linearGradient id="ico" x1="62" y1="268" x2="262" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffd56b"/>
-      <stop offset="55%" stop-color="#ff8a5b"/>
-      <stop offset="100%" stop-color="#ff5858"/>
-    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="68%" stop-color="#f4f8fc" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M24 0H0v24" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
     </pattern>
   </defs>
   <rect width="320" height="320" fill="url(#bg)"/>
   <rect width="320" height="320" fill="url(#grid)"/>
-  <circle cx="255" cy="65" r="95" fill="#ff9f68" fill-opacity="0.14"/>
-  <circle cx="52" cy="268" r="88" fill="#10235c" fill-opacity="0.28"/>
-  <!-- Soft outer glow behind icon -->
-  <g transform="translate(12, 8) scale(0.92)" opacity="0.22" stroke="#ffd8b8" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="152" cy="116" r="56"/>
-    <path d="M138 78h28v24h24v28h-24v24h-28v-24h-24v-28h24z"/>
-    <path d="M245 86c8-8 21-8 29 0s8 21 0 29L150 239l-29-29 124-124Z"/>
-  </g>
-  <!-- Crisp scalpel + medical cross circle matching user's uploaded icon -->
-  <g transform="translate(12, 8) scale(0.92)" stroke="url(#ico)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
-    <!-- Medical cross circle (clipped smoothly behind scalpel) -->
-    <path d="M170 169A56 56 0 1 1 206 116"/>
-    <path d="M139 80h26v23h23v26h-23v23h-26v-23h-23v-26h23Z" fill="#ffffff" fill-opacity="0.08"/>
-    <!-- Scalpel handle -->
-    <path d="M236 90c9-9 23-9 32 0s9 23 0 32L152 238l-32-32L236 90Z" fill="#142c70" fill-opacity="0.24"/>
-    <!-- Inner slot detail on handle -->
-    <path d="M214 134l38-38"/>
-    <!-- Collar line -->
-    <path d="M132 194l32 32"/>
-    <!-- Scalpel blade -->
-    <path d="M126 212L74 264c-10 10-8 26 2 30 22 9 48 1 62-13l24-24-36-45Z" fill="#ffffff" fill-opacity="0.1"/>
+  <circle cx="258" cy="64" r="96" fill="#ffd1dc" fill-opacity="0.16"/>
+  <circle cx="54" cy="266" r="88" fill="#10235c" fill-opacity="0.28"/>
+  <!-- Soft bright halo so the dark outline pops cleanly on the subject cover -->
+  <circle cx="164" cy="158" r="128" fill="url(#halo)"/>
+  <!-- Pink medical cross circle + cyan scalpel matching user's uploaded image -->
+  <g transform="translate(8, 12) scale(0.95)" stroke="#0f141e" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Pink circle -->
+    <circle cx="152" cy="94" r="66" fill="#ff748e"/>
+    <!-- White medical cross -->
+    <path d="M134 52h36v24h24v36h-24v24h-36v-24h-24v-36h24Z" fill="#f7f9fc"/>
+    <!-- Scalpel angled diagonally across bottom-right -->
+    <g transform="translate(158, 180) rotate(-45)">
+      <!-- Blade -->
+      <path d="M-34 -10H-148c-12 0-18 6-14 14 7 14 28 20 50 18l30 -10h48Z" fill="#e6edf2"/>
+      <!-- Collar -->
+      <rect x="-38" y="-21" width="22" height="42" rx="4" fill="#eef3f7"/>
+      <!-- Cyan handle -->
+      <path d="M-16 -17h122a17 17 0 0 1 0 34H-16Z" fill="#6cd4f2"/>
+      <!-- Handle groove -->
+      <path d="M52 0h48"/>
+    </g>
   </g>
 </svg>
