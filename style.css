@@ -888,3 +888,9 @@ body.dark .lib-q-link-pill{background:#21345c;color:#a9cbff;border-color:#3a5691
 .tw-item.active{color:#0f172a;font-weight:700;font-size:18px;transform:scale(1.04)}
 .tw-foot{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid #f1f5f9;margin-top:4px}
 .tw-done{padding:5px 14px!important;min-height:0!important;font-size:13px!important;font-weight:700!important;border-radius:9px!important;background:#142c70!important;color:#fff!important;border:0!important}
+.week button.has-ev{border-color:#93c5fd!important;background:#eff6ff!important}
+.week button.today.has-ev{background:var(--navy)!important;border-color:var(--navy)!important}
+.week-dots{display:flex;justify-content:center;gap:3px;margin-top:3px;font-style:normal}
+.week-dots .dot{width:6px;height:6px;margin:0}
+.agendaRow time{display:flex;flex-direction:column;align-items:flex-end;gap:1px;white-space:nowrap}
+.agendaRow time .agenda-day{font-size:11px;font-weight:700;color:#1d4ed8}
