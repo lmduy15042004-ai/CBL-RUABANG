@@ -360,7 +360,8 @@ function fmtQuestionTime(iso) {
 }
 
 function renderLessonDrawerHtml(lessonId, tab) {
-  const n = note(lessonId);
+  const isEventQ = tab === 'questions' && String(lessonId || '').startsWith('event::');
+  const n = isEventQ ? { id: lessonId } : note(lessonId);
   if (!n) return '';
 
   if (tab === 'questions') {
@@ -455,7 +456,7 @@ function renderLessonDrawerHtml(lessonId, tab) {
                 (canDel ? '<button type="button" class="lib-chip-del" data-a="delQItem" data-id="' + esc(q.id + '::' + lessonId) + '" title="Xóa thắc mắc">✕</button>' : '') +
               '</div>' +
             '</div>' +
-            '<p class="lib-q-body">' + esc(parsed.text).replace(/\n/g, '<br>') + '</p>' +
+            '<p class="lib-q-body">' + esc(parsed.text) + '</p>' +
             ansHtml +
             replyBoxHtml +
           '</div>';
@@ -465,7 +466,7 @@ function renderLessonDrawerHtml(lessonId, tab) {
     return '<div class="lib-drawer-inner">' +
       listHtml +
       '<div class="lib-q-compose">' +
-        '<input type="text" class="lib-q-input" data-q-input="' + esc(lessonId) + '" placeholder="Nhập thắc mắc về bài học này và nhấn Enter hoặc Gửi…">' +
+        '<textarea rows="2" class="lib-q-input" data-q-input="' + esc(lessonId) + '" placeholder="Nhập thắc mắc (nhấn Enter để xuống dòng, Ctrl+Enter hoặc nút Gửi để đăng)…"></textarea>' +
         '<button type="button" class="primary lib-q-send" data-a="sendQItem" data-id="' + esc(lessonId) + '">Gửi</button>' +
       '</div>' +
     '</div>';
@@ -677,7 +678,36 @@ function refreshAllVisibleLessonBadges() {
   });
 }
 
+function renderLessonQuestionsPanelHtml(lessonId, titleText) {
+  if (!lessonId) return '';
+  const qs = getLessonQuestions(lessonId);
+  const qCount = qs.length;
+  const unresolved = qs.filter(q => !q.is_resolved).length;
+  const heading = titleText || '💬 Thắc mắc bài học';
+  const badge = qCount
+    ? '<span class="badge">' + (unresolved > 0 ? unresolved + ' chưa giải đáp · ' : '') + qCount + ' câu</span>'
+    : '<span class="badge">0 câu</span>';
+  return '<div class="card lib-q-panel" data-q-panel="' + esc(lessonId) + '">' +
+    '<div class="spread" style="align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+      '<h3 style="margin:0">' + heading + '</h3>' +
+      badge +
+    '</div>' +
+    '<div class="lib-q-panel-body">' + renderLessonDrawerHtml(lessonId, 'questions') + '</div>' +
+  '</div>';
+}
+
 function updateLessonRowDom(lessonId) {
+  document.querySelectorAll('.lib-q-panel[data-q-panel="' + CSS.escape(lessonId) + '"]').forEach(panel => {
+    const body = panel.querySelector('.lib-q-panel-body');
+    if (body) body.innerHTML = renderLessonDrawerHtml(lessonId, 'questions');
+    const qs = getLessonQuestions(lessonId);
+    const qCount = qs.length;
+    const unresolved = qs.filter(q => !q.is_resolved).length;
+    const badge = panel.querySelector('.spread .badge');
+    if (badge) {
+      badge.textContent = qCount ? ((unresolved > 0 ? unresolved + ' chưa giải đáp · ' : '') + qCount + ' câu') : '0 câu';
+    }
+  });
   const row = document.querySelector('.lib-lesson-item[data-lesson-id="' + CSS.escape(lessonId) + '"]');
   if (!row) return;
   const activeTab = openLessonDrawers.get(lessonId) || '';
