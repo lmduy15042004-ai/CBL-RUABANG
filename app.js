@@ -1554,32 +1554,104 @@ function renderLessonRow(n,showOrder=true){
   '</div>';
 }
 
+function getNoteBodySearchText(n){
+  if(!n||!n.body)return '';
+  const len=n.body.length;
+  if(n._bodySearchLen===len&&typeof n._bodySearchText==='string')return n._bodySearchText;
+  const plain=String(n.body).replace(/<img\b[^>]*>/gi,' ').replace(/<[^>]+>/g,' ');
+  const norm=normalize(plain);
+  n._bodySearchLen=len;
+  n._bodySearchText=norm;
+  return norm;
+}
+
 function renderUnifiedOutlineSection(nq){
   const subjects=libSub?S.subjects.filter(s=>s.id===libSub):S.subjects;
+  const allCombinedFiles=[...sharedFiles.map(f=>({...f,shared:true})),...S.files];
+  const filesByNid=new Map();
+  const filesByTid=new Map();
+  for(const f of allCombinedFiles){
+    if(f.nid){
+      if(!filesByNid.has(f.nid))filesByNid.set(f.nid,[]);
+      filesByNid.get(f.nid).push(f);
+    }else if(f.tid){
+      if(!filesByTid.has(f.tid))filesByTid.set(f.tid,[]);
+      filesByTid.get(f.tid).push(f);
+    }
+  }
+  const hasSearchOrTag=Boolean(nq||libTag);
+  const pByLesson=new Map();
+  const sByLesson=new Map();
+  const exByLesson=new Map();
+  if(hasSearchOrTag){
+    for(const x of S.notes){
+      if(!x||!hasWrittenNote(x))continue;
+      if(isSessionNote(x)){
+        const sm=parseSessionNoteId(x.id);
+        const targets=new Set([...(sm?[sm]:[]),...(Array.isArray(x.nids)?x.nids:[])].filter(Boolean));
+        for(const lid of targets){if(!sByLesson.has(lid))sByLesson.set(lid,x)}
+      }else if(isPersonalNote(x)){
+        const pm=parsePersonalNoteId(x.id);
+        const ico=pm?pm.iconId:detectAuthorIconFromTags(x.tags);
+        const targets=new Set([...(pm?[pm.lessonId]:[]),...(Array.isArray(x.nids)?x.nids:[])].filter(Boolean));
+        if(!pm){const tln=resolveTargetLessonFromTopicId(x.tid,x.sid);if(tln)targets.add(tln.id)}
+        const iconObj=personalIconMeta(ico);
+        for(const lid of targets){
+          if(!pByLesson.has(lid))pByLesson.set(lid,[]);
+          pByLesson.get(lid).push({icon:iconObj,note:x});
+        }
+      }else if(Array.isArray(x.nids)&&x.nids.length){
+        for(const lid of x.nids){
+          if(!lid||lid===x.id)continue;
+          if(!exByLesson.has(lid))exByLesson.set(lid,[]);
+          exByLesson.get(lid).push(x);
+        }
+      }
+    }
+  }
+  const allQuizArr=(typeof allQuizzes==='function')?allQuizzes():[];
+  const quizByTid=new Map();
+  const quizByNid=new Map();
+  for(const q of allQuizArr){
+    if(typeof quizTopicIds==='function'){
+      for(const tid of quizTopicIds(q)){
+        if(!quizByTid.has(tid))quizByTid.set(tid,[]);
+        quizByTid.get(tid).push(q);
+      }
+    }
+    if(typeof quizNoteIds==='function'){
+      for(const nid of quizNoteIds(q)){
+        if(!quizByNid.has(nid))quizByNid.set(nid,[]);
+        quizByNid.get(nid).push(q);
+      }
+    }
+  }
   const blocks=subjects.map(s=>{
     const subTopics=S.topics.filter(t=>t.sid===s.id&&!String(t.id).includes('-topic-lesson-')&&!String(t.id).startsWith('topic-note-'));
     const subNotes=S.notes.filter(n=>n.sid===s.id&&!isPersonalNote(n)&&!isSessionNote(n)&&!(!n.syllabusKey&&Array.isArray(n.nids)&&n.nids.length>0)).sort((a,b)=>(a.order||999)-(b.order||999));
     const pdf=S.files.find(f=>f.id===s.id+'-pdf');
 
     const matchesNote=n=>{
-      const sObj=sessionNoteForLesson(n.id);
-      const pList=personalNotesForLesson(n.id);
+      if(!hasSearchOrTag)return true;
+      const sObj=sByLesson.get(n.id)||null;
+      const pList=pByLesson.get(n.id)||[];
       if(libTag){
         const hasTag=[n,sObj,...pList.map(x=>x.note)].filter(Boolean).some(x=>extractCleanTagList(x.tags).some(t=>normalize(t)===libTag));
         if(!hasTag)return false;
       }
       if(!nq)return true;
-      const attachedStr=allLessonFilesRaw(n.id).map(f=>[f.name,extractCode(f),f.tags].join(' ')).join(' ');
+      const attachedStr=(filesByNid.get(n.id)||[]).map(f=>[f.name,extractCode(f),f.tags].join(' ')).join(' ');
       const pStr=pList.map(x=>[x.icon.label,x.note.name,x.note.updatedBy].join(' ')).join(' ');
-      const exStr=extraNotesForLesson(n.id).map(x=>[x.name,x.updatedBy].join(' ')).join(' ');
-      const qStr=(typeof quizzesForNote==='function'?quizzesForNote(n.id):[]).map(q=>q.title).join(' ');
+      const exStr=(exByLesson.get(n.id)||[]).map(x=>[x.name,x.updatedBy].join(' ')).join(' ');
+      const qList=[...(quizByNid.get(n.id)||[]),...(n.tid?(quizByTid.get(n.tid)||[]):[])];
+      const qStr=qList.map(q=>q.title).join(' ');
       return normalize([n.name,topic(n.tid),s.name,n.tags,attachedStr,pStr,exStr,sObj?.name||'',qStr].join(' ')).includes(nq);
     };
 
     const topicBlocks=subTopics.map(t=>{
       const chapNotes=subNotes.filter(n=>n.tid===t.id).filter(matchesNote);
-      const chapFiles=filesForTopic(t.id).filter(f=>!nq||normalize([f.name,extractCode(f.tags),f.tags,t.name].join(' ')).includes(nq));
-      const chapQuizzes=(typeof quizzesForTopic==='function'?quizzesForTopic(t.id):[]).filter(q=>!nq||normalize([q.title,q.tags,t.name].join(' ')).includes(nq));
+      const chapFiles=(filesByTid.get(t.id)||[]).filter(f=>!nq||normalize([f.name,extractCode(f),f.tags,t.name].join(' ')).includes(nq));
+      const chapQuizzes=(quizByTid.get(t.id)||[]).filter(q=>!nq||normalize([q.title,q.tags,t.name].join(' ')).includes(nq));
       if(nq&&!chapNotes.length&&!chapFiles.length&&!chapQuizzes.length&&!normalize(t.name).includes(nq))return '';
       const isChapOpen=Boolean(nq||libTag)||!libCollapsedChaps.has(t.id);
       const chapFilesHtml=chapFiles.length
@@ -1640,6 +1712,15 @@ function renderUnifiedOutlineSection(nq){
 function renderLibraryResultsHtml(nq){
   const fileDocsOnly=[...sharedFiles.map(f=>({...f,shared:true})),...S.files];
   const basePool=(kind==='Bài soạn'||Boolean(nq)||Boolean(libTag))?allDocs():fileDocsOnly;
+  const fByNid=new Map();
+  if(nq){
+    for(const f of fileDocsOnly){
+      if(f.nid){
+        if(!fByNid.has(f.nid))fByNid.set(f.nid,[]);
+        fByNid.get(f.nid).push(f);
+      }
+    }
+  }
   let items=basePool.filter(n=>{
     if(onlyShared&&!n.shared)return false;
     if(kind&&!matchesKindFilter(n,kind))return false;
@@ -1649,8 +1730,8 @@ function renderLibraryResultsHtml(nq){
     const code=extractCode(n);
     const linkedName=n.nid&&note(n.nid)?note(n.nid).name:'';
     if(normalize([n.name,code,'#'+code,sub(n.sid).name,topic(n.tid),linkedName,n.tags,n.kind,n.uploadedBy].join(' ')).includes(nq))return true;
-    if(n.kind==='Bài soạn'&&filesForNote(n.id).some(f=>normalize([f.name,extractCode(f),f.tags,f.kind].join(' ')).includes(nq)))return true;
-    return Boolean(n.body&&normalize(n.body.replace(/<[^>]+>/g,' ')).includes(nq));
+    if(n.kind==='Bài soạn'&&(fByNid.get(n.id)||[]).some(f=>normalize([f.name,extractCode(f),f.tags,f.kind].join(' ')).includes(nq)))return true;
+    return Boolean(n.body&&getNoteBodySearchText(n).includes(nq));
   });
   let max=Math.max(1,Math.ceil(items.length/12));pg=Math.min(pg,max-1);let slice=items.slice(pg*12,pg*12+12);
   return renderUnifiedOutlineSection(nq)+
@@ -2066,14 +2147,20 @@ render()}
 document.addEventListener('click',ev=>{let j=ev.target.closest('[data-nb-jump]');if(j){ev.preventDefault();j.closest('.nb-toc-list')?.querySelectorAll('.nb-toc-item').forEach(x=>x.classList.remove('active'));j.classList.add('active');document.getElementById(j.dataset.nbJump)?.scrollIntoView({behavior:'smooth',block:'center'});return}let b=ev.target.closest('[data-a]');if(b)action(b.dataset.a,b.dataset.id).catch(e=>toast(e.message))});
 document.addEventListener('change',async ev=>{let el=ev.target;if(el.matches?.('[data-q-reply-file]')){const qId=el.dataset.qReplyFile,lid=el.dataset.qLesson;const files=[...(el.files||[])].filter(f=>f.type.startsWith('image/'));el.value='';if(!files.length||!qId||!lid)return;const d=getQReplyDraft(qId);for(const f of files){try{const dataUrl=await compressImage(f,900);d.images.push(dataUrl)}catch{}}if(typeof updateLessonRowDom==='function')updateLessonRowDom(lid);return}if(el.id==='quizNoteFilterSelect'&&typeof quizState!=='undefined'){quizState.noteFilter=el.value;render();return}if(el.name==='sid'&&el.form?.tid)updateTopics(el.form);if(el.closest('#editor')&&el.type==='checkbox')el.toggleAttribute('checked',el.checked);if(page==='lib'&&el.matches('[data-nb-view-todo]')&&note(activeNote)){let nn=note(activeNote);const bid=el.dataset.nbViewTodo;const blk=(nn.blocks||[]).find(x=>x.id===bid);if(blk){blk.checked=el.checked;nn.body=blocksToHtml(nn.blocks);nn.updated=today();nn.updatedAtMs=Date.now();el.closest('.nb-v-todo')?.classList.toggle('done',el.checked);persist().then(()=>{if(typeof pushNoteToCloud==='function')pushNoteToCloud(nn,true);render()}).catch(e=>toast(e.message));return}}if(page==='lib'&&el.matches('.notecontent input[type=checkbox]')&&note(activeNote)){el.toggleAttribute('checked',el.checked);let copy=el.closest('.notecontent').cloneNode(true);copy.querySelectorAll('button').forEach(b=>b.remove());note(activeNote).body=clean(copy.innerHTML);persist().catch(e=>toast(e.message))}if(el.dataset.filter){let k=el.dataset.filter;if(k==='subject')subFilter=el.value;if(k==='type')typeFilter=el.value;if(k==='semester'){semester=el.value;focus=dateKey(new Date(year,8+(semester==='2'?6:0),1,12))}if(k==='year'){year=+el.value;focus=dateKey(new Date(year,8+(semester==='2'?6:0),1,12))}render()}});
 let libSearchTimer=null;
+let lastLibRenderedNq=null;
 function applyLibQueryLive(val){
   query=val;pg=0;
   clearTimeout(libSearchTimer);
-  libSearchTimer=setTimeout(()=>{
+  const run=()=>{
+    const nq=normalize(query);
+    if(nq===lastLibRenderedNq)return;
+    lastLibRenderedNq=nq;
     const wrap=$('#libResultsWrap');
-    if(wrap){wrap.innerHTML=renderLibraryResultsHtml(normalize(query))}
+    if(wrap){wrap.innerHTML=renderLibraryResultsHtml(nq)}
     else render();
-  },140);
+  };
+  if(!String(val||'').trim()){run();return}
+  libSearchTimer=setTimeout(run,260);
 }
 document.addEventListener('compositionend',ev=>{if(ev.target.id==='libQuery')applyLibQueryLive(ev.target.value)});
 document.addEventListener('input',ev=>{if(ev.target?.matches?.('.lib-q-reply-input')){const qId=ev.target.dataset.qReplyInput;if(qId&&typeof getQReplyDraft==='function')getQReplyDraft(qId).text=ev.target.value;return}if(ev.target.id==='libQuery'){if(ev.isComposing)return;applyLibQueryLive(ev.target.value);return}if(ev.target.id==='quizListSearch'&&typeof quizState!=='undefined'){quizState.query=ev.target.value;render();let input=$('#quizListSearch');if(input){input.focus();input.setSelectionRange(quizState.query.length,quizState.query.length)}}if(ev.target.id==='quizResSearch'&&typeof quizState!=='undefined'){quizState.resQuery=ev.target.value;render();let input=$('#quizResSearch');if(input){input.focus();input.setSelectionRange(quizState.resQuery.length,quizState.resQuery.length)}}});

@@ -538,7 +538,7 @@ body.dark .nb-block.is-multi-sel{background:rgba(59,130,246,.24)!important;borde
 .lib-due-active{margin-bottom:14px;padding:16px 18px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
 .lib-notion-review{margin-top:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);max-height:68vh;overflow-y:auto;line-height:1.68}
 .lib-notion-review img{max-width:100%;height:auto;border-radius:10px}
-.lib-toggle-btn{display:inline-flex;align-items:center;gap:10px;background:transparent;border:none;padding:5px 8px;margin:-5px -8px;border-radius:10px;cursor:pointer;color:inherit;font:inherit;text-align:left;transition:background .15s}
+.lib-toggle-btn{display:inline-flex;align-items:center;gap:10px;background:transparent;border:none;padding:5px 8px;margin:-5px -8px;border-radius:10px;cursor:pointer;color:inherit;font:inherit;text-align:left;max-width:100%;min-width:0;flex-wrap:wrap;transition:background .15s}
 .lib-toggle-btn:hover{background:rgba(15,23,42,.05)}
 body.dark .lib-toggle-btn:hover{background:rgba(255,255,255,.07)}
 .lib-toggle-caret{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9px;border:1px solid rgba(28,89,201,.24);background:rgba(28,89,201,.11);color:var(--primary);font-size:17px;font-weight:800;line-height:1;flex-shrink:0;transition:background .15s,border-color .15s}
@@ -568,7 +568,7 @@ body.dark .lib-mini-edit{border-color:rgba(34,197,94,.4)}
 .lib-subpill.is-empty{border-style:dashed;opacity:.85}
 .lib-subpill.is-empty:hover{opacity:1;border-color:var(--primary)}
 .lib-subpill-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.lib-mini-file,.lib-mini-add{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;font-size:13px;cursor:pointer;border:1px solid rgba(28,89,201,.28);background:var(--surface);color:var(--ink);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-mini-file,.lib-mini-add{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;font-size:13px;cursor:pointer;border:1px solid rgba(28,89,201,.28);background:var(--surface);color:var(--ink);max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib-mini-file:hover{border-color:var(--primary);color:var(--primary)}
 .lib-mini-add{border-style:dashed;color:var(--primary);font-weight:600}
 .lib-mini-add:hover{background:rgba(28,89,201,.1)}
@@ -581,8 +581,8 @@ body.dark .lib-mini-edit{border-color:rgba(34,197,94,.4)}
 .nb-attach-actions .chip{flex:1;justify-content:center;font-size:12px;padding:6px 8px}
 .nb-attach-link-form{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
 .nb-attach-link-form input{width:100%;margin:0;font-size:12.5px}
-.lib-chap-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
-.lib-chap-file-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(28,89,201,.24);background:var(--surface);font-size:12.5px;color:var(--ink);cursor:pointer;max-width:100%;transition:border-color .15s}
+.lib-chap-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px;min-width:0;max-width:100%}
+.lib-chap-file-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid rgba(28,89,201,.24);background:var(--surface);font-size:12.5px;color:var(--ink);cursor:pointer;max-width:100%;min-width:0;flex:1 1 auto;overflow:hidden;transition:border-color .15s}
 .lib-chap-file-chip:hover{border-color:var(--primary)}
 
 /* === v1.9.3 WordCraft Ribbon, Page Canvas, Ruler, Find/Replace & Topic Search === */
@@ -637,7 +637,7 @@ div.card.doc{cursor:pointer}
 .lib-mini-del{display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid rgba(211,47,69,.32);background:var(--surface);color:#d32f45;white-space:nowrap;transition:background .15s,border-color .15s}
 .lib-mini-del:hover{background:rgba(211,47,69,.1);border-color:#d32f45}
 body.dark .lib-mini-del{color:#fda4af;border-color:rgba(253,164,175,.35)}
-.lib-mini-file-wrap{display:inline-flex;align-items:center;gap:3px;max-width:100%}
+.lib-mini-file-wrap{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0}
 .lib-chip-del{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:999px;border:1px solid rgba(211,47,69,.3);background:var(--surface);color:#d32f45;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0}
 .lib-chip-del:hover{background:#d32f45;color:#fff;border-color:#d32f45;transform:none}
 .nb-attach-item{display:flex;align-items:center;gap:5px;width:100%}
@@ -665,7 +665,20 @@ body.dark .doc-ico.cat-senior{color:#fcd34d}
 body.dark .doc-ico.cat-ref{color:#5eead4}
 body.dark .doc-ico.cat-ai{color:#c4b5fd}
 .doc-mini-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:800;letter-spacing:.2px;flex-shrink:0}
-.lib-mini-file>span:last-child,.lib-chap-file-chip>span:last-child,.nb-attach-chip>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-mini-file>span:last-child,.lib-chap-file-chip>span:last-child,.nb-attach-chip>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
+#libQuery{font-size:16px}
+@media(max-width:740px){
+  .outline-group{gap:6px}
+  .outline-group .lib-toggle-btn{margin:0;padding:8px 10px;width:100%}
+  .outline-group .lib-toggle-btn h3{font-size:16px;line-height:1.3;flex:1 1 0;min-width:0}
+  .outline-group .lib-toggle-btn small{width:100%;padding-left:42px;margin-top:-4px;font-size:12px}
+  .lib-chap-files{flex-direction:column;align-items:stretch}
+  .lib-chap-files .lib-mini-file-wrap{width:100%}
+  .lib-chap-file-chip{width:100%}
+  .lib-chap-quiz-chip{max-width:100%;min-width:0}
+  .lib-chap-quiz-chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .card{overflow-x:hidden}
+}
 .cat-pill{display:inline-flex;align-items:center;gap:4px}
 .cat-pill .doc-ico{width:12px;height:12px}
 .nb-attach-kind-sel{width:100%;margin-bottom:6px;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:12px;font-weight:600}
