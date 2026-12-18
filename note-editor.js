@@ -246,7 +246,18 @@ function blocksToHtml(blocks) {
     }
     if (b.type === 'table') {
       const rows = Array.isArray(b.rows) ? b.rows : [];
-      return '<table>' + rows.map((r, ri) => '<tr>' + r.map(c => (ri === 0 ? '<th>' : '<td>') + nbCleanInline(c) + (ri === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</table>';
+      const hasHdr = b.hasHeader !== false;
+      const cols = rows[0]?.length || 1;
+      const widths = Array.isArray(b.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
+      const colgroup = widths ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>' : '';
+      const tblStyle = widths ? ' style="table-layout:fixed;width:100%"' : '';
+      const cellBg = b.cellBg || {};
+      return '<table>' + colgroup + rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
+        const tag = (ri === 0 && hasHdr) ? 'th' : 'td';
+        const bg = cellBg[ri + ',' + ci];
+        const st = bg ? ' style="background-color:' + esc(bg) + '"' : '';
+        return '<' + tag + st + '>' + nbCleanInline(c) + '</' + tag + '>';
+      }).join('') + '</tr>').join('') + '</table>';
     }
     if (b.type === 'divider') return '<p>———</p>';
     return '<p' + alignStyle + '>' + nbCleanInline(b.html) + '</p>';
@@ -303,7 +314,18 @@ function renderNoteBlocksView(n) {
     }
     if (b.type === 'table') {
       const rows = Array.isArray(b.rows) ? b.rows : [];
-      return '<div class="nb-v-table-wrap"><table>' + rows.map((r, ri) => '<tr>' + r.map(c => (ri === 0 ? '<th>' : '<td>') + nbCleanInline(c) + (ri === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</table></div>';
+      const hasHdr = b.hasHeader !== false;
+      const cols = rows[0]?.length || 1;
+      const widths = Array.isArray(b.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
+      const colgroup = widths ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>' : '';
+      const tblStyle = widths ? ' style="table-layout:fixed;width:100%"' : '';
+      const cellBg = b.cellBg || {};
+      return '<div class="nb-v-table-wrap"><table' + tblStyle + '>' + colgroup + rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
+        const tag = (ri === 0 && hasHdr) ? 'th' : 'td';
+        const bg = cellBg[ri + ',' + ci];
+        const st = bg ? ' style="background-color:' + esc(bg) + '"' : '';
+        return '<' + tag + st + '>' + nbCleanInline(c) + '</' + tag + '>';
+      }).join('') + '</tr>').join('') + '</table></div>';
     }
     return '<p class="nb-v-p" style="' + al + indStyle + '">' + nbCleanInline(b.html) + '</p>';
   }).join('') + '</div>';
@@ -1001,6 +1023,19 @@ function openNotionNoteEditor(n = {}) {
 
   let activeBlockId = state.blocks[0]?.id || '';
   let activeColSide = null; // 'left' | 'right' | null
+  let selectedImgIdx = -1;
+  let activeTblCell = { idx: -1, r: 0, c: 0 };
+  let wcLastTextColor = '#d32f45';
+  let wcLastHiliteColor = '#fef08a';
+  let wcRecentTextColors = [];
+  try {
+    const savedTc = localStorage.getItem('co_ba_la_wc_text_color');
+    const savedHc = localStorage.getItem('co_ba_la_wc_hilite_color');
+    const savedRec = JSON.parse(localStorage.getItem('co_ba_la_wc_recent_colors') || '[]');
+    if (savedTc) wcLastTextColor = savedTc;
+    if (savedHc) wcLastHiliteColor = savedHc;
+    if (Array.isArray(savedRec)) wcRecentTextColors = savedRec.slice(0, 8);
+  } catch {}
   let dragIdx = -1;
   let slashTargetIdx = -1;
   let slashQuery = '';
@@ -1066,9 +1101,14 @@ function openNotionNoteEditor(n = {}) {
             '<button type="button" data-fmt="subscript" title="Chỉ số dưới (vd: CO₂, O₂)">x₂</button>' +
             '<button type="button" data-fmt="superscript" title="Chỉ số trên (vd: Ca²⁺, m²)">x²</button>' +
             '<button type="button" data-fmt="changeCase" title="Đổi kiểu chữ: thường / HOA / Đầu Từ">Aa</button>' +
-            '<button type="button" data-fmt="hilite" title="Màu tô sáng chữ (Highlight)">' + WC_ICONS.hilite + '</button>' +
-            '<button type="button" data-fmt="red" title="Màu chữ đỏ">' + WC_ICONS.colorRed + '</button>' +
-            '<button type="button" data-fmt="blue" title="Màu chữ xanh">' + WC_ICONS.colorBlue + '</button>' +
+            '<span class="wc-split-btn" id="wcHiliteSplit">' +
+              '<button type="button" class="wc-split-main" data-fmt="hilite" title="Tô sáng bằng màu hiện tại (Highlight)"><svg width="16" height="15" viewBox="0 0 16 16" fill="none"><text x="2.5" y="10.5" font-size="9.5" font-weight="700" fill="currentColor" font-family="serif">ab</text><rect id="wcHiliteSwatch" x="2" y="12.2" width="12" height="2.4" rx=".8" fill="#fef08a" stroke="rgba(0,0,0,.18)" stroke-width=".4"/></svg></button>' +
+              '<button type="button" class="wc-split-caret" data-color-pop="hilite" title="Chọn màu tô sáng (Highlight)">▾</button>' +
+            '</span>' +
+            '<span class="wc-split-btn" id="wcColorSplit">' +
+              '<button type="button" class="wc-split-main" data-fmt="textColor" title="Màu chữ hiện tại (Font Color)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><text x="4" y="10.8" font-size="10.5" font-weight="800" fill="currentColor" font-family="sans-serif">A</text><rect id="wcColorSwatch" x="2.5" y="12.4" width="11" height="2.2" rx=".7" fill="#d32f45"/></svg></button>' +
+              '<button type="button" class="wc-split-caret" data-color-pop="text" title="Chọn màu chữ (Font Color)">▾</button>' +
+            '</span>' +
             '<button type="button" id="nbFormatPainterBtn" title="Sao chép định dạng (Format Painter)">' + WC_ICONS.painter + '</button>' +
             '<button type="button" data-fmt="clear" title="Xóa tất cả định dạng (Clear Formatting)">' + WC_ICONS.clearFmt + '</button>' +
           '</div>' +
@@ -1156,6 +1196,7 @@ function openNotionNoteEditor(n = {}) {
       '</div>' +
 
       '<div class="nb-slash-menu" id="nbSlashMenu" hidden></div>' +
+      '<div class="wc-color-pop" id="wcColorPop" hidden></div>' +
       '<div class="nb-float-bar" id="nbFloatBar" hidden>' +
         '<select id="nbFloatTurnInto" title="Đổi loại khối (Turn Into)">' +
           '<option value="p">¶ Đoạn văn</option>' +
@@ -1173,8 +1214,14 @@ function openNotionNoteEditor(n = {}) {
         '<button type="button" data-fmt="italic" title="In nghiêng"><i>I</i></button>' +
         '<button type="button" data-fmt="underline" title="Gạch dưới"><u>U</u></button>' +
         '<button type="button" data-fmt="strikeThrough" title="Gạch ngang"><s>ab</s></button>' +
-        '<button type="button" data-fmt="hilite" title="Tô sáng">' + WC_ICONS.hilite + '</button>' +
-        '<button type="button" data-fmt="red" title="Chữ đỏ">' + WC_ICONS.colorRed + '</button>' +
+        '<span class="wc-split-btn wc-split-mini">' +
+          '<button type="button" class="wc-split-main" data-fmt="hilite" title="Tô sáng"><svg width="15" height="14" viewBox="0 0 16 16" fill="none"><text x="2.5" y="10.5" font-size="9.5" font-weight="700" fill="currentColor" font-family="serif">ab</text><rect class="wc-hilite-swatch" x="2" y="12.2" width="12" height="2.4" rx=".8" fill="#fef08a" stroke="rgba(0,0,0,.18)" stroke-width=".4"/></svg></button>' +
+          '<button type="button" class="wc-split-caret" data-color-pop="hilite" title="Chọn màu tô sáng">▾</button>' +
+        '</span>' +
+        '<span class="wc-split-btn wc-split-mini">' +
+          '<button type="button" class="wc-split-main" data-fmt="textColor" title="Màu chữ"><svg width="15" height="14" viewBox="0 0 16 16" fill="none"><text x="4" y="10.8" font-size="10.5" font-weight="800" fill="currentColor" font-family="sans-serif">A</text><rect class="wc-color-swatch" x="2.5" y="12.4" width="11" height="2.2" rx=".7" fill="#d32f45"/></svg></button>' +
+          '<button type="button" class="wc-split-caret" data-color-pop="text" title="Chọn màu chữ">▾</button>' +
+        '</span>' +
         '<button type="button" data-fmt="link" title="Chèn liên kết (Ctrl+K)">' + WC_ICONS.link + '</button>' +
         '<button type="button" data-fmt="clear" title="Xóa định dạng">' + WC_ICONS.clearFmt + '</button>' +
       '</div>' +
@@ -1857,21 +1904,34 @@ function openNotionNoteEditor(n = {}) {
     }
     if (b.type === 'image') {
       const jc = b.align === 'left' ? 'flex-start' : (b.align === 'right' ? 'flex-end' : 'center');
-      const w = Math.max(25, Math.min(100, Number(b.width) || 80));
-      return '<div class="nb-img-block">' +
+      const w = Math.max(15, Math.min(100, Number(b.width) || 80));
+      const isSel = selectedImgIdx === idx;
+      return '<div class="nb-img-block' + (isSel ? ' is-img-sel' : '') + '" data-img-block="' + idx + '">' +
         (b.src
-          ? '<div class="nb-img-stage" style="justify-content:' + jc + '"><div style="width:' + w + '%"><img src="' + esc(b.src) + '" alt="' + esc(b.caption || '') + '"></div></div>'
+          ? '<div class="nb-img-stage" style="justify-content:' + jc + '">' +
+              '<div class="nb-img-frame' + (isSel ? ' is-selected' : '') + '" style="width:' + w + '%" data-img-frame="' + idx + '">' +
+                '<img src="' + esc(b.src) + '" alt="' + esc(b.caption || '') + '" draggable="false" data-nb-act="selectImg" data-nb-idx="' + idx + '">' +
+                '<span class="nb-img-size-badge" data-img-badge="' + idx + '">' + Math.round(w) + '%</span>' +
+                '<span class="nb-img-handle h-nw" data-img-resize="nw" data-nb-idx="' + idx + '" title="Kéo để chỉnh kích thước ảnh"></span>' +
+                '<span class="nb-img-handle h-ne" data-img-resize="ne" data-nb-idx="' + idx + '" title="Kéo để chỉnh kích thước ảnh"></span>' +
+                '<span class="nb-img-handle h-sw" data-img-resize="sw" data-nb-idx="' + idx + '" title="Kéo để chỉnh kích thước ảnh"></span>' +
+                '<span class="nb-img-handle h-se" data-img-resize="se" data-nb-idx="' + idx + '" title="Kéo để chỉnh kích thước ảnh"></span>' +
+                '<span class="nb-img-handle h-w" data-img-resize="w" data-nb-idx="' + idx + '" title="Kéo để chỉnh độ rộng ảnh"></span>' +
+                '<span class="nb-img-handle h-e" data-img-resize="e" data-nb-idx="' + idx + '" title="Kéo để chỉnh độ rộng ảnh"></span>' +
+                '<div class="nb-img-ctx-bar">' +
+                  [40, 60, 80, 100].map(pct => '<button type="button" class="' + (Math.round(w) === pct ? 'on' : '') + '" data-nb-act="imgW" data-nb-val="' + pct + '" data-nb-idx="' + idx + '">' + pct + '%</button>').join('') +
+                  '<span class="nb-ctx-sep"></span>' +
+                  [['left', '◧'], ['center', '▣'], ['right', '◨']].map(([v, l]) => '<button type="button" class="' + ((b.align || 'center') === v ? 'on' : '') + '" data-nb-act="imgAlign" data-nb-val="' + v + '" data-nb-idx="' + idx + '" title="Căn ' + (v === 'left' ? 'trái' : v === 'right' ? 'phải' : 'giữa') + '">' + l + '</button>').join('') +
+                  '<span class="nb-ctx-sep"></span>' +
+                  '<button type="button" data-nb-act="pickImg" data-nb-idx="' + idx + '" title="Đổi ảnh">⇄</button>' +
+                  '<button type="button" data-nb-act="splitImg2Cols" data-nb-idx="' + idx + '" title="Đặt 2 ảnh cạnh nhau">◫</button>' +
+                  '<button type="button" data-nb-act="typeBelowImg" data-nb-idx="' + idx + '" title="Gõ tiếp bên dưới">↵</button>' +
+                  '<button type="button" data-nb-act="del" data-nb-idx="' + idx + '" title="Xóa ảnh (Delete)">🗑</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>'
           : '<div class="nb-img-empty" data-nb-act="pickImg" data-nb-idx="' + idx + '">🖼 Bấm để chọn ảnh, kéo thả tệp ảnh vào đây, hoặc dán Ctrl+V</div>') +
-        '<div class="nb-img-bar">' +
-          '<span class="muted">Cỡ:</span>' +
-          [25, 40, 60, 80, 100].map(pct => '<button type="button" class="chip ' + (w === pct ? 'on' : '') + '" data-nb-act="imgW" data-nb-val="' + pct + '" data-nb-idx="' + idx + '">' + pct + '%</button>').join('') +
-          '<span class="muted">Căn:</span>' +
-          [['left', 'Trái'], ['center', 'Giữa'], ['right', 'Phải']].map(([v, l]) => '<button type="button" class="chip ' + ((b.align || 'center') === v ? 'on' : '') + '" data-nb-act="imgAlign" data-nb-val="' + v + '" data-nb-idx="' + idx + '">' + l + '</button>').join('') +
-          '<button type="button" class="chip" data-nb-act="pickImg" data-nb-idx="' + idx + '">Đổi ảnh</button>' +
-          '<button type="button" class="chip" data-nb-act="splitImg2Cols" data-nb-idx="' + idx + '" title="Đặt 2 ảnh nằm kế bên nhau">◫ 2 ảnh cạnh nhau</button>' +
-          '<button type="button" class="chip" data-nb-act="typeBelowImg" data-nb-idx="' + idx + '" title="Xuống dòng gõ chữ tiếp bên dưới ảnh">↵ Gõ tiếp</button>' +
-        '</div>' +
-        '<input type="text" class="nb-caption-inp" data-nb-caption="' + idx + '" value="' + esc(b.caption || '') + '" placeholder="Chú thích hình ảnh (tùy chọn)…">' +
+        '<input type="text" class="nb-caption-inp' + ((b.caption || '').trim() ? ' has-cap' : '') + '" data-nb-caption="' + idx + '" value="' + esc(b.caption || '') + '" placeholder="Thêm chú thích hình ảnh (nhấn Enter để gõ tiếp)…">' +
       '</div>';
     }
     if (b.type === 'cols') {
@@ -1914,20 +1974,52 @@ function openNotionNoteEditor(n = {}) {
     }
     if (b.type === 'table') {
       const rows = Array.isArray(b.rows) && b.rows.length ? b.rows : [['Tiêu đề 1', 'Tiêu đề 2'], ['', '']];
-      return '<div class="nb-table-block">' +
-        '<div class="nb-img-bar">' +
-          '<button type="button" class="chip" data-nb-act="tblAddRow" data-nb-idx="' + idx + '">+ Hàng</button>' +
-          '<button type="button" class="chip" data-nb-act="tblAddCol" data-nb-idx="' + idx + '">+ Cột</button>' +
-          '<button type="button" class="chip" data-nb-act="tblDelRow" data-nb-idx="' + idx + '">- Hàng</button>' +
-          '<button type="button" class="chip" data-nb-act="tblDelCol" data-nb-idx="' + idx + '">- Cột</button>' +
+      const cols = rows[0]?.length || 1;
+      const hasHdr = b.hasHeader !== false;
+      const widths = Array.isArray(b.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
+      const colgroup = widths ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>' : '';
+      const cellBg = b.cellBg || {};
+      const shadePalette = [
+        ['', 'Không màu'],
+        ['#eef4ff', 'Xanh nhạt'],
+        ['#fef9c3', 'Vàng nhạt'],
+        ['#dcfce7', 'Xanh lá nhạt'],
+        ['#fee2e2', 'Đỏ nhạt']
+      ];
+      return '<div class="nb-table-block" data-tbl-block="' + idx + '">' +
+        '<div class="nb-tbl-ctx-bar">' +
+          '<button type="button" data-nb-act="tblInsRowAbove" data-nb-idx="' + idx + '" title="Chèn hàng ở trên hàng đang chọn">↑+ Hàng</button>' +
+          '<button type="button" data-nb-act="tblInsRowBelow" data-nb-idx="' + idx + '" title="Chèn hàng ở dưới hàng đang chọn">↓+ Hàng</button>' +
+          '<button type="button" data-nb-act="tblDelCurRow" data-nb-idx="' + idx + '" title="Xóa hàng đang chọn">✕H</button>' +
+          '<span class="nb-ctx-sep"></span>' +
+          '<button type="button" data-nb-act="tblInsColLeft" data-nb-idx="' + idx + '" title="Chèn cột bên trái cột đang chọn">←+ Cột</button>' +
+          '<button type="button" data-nb-act="tblInsColRight" data-nb-idx="' + idx + '" title="Chèn cột bên phải cột đang chọn">→+ Cột</button>' +
+          '<button type="button" data-nb-act="tblDelCurCol" data-nb-idx="' + idx + '" title="Xóa cột đang chọn">✕C</button>' +
+          '<span class="nb-ctx-sep"></span>' +
+          '<button type="button" class="' + (hasHdr ? 'on' : '') + '" data-nb-act="tblToggleHdr" data-nb-idx="' + idx + '" title="Bật/tắt hàng tiêu đề">Tiêu đề</button>' +
+          '<span class="nb-ctx-sep"></span>' +
+          '<span class="nb-tbl-shades" title="Tô màu nền ô đang chọn">' +
+            shadePalette.map(([c, lbl]) => '<button type="button" class="nb-shade-dot' + (!c ? ' is-none' : '') + '" data-nb-act="tblShadeCell" data-nb-val="' + c + '" data-nb-idx="' + idx + '" title="Nền ô: ' + lbl + '"' + (c ? ' style="background:' + c + '"' : '') + '></button>').join('') +
+          '</span>' +
         '</div>' +
-        '<div class="nb-v-table-wrap"><table>' +
-          rows.map((r, ri) => '<tr>' + r.map((c, ci) =>
-            (ri === 0 ? '<th>' : '<td>') +
-            '<div class="nb-tbl-cell" contenteditable="true" data-tbl-r="' + ri + '" data-tbl-c="' + ci + '" data-nb-idx="' + idx + '">' + nbCleanInline(c) + '</div>' +
-            (ri === 0 ? '</th>' : '</td>')
-          ).join('') + '</tr>').join('') +
-        '</table></div>' +
+        '<div class="nb-v-table-wrap nb-tbl-edit-wrap">' +
+          '<table class="nb-edit-table"' + (widths ? ' style="table-layout:fixed;width:100%"' : '') + ' data-nb-table="' + idx + '">' +
+            colgroup +
+            rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
+              const isHdr = ri === 0 && hasHdr;
+              const tag = isHdr ? 'th' : 'td';
+              const bg = cellBg[ri + ',' + ci];
+              const st = bg ? ' style="background-color:' + esc(bg) + '"' : '';
+              const resizer = ci < cols - 1 ? '<span class="nb-col-resize-handle" data-tbl-col-resize="' + ci + '" data-nb-idx="' + idx + '" title="Kéo để chỉnh độ rộng cột (nhấp đúp để chia đều)"></span>' : '';
+              return '<' + tag + st + '>' +
+                '<div class="nb-tbl-cell" contenteditable="true" data-tbl-r="' + ri + '" data-tbl-c="' + ci + '" data-nb-idx="' + idx + '">' + nbCleanInline(c) + '</div>' +
+                resizer +
+              '</' + tag + '>';
+            }).join('') + '</tr>').join('') +
+          '</table>' +
+          '<button type="button" class="nb-tbl-edge-add-col" data-nb-act="tblAddCol" data-nb-idx="' + idx + '" title="Thêm cột bên phải">+</button>' +
+        '</div>' +
+        '<button type="button" class="nb-tbl-edge-add-row" data-nb-act="tblAddRow" data-nb-idx="' + idx + '" title="Thêm hàng bên dưới">+ Hàng mới</button>' +
       '</div>';
     }
     const ind = Math.max(0, Math.min(3, Number(b.level) || 0));
@@ -2320,12 +2412,127 @@ function openNotionNoteEditor(n = {}) {
     return true;
   }
 
+  const colorPopEl = dlg.querySelector('#wcColorPop');
+  const WC_TEXT_PALETTE = [
+    '#0f172a', '#475569', '#d32f45', '#ea580c', '#ca8a04', '#15803d', '#1d4ed8', '#142c70',
+    '#64748b', '#94a3b8', '#ef4444', '#f97316', '#eab308', '#16a34a', '#2563eb', '#7c3aed',
+    '#991b1b', '#9a3412', '#854d0e', '#166534', '#1e40af', '#6b21a8', '#be185d', '#0f766e'
+  ];
+  const WC_HILITE_PALETTE = [
+    ['#fef08a', 'Vàng'], ['#bbf7d0', 'Xanh lá'], ['#a5f3fc', 'Xanh ngọc'], ['#bfdbfe', 'Xanh dương'], ['#fbcfe8', 'Hồng'],
+    ['#e9d5ff', 'Tím'], ['#fed7aa', 'Cam'], ['#fecaca', 'Đỏ nhạt'], ['#99f6e4', 'Mint'], ['#e2e8f0', 'Xám']
+  ];
+  function syncColorSwatches() {
+    const cRect = dlg.querySelector('#wcColorSwatch');
+    if (cRect) cRect.setAttribute('fill', wcLastTextColor || '#d32f45');
+    dlg.querySelectorAll('.wc-color-swatch').forEach(r => r.setAttribute('fill', wcLastTextColor || '#d32f45'));
+    const hRect = dlg.querySelector('#wcHiliteSwatch');
+    if (hRect) hRect.setAttribute('fill', wcLastHiliteColor || '#fef08a');
+    dlg.querySelectorAll('.wc-hilite-swatch').forEach(r => r.setAttribute('fill', wcLastHiliteColor || '#fef08a'));
+  }
+  function pushRecentTextColor(hex) {
+    const h = String(hex || '').trim().toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(h)) return;
+    wcRecentTextColors = [h, ...wcRecentTextColors.filter(x => x !== h)].slice(0, 8);
+    try { localStorage.setItem('co_ba_la_wc_recent_colors', JSON.stringify(wcRecentTextColors)); } catch {}
+  }
+  function closeColorPop() {
+    if (colorPopEl) colorPopEl.hidden = true;
+  }
+  function openColorPop(kind, anchorBtn) {
+    if (!colorPopEl || !anchorBtn) return;
+    if (!colorPopEl.hidden && colorPopEl.dataset.kind === kind) {
+      closeColorPop();
+      return;
+    }
+    colorPopEl.dataset.kind = kind;
+    if (kind === 'text') {
+      const recHtml = wcRecentTextColors.length
+        ? '<div class="wc-cp-label">Gần đây</div><div class="wc-cp-grid">' +
+            wcRecentTextColors.map(c => '<button type="button" class="wc-cp-swatch' + (wcLastTextColor.toLowerCase() === c ? ' is-cur' : '') + '" data-cp-kind="text" data-cp-val="' + c + '" style="background:' + c + '" title="' + c + '"></button>').join('') +
+          '</div>'
+        : '';
+      colorPopEl.innerHTML =
+        '<button type="button" class="wc-cp-auto" data-cp-kind="text" data-cp-val="auto"><span class="wc-cp-auto-box" style="background:#0f172a"></span>Tự động (mặc định)</button>' +
+        '<div class="wc-cp-label">Màu chữ chuẩn</div>' +
+        '<div class="wc-cp-grid">' +
+          WC_TEXT_PALETTE.map(c => '<button type="button" class="wc-cp-swatch' + (wcLastTextColor.toLowerCase() === c ? ' is-cur' : '') + '" data-cp-kind="text" data-cp-val="' + c + '" style="background:' + c + '" title="' + c + '"></button>').join('') +
+        '</div>' +
+        recHtml +
+        '<label class="wc-cp-custom">🎨 Màu tùy chỉnh…<input type="color" id="wcCustomTextColor" value="' + esc(/^#[0-9a-f]{6}$/i.test(wcLastTextColor) ? wcLastTextColor : '#d32f45') + '"></label>';
+    } else {
+      colorPopEl.innerHTML =
+        '<div class="wc-cp-label">Màu tô sáng (Highlight)</div>' +
+        '<div class="wc-cp-grid wc-cp-grid-hilite">' +
+          WC_HILITE_PALETTE.map(([c, lbl]) => '<button type="button" class="wc-cp-swatch wc-cp-hswatch' + (wcLastHiliteColor.toLowerCase() === c ? ' is-cur' : '') + '" data-cp-kind="hilite" data-cp-val="' + c + '" style="background:' + c + '" title="' + lbl + '"></button>').join('') +
+        '</div>' +
+        '<button type="button" class="wc-cp-auto" data-cp-kind="hilite" data-cp-val="none"><span class="wc-cp-auto-box is-none"></span>Không màu (xóa highlight)</button>';
+    }
+    colorPopEl.hidden = false;
+    const baseRect = (colorPopEl.offsetParent || dlg).getBoundingClientRect();
+    const aRect = anchorBtn.getBoundingClientRect();
+    const popW = colorPopEl.offsetWidth || 226;
+    const popH = colorPopEl.offsetHeight || 180;
+    let topPos = aRect.bottom - baseRect.top + 6;
+    if (topPos + popH > baseRect.height - 8) topPos = Math.max(8, aRect.top - baseRect.top - popH - 6);
+    const leftPos = Math.max(8, Math.min(baseRect.width - popW - 8, aRect.left - baseRect.left - popW + 24));
+    colorPopEl.style.top = topPos + 'px';
+    colorPopEl.style.left = leftPos + 'px';
+  }
+  if (colorPopEl) {
+    colorPopEl.onmousedown = e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); };
+    colorPopEl.addEventListener('click', ev => {
+      const sw = ev.target.closest('[data-cp-val]');
+      if (!sw) return;
+      const k = sw.dataset.cpKind;
+      const val = sw.dataset.cpVal;
+      if (k === 'text') {
+        if (val === 'auto') {
+          applyInlineFormat('textColor:auto');
+        } else {
+          wcLastTextColor = val;
+          try { localStorage.setItem('co_ba_la_wc_text_color', val); } catch {}
+          pushRecentTextColor(val);
+          syncColorSwatches();
+          applyInlineFormat('textColor:' + val);
+        }
+      } else if (k === 'hilite') {
+        if (val === 'none') {
+          applyInlineFormat('hilite:none');
+        } else {
+          wcLastHiliteColor = val;
+          try { localStorage.setItem('co_ba_la_wc_hilite_color', val); } catch {}
+          syncColorSwatches();
+          applyInlineFormat('hilite:' + val);
+        }
+      }
+      closeColorPop();
+      updateToolbarActiveState();
+    });
+    colorPopEl.addEventListener('input', ev => {
+      if (ev.target.id === 'wcCustomTextColor') {
+        const val = ev.target.value;
+        wcLastTextColor = val;
+        try { localStorage.setItem('co_ba_la_wc_text_color', val); } catch {}
+        pushRecentTextColor(val);
+        syncColorSwatches();
+        applyInlineFormat('textColor:' + val);
+      }
+    });
+  }
+  syncColorSwatches();
+
   function applyInlineFormat(f) {
     lastRepeatAction = { kind: 'fmt', val: f };
+    const isTextColor = f === 'textColor' || f === 'red' || f === 'blue' || f.startsWith('textColor:');
+    const isHilite = f === 'hilite' || f.startsWith('hilite:');
+    const targetTextColor = f === 'red' ? '#d32f45' : (f === 'blue' ? '#1d4ed8' : (f.startsWith('textColor:') ? f.slice(10) : wcLastTextColor));
+    const targetHiliteColor = f.startsWith('hilite:') ? f.slice(7) : wcLastHiliteColor;
+
     const rng = getMultiSelRange();
     if (rng) {
       pushUndoSnapshot();
-      const wrapMap = { bold: 'b', italic: 'i', underline: 'u', strikeThrough: 's', hilite: 'mark', subscript: 'sub', superscript: 'sup' };
+      const wrapMap = { bold: 'b', italic: 'i', underline: 'u', strikeThrough: 's', subscript: 'sub', superscript: 'sup' };
       for (let i = rng.start; i <= rng.end; i++) {
         const b = state.blocks[i];
         if (!b || typeof b.html !== 'string') continue;
@@ -2344,10 +2551,25 @@ function openNotionNoteEditor(n = {}) {
         } else if (wrapMap[f]) {
           const tag = wrapMap[f];
           b.html = '<' + tag + '>' + b.html + '</' + tag + '>';
-        } else if (f === 'red') {
-          b.html = '<span style="color:#d32f45">' + b.html + '</span>';
-        } else if (f === 'blue') {
-          b.html = '<span style="color:#1d4ed8">' + b.html + '</span>';
+        } else if (isHilite) {
+          if (targetHiliteColor === 'none') {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = b.html;
+            tmp.querySelectorAll('mark').forEach(el => el.replaceWith(...el.childNodes));
+            tmp.querySelectorAll('[style*="background"]').forEach(el => { el.style.backgroundColor = ''; el.style.background = ''; });
+            b.html = tmp.innerHTML;
+          } else {
+            b.html = '<span style="background-color:' + esc(targetHiliteColor) + '">' + b.html + '</span>';
+          }
+        } else if (isTextColor) {
+          if (targetTextColor === 'auto') {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = b.html;
+            tmp.querySelectorAll('[style*="color"]').forEach(el => { el.style.color = ''; });
+            b.html = tmp.innerHTML;
+          } else {
+            b.html = '<span style="color:' + esc(targetTextColor) + '">' + b.html + '</span>';
+          }
         }
       }
       renderBlocks();
@@ -2366,7 +2588,7 @@ function openNotionNoteEditor(n = {}) {
       }
     }
     const selNow = window.getSelection();
-    if (selNow && selNow.isCollapsed && ['bold', 'italic', 'underline', 'strikeThrough', 'hilite', 'red', 'blue', 'changeCase'].includes(f)) {
+    if (selNow && selNow.isCollapsed && (['bold', 'italic', 'underline', 'strikeThrough', 'changeCase'].includes(f) || isHilite || isTextColor)) {
       selectWordAtCaretIfCollapsed(selNow);
     }
     const preEd = blocksEl.querySelector('[data-nb-edit].is-focused, [contenteditable="true"]:focus');
@@ -2376,6 +2598,7 @@ function openNotionNoteEditor(n = {}) {
     }
     pushUndoSnapshot();
     clearTimeout(snapTimer);
+    try { document.execCommand('styleWithCSS', false, true); } catch {}
     if (f === 'link') {
       const url = prompt('Nhập đường dẫn liên kết (https://…):', 'https://');
       if (url && /^https?:\/\//i.test(url.trim())) {
@@ -2389,11 +2612,54 @@ function openNotionNoteEditor(n = {}) {
           : (txt === txt.toLowerCase() ? txt.replace(/\b\p{L}/gu, m => m.toUpperCase()) : txt.toUpperCase());
         document.execCommand('insertText', false, next);
       }
-    } else if (f === 'hilite') document.execCommand('hiliteColor', false, '#fef08a');
-    else if (f === 'red') document.execCommand('foreColor', false, '#d32f45');
-    else if (f === 'blue') document.execCommand('foreColor', false, '#1d4ed8');
-    else if (f === 'clear') document.execCommand('removeFormat', false, null);
-    else document.execCommand(f, false, null);
+    } else if (isHilite) {
+      if (targetHiliteColor === 'none') {
+        document.execCommand('hiliteColor', false, 'transparent');
+        // Unwrap any <mark> tags inside current selection
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          const r = sel.getRangeAt(0);
+          const root = (r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)?.closest?.('[contenteditable="true"]');
+          if (root) {
+            root.querySelectorAll('mark').forEach(mk => {
+              if (r.intersectsNode(mk)) mk.replaceWith(...mk.childNodes);
+            });
+          }
+        }
+      } else {
+        document.execCommand('hiliteColor', false, targetHiliteColor);
+      }
+    } else if (isTextColor) {
+      if (targetTextColor === 'auto') {
+        document.execCommand('foreColor', false, '#172044');
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          const r = sel.getRangeAt(0);
+          const root = (r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)?.closest?.('[contenteditable="true"]');
+          if (root) {
+            root.querySelectorAll('[style*="color"]').forEach(el => {
+              if (r.intersectsNode(el)) el.style.color = '';
+            });
+          }
+        }
+      } else {
+        document.execCommand('foreColor', false, targetTextColor);
+      }
+    } else if (f === 'clear') {
+      document.execCommand('removeFormat', false, null);
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) {
+        const r = sel.getRangeAt(0);
+        const root = (r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)?.closest?.('[contenteditable="true"]');
+        if (root) {
+          root.querySelectorAll('mark').forEach(mk => {
+            if (r.intersectsNode(mk)) mk.replaceWith(...mk.childNodes);
+          });
+        }
+      }
+    } else {
+      document.execCommand(f, false, null);
+    }
     // Sync innerHTML of active block immediately
     const activeEd = blocksEl.querySelector('[data-nb-edit].is-focused, [contenteditable="true"]:focus');
     if (activeEd && activeEd.matches('[data-nb-edit]')) {
@@ -2402,6 +2668,15 @@ function openNotionNoteEditor(n = {}) {
     } else if (activeEd && activeEd.matches('[data-toggle-body]')) {
       const i = Number(activeEd.dataset.toggleBody);
       if (state.blocks[i]) state.blocks[i].bodyHtml = activeEd.innerHTML;
+    } else if (activeEd && activeEd.matches('[data-tbl-r]')) {
+      const i = Number(activeEd.dataset.nbIdx);
+      const r = Number(activeEd.dataset.tblR);
+      const c = Number(activeEd.dataset.tblC);
+      if (state.blocks[i]?.rows?.[r]) state.blocks[i].rows[r][c] = activeEd.innerHTML;
+    } else if (activeEd && activeEd.matches('[data-col-edit]')) {
+      const i = Number(activeEd.dataset.nbIdx);
+      const side = activeEd.dataset.colEdit;
+      if (state.blocks[i]?.[side]) state.blocks[i][side].html = activeEd.innerHTML;
     }
     updateUndoButtons();
     scheduleAutoSave();
@@ -2748,6 +3023,12 @@ function openNotionNoteEditor(n = {}) {
   if (floatBar) {
     floatBar.onmousedown = e => { if (e.target.tagName !== 'SELECT') e.preventDefault(); };
     floatBar.addEventListener('click', ev => {
+      const cpBtn = ev.target.closest('[data-color-pop]');
+      if (cpBtn) {
+        ev.stopPropagation();
+        openColorPop(cpBtn.dataset.colorPop, cpBtn);
+        return;
+      }
       const btnFmt = ev.target.closest('[data-fmt]');
       if (btnFmt) {
         applyInlineFormat(btnFmt.dataset.fmt);
@@ -3062,6 +3343,28 @@ function openNotionNoteEditor(n = {}) {
     const isPlainInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
     const rng = getMultiSelRange();
 
+    if (ev.key === 'Escape' && colorPopEl && !colorPopEl.hidden) {
+      ev.preventDefault();
+      closeColorPop();
+      return;
+    }
+    if (ev.key === 'Escape' && selectedImgIdx >= 0) {
+      selectedImgIdx = -1;
+      blocksEl.querySelectorAll('.is-img-sel, .is-selected').forEach(x => x.classList.remove('is-img-sel', 'is-selected'));
+      return;
+    }
+    if ((ev.key === 'Backspace' || ev.key === 'Delete') && selectedImgIdx >= 0 && !isPlainInput && !document.activeElement?.isContentEditable) {
+      ev.preventDefault();
+      pushUndoSnapshot();
+      const delIdx = selectedImgIdx;
+      selectedImgIdx = -1;
+      if (state.blocks.length <= 1) state.blocks[0] = nbDefaultBlock('p');
+      else state.blocks.splice(delIdx, 1);
+      activeBlockId = state.blocks[Math.max(0, delIdx - 1)].id;
+      renderBlocks(Math.max(0, delIdx - 1), 'end');
+      scheduleAutoSave();
+      return;
+    }
     if (ev.key === 'Escape' && formatPainter) {
       formatPainter = null;
       fpBtn?.classList.remove('on');
@@ -3232,6 +3535,12 @@ function openNotionNoteEditor(n = {}) {
   const toolbar = dlg.querySelector('#nbToolbar');
   toolbar.onmousedown = e => e.preventDefault();
   toolbar.addEventListener('click', ev => {
+    const cpBtn = ev.target.closest('[data-color-pop]');
+    if (cpBtn) {
+      ev.stopPropagation();
+      openColorPop(cpBtn.dataset.colorPop, cpBtn);
+      return;
+    }
     const btnTurn = ev.target.closest('[data-turn]');
     if (btnTurn) {
       lastRepeatAction = { kind: 'turn', val: btnTurn.dataset.turn };
@@ -3298,6 +3607,19 @@ function openNotionNoteEditor(n = {}) {
     activeBlockId = blk.dataset.nbId;
     const colPane = ev.target.closest('[data-col-side]');
     activeColSide = colPane ? colPane.dataset.colSide : null;
+    if (ev.target.matches?.('[data-tbl-r]')) {
+      activeTblCell = {
+        idx: Number(ev.target.dataset.nbIdx),
+        r: Number(ev.target.dataset.tblR),
+        c: Number(ev.target.dataset.tblC)
+      };
+    }
+    if (!ev.target.closest?.('[data-img-block]')) {
+      if (selectedImgIdx >= 0) {
+        selectedImgIdx = -1;
+        blocksEl.querySelectorAll('.is-img-sel, .is-selected').forEach(x => x.classList.remove('is-img-sel', 'is-selected'));
+      }
+    }
     blocksEl.querySelectorAll('.nb-block.is-active').forEach(x => x.classList.remove('is-active'));
     blk.classList.add('is-active');
     const st = getNoteStats(state.blocks);
@@ -3750,12 +4072,25 @@ function openNotionNoteEditor(n = {}) {
       b.icon = ni; b.tone = nt;
       renderBlocks();
       scheduleAutoSave();
+    } else if (act === 'selectImg') {
+      selectedImgIdx = idx;
+      activeBlockId = b.id;
+      blocksEl.querySelectorAll('.nb-block.is-active').forEach(x => x.classList.remove('is-active'));
+      blocksEl.querySelector('[data-nb-idx="' + idx + '"]')?.classList.add('is-active');
+      blocksEl.querySelectorAll('.is-img-sel, .is-selected').forEach(x => x.classList.remove('is-img-sel', 'is-selected'));
+      el.closest('.nb-img-block')?.classList.add('is-img-sel');
+      el.closest('.nb-img-frame')?.classList.add('is-selected');
+      document.activeElement?.blur?.();
     } else if (act === 'imgW') {
+      pushUndoSnapshot();
       b.width = Number(el.dataset.nbVal) || 80;
+      selectedImgIdx = idx;
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'imgAlign') {
+      pushUndoSnapshot();
       b.align = el.dataset.nbVal || 'center';
+      selectedImgIdx = idx;
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'splitImg2Cols') {
@@ -3818,21 +4153,116 @@ function openNotionNoteEditor(n = {}) {
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'tblAddRow') {
+      pushUndoSnapshot();
       const cols = b.rows[0]?.length || 2;
       b.rows.push(Array(cols).fill(''));
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'tblAddCol') {
-      b.rows.forEach((r, ri) => r.push(ri === 0 ? 'Cột mới' : ''));
+      pushUndoSnapshot();
+      b.rows.forEach((r, ri) => r.push(ri === 0 && b.hasHeader !== false ? 'Cột mới' : ''));
+      if (Array.isArray(b.colWidths)) delete b.colWidths;
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'tblDelRow' && b.rows.length > 1) {
+      pushUndoSnapshot();
       b.rows.pop();
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'tblDelCol' && (b.rows[0]?.length || 0) > 1) {
+      pushUndoSnapshot();
       b.rows.forEach(r => r.pop());
+      if (Array.isArray(b.colWidths)) delete b.colWidths;
       renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblInsRowAbove' || act === 'tblInsRowBelow') {
+      pushUndoSnapshot();
+      const cols = b.rows[0]?.length || 2;
+      const curR = activeTblCell.idx === idx ? Math.max(0, Math.min(b.rows.length - 1, activeTblCell.r)) : (act === 'tblInsRowAbove' ? 0 : b.rows.length - 1);
+      const insertAt = act === 'tblInsRowAbove' ? curR : curR + 1;
+      b.rows.splice(insertAt, 0, Array(cols).fill(''));
+      if (b.cellBg) {
+        const nextBg = {};
+        for (const [k, v] of Object.entries(b.cellBg)) {
+          const [rr, cc] = k.split(',').map(Number);
+          nextBg[(rr >= insertAt ? rr + 1 : rr) + ',' + cc] = v;
+        }
+        b.cellBg = nextBg;
+      }
+      renderBlocks();
+      const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + insertAt + '"][data-tbl-c="0"]');
+      if (nc) focusEditableEl(nc, 'start');
+      scheduleAutoSave();
+    } else if (act === 'tblDelCurRow' && b.rows.length > 1) {
+      pushUndoSnapshot();
+      const curR = activeTblCell.idx === idx ? Math.max(0, Math.min(b.rows.length - 1, activeTblCell.r)) : b.rows.length - 1;
+      b.rows.splice(curR, 1);
+      if (b.cellBg) {
+        const nextBg = {};
+        for (const [k, v] of Object.entries(b.cellBg)) {
+          const [rr, cc] = k.split(',').map(Number);
+          if (rr === curR) continue;
+          nextBg[(rr > curR ? rr - 1 : rr) + ',' + cc] = v;
+        }
+        b.cellBg = nextBg;
+      }
+      renderBlocks();
+      const nr = Math.min(curR, b.rows.length - 1);
+      const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + nr + '"][data-tbl-c="0"]');
+      if (nc) focusEditableEl(nc, 'start');
+      scheduleAutoSave();
+    } else if (act === 'tblInsColLeft' || act === 'tblInsColRight') {
+      pushUndoSnapshot();
+      const cols = b.rows[0]?.length || 1;
+      const curC = activeTblCell.idx === idx ? Math.max(0, Math.min(cols - 1, activeTblCell.c)) : (act === 'tblInsColLeft' ? 0 : cols - 1);
+      const insertAt = act === 'tblInsColLeft' ? curC : curC + 1;
+      b.rows.forEach((r, ri) => r.splice(insertAt, 0, ri === 0 && b.hasHeader !== false ? 'Cột mới' : ''));
+      if (Array.isArray(b.colWidths)) delete b.colWidths;
+      if (b.cellBg) {
+        const nextBg = {};
+        for (const [k, v] of Object.entries(b.cellBg)) {
+          const [rr, cc] = k.split(',').map(Number);
+          nextBg[rr + ',' + (cc >= insertAt ? cc + 1 : cc)] = v;
+        }
+        b.cellBg = nextBg;
+      }
+      renderBlocks();
+      const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="0"][data-tbl-c="' + insertAt + '"]');
+      if (nc) focusEditableEl(nc, 'start');
+      scheduleAutoSave();
+    } else if (act === 'tblDelCurCol' && (b.rows[0]?.length || 0) > 1) {
+      pushUndoSnapshot();
+      const cols = b.rows[0]?.length || 1;
+      const curC = activeTblCell.idx === idx ? Math.max(0, Math.min(cols - 1, activeTblCell.c)) : cols - 1;
+      b.rows.forEach(r => r.splice(curC, 1));
+      if (Array.isArray(b.colWidths)) delete b.colWidths;
+      if (b.cellBg) {
+        const nextBg = {};
+        for (const [k, v] of Object.entries(b.cellBg)) {
+          const [rr, cc] = k.split(',').map(Number);
+          if (cc === curC) continue;
+          nextBg[rr + ',' + (cc > curC ? cc - 1 : cc)] = v;
+        }
+        b.cellBg = nextBg;
+      }
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblToggleHdr') {
+      pushUndoSnapshot();
+      b.hasHeader = b.hasHeader === false ? true : false;
+      renderBlocks();
+      scheduleAutoSave();
+    } else if (act === 'tblShadeCell') {
+      pushUndoSnapshot();
+      const curR = activeTblCell.idx === idx ? activeTblCell.r : 0;
+      const curC = activeTblCell.idx === idx ? activeTblCell.c : 0;
+      const val = el.dataset.nbVal || '';
+      if (!b.cellBg) b.cellBg = {};
+      if (!val) delete b.cellBg[curR + ',' + curC];
+      else b.cellBg[curR + ',' + curC] = val;
+      renderBlocks();
+      const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + curR + '"][data-tbl-c="' + curC + '"]');
+      if (nc) focusEditableEl(nc, 'end');
       scheduleAutoSave();
     }
   });
@@ -4011,10 +4441,132 @@ function openNotionNoteEditor(n = {}) {
     }
   });
 
-  // Close slash menu on outside click
+  // Image corner/edge drag resize (Word feel) & Table column border drag resize
+  blocksEl.addEventListener('pointerdown', ev => {
+    const imgHandle = ev.target.closest('[data-img-resize]');
+    if (imgHandle) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const idx = Number(imgHandle.dataset.nbIdx);
+      const dir = imgHandle.dataset.imgResize;
+      const b = state.blocks[idx];
+      const frame = imgHandle.closest('.nb-img-frame');
+      const stage = imgHandle.closest('.nb-img-stage');
+      if (!b || !frame || !stage) return;
+      selectedImgIdx = idx;
+      activeBlockId = b.id;
+      frame.classList.add('is-selected', 'is-resizing');
+      frame.closest('.nb-img-block')?.classList.add('is-img-sel');
+      const badge = frame.querySelector('[data-img-badge]');
+      const startX = ev.clientX;
+      const stageW = Math.max(120, stage.getBoundingClientRect().width);
+      const startW = frame.getBoundingClientRect().width;
+      const isLeftSide = dir === 'w' || dir === 'nw' || dir === 'sw';
+      const centerMult = (b.align || 'center') === 'center' ? 2 : 1;
+      let latestPct = Math.round((startW / stageW) * 100);
+      pushUndoSnapshot();
+      const onMove = mv => {
+        const dx = mv.clientX - startX;
+        const delta = (isLeftSide ? -dx : dx) * centerMult;
+        latestPct = Math.max(15, Math.min(100, Math.round(((startW + delta) / stageW) * 100)));
+        frame.style.width = latestPct + '%';
+        if (badge) badge.textContent = latestPct + '%';
+      };
+      const onUp = () => {
+        frame.classList.remove('is-resizing');
+        b.width = latestPct;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        frame.querySelectorAll('.nb-img-ctx-bar [data-nb-act="imgW"]').forEach(btn => {
+          btn.classList.toggle('on', Number(btn.dataset.nbVal) === latestPct);
+        });
+        scheduleAutoSave();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      return;
+    }
+
+    const colHandle = ev.target.closest('[data-tbl-col-resize]');
+    if (colHandle) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const idx = Number(colHandle.dataset.nbIdx);
+      const colIdx = Number(colHandle.dataset.tblColResize);
+      const b = state.blocks[idx];
+      const tbl = colHandle.closest('table');
+      if (!b || !tbl) return;
+      const firstRow = tbl.querySelector('tr');
+      const ths = firstRow ? [...firstRow.children] : [];
+      if (colIdx >= ths.length - 1) return;
+      const tblRect = tbl.getBoundingClientRect();
+      const totalW = Math.max(120, tblRect.width);
+      const startWidths = ths.map(th => (th.getBoundingClientRect().width / totalW) * 100);
+      const startX = ev.clientX;
+      colHandle.classList.add('is-dragging');
+      tbl.style.tableLayout = 'fixed';
+      tbl.style.width = '100%';
+      let colgroup = tbl.querySelector('colgroup');
+      if (!colgroup) {
+        colgroup = document.createElement('colgroup');
+        startWidths.forEach(w => {
+          const col = document.createElement('col');
+          col.style.width = w.toFixed(1) + '%';
+          colgroup.appendChild(col);
+        });
+        tbl.insertBefore(colgroup, tbl.firstChild);
+      }
+      const colsEls = [...colgroup.children];
+      let nextWidths = [...startWidths];
+      pushUndoSnapshot();
+      const onMove = mv => {
+        const dxPct = ((mv.clientX - startX) / totalW) * 100;
+        const pairTotal = startWidths[colIdx] + startWidths[colIdx + 1];
+        const minPct = 10;
+        const wA = Math.max(minPct, Math.min(pairTotal - minPct, startWidths[colIdx] + dxPct));
+        const wB = pairTotal - wA;
+        nextWidths[colIdx] = wA;
+        nextWidths[colIdx + 1] = wB;
+        if (colsEls[colIdx]) colsEls[colIdx].style.width = wA.toFixed(1) + '%';
+        if (colsEls[colIdx + 1]) colsEls[colIdx + 1].style.width = wB.toFixed(1) + '%';
+      };
+      const onUp = () => {
+        colHandle.classList.remove('is-dragging');
+        b.colWidths = nextWidths.map(w => Number(w.toFixed(1)));
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        scheduleAutoSave();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    }
+  });
+
+  blocksEl.addEventListener('dblclick', ev => {
+    const colHandle = ev.target.closest('[data-tbl-col-resize]');
+    if (!colHandle) return;
+    ev.preventDefault();
+    const idx = Number(colHandle.dataset.nbIdx);
+    const b = state.blocks[idx];
+    if (!b) return;
+    pushUndoSnapshot();
+    delete b.colWidths;
+    renderBlocks();
+    scheduleAutoSave();
+    toast('Đã chia đều lại độ rộng các cột.');
+  });
+
+  // Close slash menu & color popover on outside click
   dlg.addEventListener('click', ev => {
     if (!slashMenu.hidden && !ev.target.closest('#nbSlashMenu, [data-nb-act="openSlash"], #nbOpenSlashBottom')) {
       closeSlashMenu();
+    }
+    if (colorPopEl && !colorPopEl.hidden && !ev.target.closest('#wcColorPop, [data-color-pop]')) {
+      closeColorPop();
+    }
+    if (selectedImgIdx >= 0 && !ev.target.closest('[data-img-block], .nb-toolbar, #wcColorPop')) {
+      selectedImgIdx = -1;
+      blocksEl.querySelectorAll('.is-img-sel, .is-selected').forEach(x => x.classList.remove('is-img-sel', 'is-selected'));
     }
   });
 
