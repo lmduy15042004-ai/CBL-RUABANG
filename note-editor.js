@@ -26,9 +26,6 @@ const WC_ICONS = {
   redo: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5H6a3.5 3.5 0 1 0 0 7h3"/><path d="M10 4l2.5 2.5L10 9"/></svg>',
   painter: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h8v3.5H3z"/><path d="M11 4.2h1.8v3.3L8 9.2v1.3"/><rect x="6.6" y="10.5" width="2.8" height="3.5" rx=".8"/></svg>',
   clearFmt: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12 6.2 3h1.6L11 12M4.1 9h5.8"/><path d="m10.5 10.5 3 3m0-3-3 3" stroke="#d32f45"/></svg>',
-  hilite: '<svg width="16" height="15" viewBox="0 0 16 16" fill="none"><text x="2.5" y="10.5" font-size="9.5" font-weight="700" fill="currentColor" font-family="serif">ab</text><rect x="2" y="12.2" width="12" height="2.4" rx=".8" fill="#facc15"/></svg>',
-  colorRed: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><text x="4" y="10.8" font-size="10.5" font-weight="800" fill="currentColor" font-family="sans-serif">A</text><rect x="2.5" y="12.4" width="11" height="2.2" rx=".7" fill="#d32f45"/></svg>',
-  colorBlue: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><text x="4" y="10.8" font-size="10.5" font-weight="800" fill="currentColor" font-family="sans-serif">A</text><rect x="2.5" y="12.4" width="11" height="2.2" rx=".7" fill="#1d4ed8"/></svg>',
   link: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-1 1"/><path d="M9.5 6.5a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l1-1"/></svg>',
   bullet: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="2.5" cy="4" r="1.2"/><circle cx="2.5" cy="8" r="1.2"/><circle cx="2.5" cy="12" r="1.2"/><rect x="5.5" y="3.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="7.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="11.2" width="8.5" height="1.5" rx=".5"/></svg>',
   numbered: '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><text x="1" y="5.2" font-size="5" font-weight="700">1</text><text x="1" y="9.2" font-size="5" font-weight="700">2</text><text x="1" y="13.2" font-size="5" font-weight="700">3</text><rect x="5.5" y="3.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="7.2" width="8.5" height="1.5" rx=".5"/><rect x="5.5" y="11.2" width="8.5" height="1.5" rx=".5"/></svg>',
@@ -198,6 +195,35 @@ function htmlToBlocks(htmlStr) {
   return out.length ? out : [nbDefaultBlock('p')];
 }
 
+function buildTableColMeta(b) {
+  const rows = Array.isArray(b?.rows) && b.rows.length ? b.rows : [['Tiêu đề 1', 'Tiêu đề 2'], ['', '']];
+  const cols = rows[0]?.length || 1;
+  const hasHdr = b?.hasHeader !== false;
+  const widths = Array.isArray(b?.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
+  const colgroup = widths
+    ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>'
+    : '';
+  const tblStyle = widths ? ' style="table-layout:fixed;width:100%"' : '';
+  const cellBg = b?.cellBg || {};
+  return { rows, cols, hasHdr, colgroup, tblStyle, cellBg };
+}
+
+function reindexCellBg(cellBg, axis, at, delta) {
+  if (!cellBg) return undefined;
+  const next = {};
+  for (const [k, v] of Object.entries(cellBg)) {
+    const [rr, cc] = k.split(',').map(Number);
+    if (axis === 'row') {
+      if (delta < 0 && rr === at) continue;
+      next[(rr >= at ? rr + delta : rr) + ',' + cc] = v;
+    } else {
+      if (delta < 0 && cc === at) continue;
+      next[rr + ',' + (cc >= at ? cc + delta : cc)] = v;
+    }
+  }
+  return next;
+}
+
 function nbCleanInline(html) {
   const tpl = document.createElement('template');
   tpl.innerHTML = String(html || '');
@@ -245,14 +271,8 @@ function blocksToHtml(blocks) {
       return '<div>' + renderSide(b.left) + renderSide(b.right) + '</div>';
     }
     if (b.type === 'table') {
-      const rows = Array.isArray(b.rows) ? b.rows : [];
-      const hasHdr = b.hasHeader !== false;
-      const cols = rows[0]?.length || 1;
-      const widths = Array.isArray(b.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
-      const colgroup = widths ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>' : '';
-      const tblStyle = widths ? ' style="table-layout:fixed;width:100%"' : '';
-      const cellBg = b.cellBg || {};
-      return '<table>' + colgroup + rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
+      const { rows, hasHdr, colgroup, tblStyle, cellBg } = buildTableColMeta(b);
+      return '<table' + tblStyle + '>' + colgroup + rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
         const tag = (ri === 0 && hasHdr) ? 'th' : 'td';
         const bg = cellBg[ri + ',' + ci];
         const st = bg ? ' style="background-color:' + esc(bg) + '"' : '';
@@ -313,13 +333,7 @@ function renderNoteBlocksView(n) {
       return '<div class="nb-v-cols" style="grid-template-columns:' + colsCss + ';align-items:' + va + '">' + sideHtml(b.left) + sideHtml(b.right) + '</div>';
     }
     if (b.type === 'table') {
-      const rows = Array.isArray(b.rows) ? b.rows : [];
-      const hasHdr = b.hasHeader !== false;
-      const cols = rows[0]?.length || 1;
-      const widths = Array.isArray(b.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
-      const colgroup = widths ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>' : '';
-      const tblStyle = widths ? ' style="table-layout:fixed;width:100%"' : '';
-      const cellBg = b.cellBg || {};
+      const { rows, hasHdr, colgroup, tblStyle, cellBg } = buildTableColMeta(b);
       return '<div class="nb-v-table-wrap"><table' + tblStyle + '>' + colgroup + rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
         const tag = (ri === 0 && hasHdr) ? 'th' : 'td';
         const bg = cellBg[ri + ',' + ci];
@@ -1704,8 +1718,7 @@ function openNotionNoteEditor(n = {}) {
           sessionLessonId = linkedLessonId;
           if (String(state.name || '').match(/ · (Cá|Bi|LMD)$/)) {
             state.name = state.name.replace(/ · (Cá|Bi|LMD)$/, ' · Bài soạn tại buổi học');
-            const nameInp = modalEl.querySelector('.nb-title-inp');
-            if (nameInp) nameInp.value = state.name;
+            if (titleInput) titleInput.value = state.name;
           }
           if (typeof hasTagInList === 'function' && typeof toggleTagInList === 'function' && !hasTagInList(state.tags, 'Bài soạn tại buổi học')) {
             state.tags = toggleTagInList(state.tags, 'Bài soạn tại buổi học');
@@ -1724,8 +1737,7 @@ function openNotionNoteEditor(n = {}) {
           sessionLessonId = '';
           if (String(state.name || '').endsWith(' · Bài soạn tại buổi học')) {
             state.name = state.name.replace(/ · Bài soạn tại buổi học$/, ' · ' + personalIconMeta(nextIco).label);
-            const nameInp = modalEl.querySelector('.nb-title-inp');
-            if (nameInp) nameInp.value = state.name;
+            if (titleInput) titleInput.value = state.name;
           }
           if (typeof hasTagInList === 'function' && typeof toggleTagInList === 'function' && !hasTagInList(state.tags, personalIconMeta(nextIco).label)) {
             state.tags = toggleTagInList(state.tags, personalIconMeta(nextIco).label);
@@ -1973,12 +1985,7 @@ function openNotionNoteEditor(n = {}) {
       '</div>';
     }
     if (b.type === 'table') {
-      const rows = Array.isArray(b.rows) && b.rows.length ? b.rows : [['Tiêu đề 1', 'Tiêu đề 2'], ['', '']];
-      const cols = rows[0]?.length || 1;
-      const hasHdr = b.hasHeader !== false;
-      const widths = Array.isArray(b.colWidths) && b.colWidths.length === cols ? b.colWidths : null;
-      const colgroup = widths ? '<colgroup>' + widths.map(w => '<col style="width:' + Math.max(8, Math.min(90, Number(w) || (100 / cols))).toFixed(1) + '%">').join('') + '</colgroup>' : '';
-      const cellBg = b.cellBg || {};
+      const { rows, cols, hasHdr, colgroup, tblStyle, cellBg } = buildTableColMeta(b);
       const shadePalette = [
         ['', 'Không màu'],
         ['#eef4ff', 'Xanh nhạt'],
@@ -2003,7 +2010,7 @@ function openNotionNoteEditor(n = {}) {
           '</span>' +
         '</div>' +
         '<div class="nb-v-table-wrap nb-tbl-edit-wrap">' +
-          '<table class="nb-edit-table"' + (widths ? ' style="table-layout:fixed;width:100%"' : '') + ' data-nb-table="' + idx + '">' +
+          '<table class="nb-edit-table"' + tblStyle + ' data-nb-table="' + idx + '">' +
             colgroup +
             rows.map((r, ri) => '<tr>' + r.map((c, ci) => {
               const isHdr = ri === 0 && hasHdr;
@@ -2263,6 +2270,7 @@ function openNotionNoteEditor(n = {}) {
       activeBlockId = state.blocks[0].id;
     }
     updateUndoButtons();
+    selectedImgIdx = -1;
     renderBlocks(actIdx, 'end');
     scheduleAutoSave();
   }
@@ -2278,6 +2286,7 @@ function openNotionNoteEditor(n = {}) {
       activeBlockId = state.blocks[0].id;
     }
     updateUndoButtons();
+    selectedImgIdx = -1;
     renderBlocks(actIdx, 'end');
     scheduleAutoSave();
   }
@@ -3127,7 +3136,7 @@ function openNotionNoteEditor(n = {}) {
         scheduleAutoSave();
       }
     });
-    window.addEventListener('mousemove', ev => {
+    const onRulerMove = ev => {
       if (!rulerDrag) return;
       const inner = rulerEl.querySelector('#wcRulerInner');
       if (!inner) return;
@@ -3149,8 +3158,14 @@ function openNotionNoteEditor(n = {}) {
           }
         }
       }
-    });
-    window.addEventListener('mouseup', () => { rulerDrag = null; });
+    };
+    const onRulerUp = () => { rulerDrag = null; };
+    window.addEventListener('mousemove', onRulerMove);
+    window.addEventListener('mouseup', onRulerUp);
+    dlg.addEventListener('close', () => {
+      window.removeEventListener('mousemove', onRulerMove);
+      window.removeEventListener('mouseup', onRulerUp);
+    }, { once: true });
   }
   const fpBtn = dlg.querySelector('#nbFormatPainterBtn');
   if (fpBtn) {
@@ -3507,7 +3522,9 @@ function openNotionNoteEditor(n = {}) {
       clearMultiSel();
     }
   });
-  window.addEventListener('mouseup', () => { dragSelectAnchor = -1; });
+  const onDragSelUp = () => { dragSelectAnchor = -1; };
+  window.addEventListener('mouseup', onDragSelUp);
+  dlg.addEventListener('close', () => window.removeEventListener('mouseup', onDragSelUp), { once: true });
 
   dlg.addEventListener('copy', ev => {
     if (!getMultiSelRange()) return;
@@ -4044,10 +4061,14 @@ function openNotionNoteEditor(n = {}) {
       openSlashMenu(idx, el, '');
     } else if (act === 'moveUp' && idx > 0) {
       [state.blocks[idx - 1], state.blocks[idx]] = [state.blocks[idx], state.blocks[idx - 1]];
+      if (selectedImgIdx === idx) selectedImgIdx = idx - 1;
+      else if (selectedImgIdx === idx - 1) selectedImgIdx = idx;
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'moveDown' && idx < state.blocks.length - 1) {
       [state.blocks[idx + 1], state.blocks[idx]] = [state.blocks[idx], state.blocks[idx + 1]];
+      if (selectedImgIdx === idx) selectedImgIdx = idx + 1;
+      else if (selectedImgIdx === idx + 1) selectedImgIdx = idx;
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'dup') {
@@ -4056,10 +4077,12 @@ function openNotionNoteEditor(n = {}) {
       copy.id = nbUid();
       state.blocks.splice(idx + 1, 0, copy);
       activeBlockId = copy.id;
+      selectedImgIdx = copy.type === 'image' ? idx + 1 : -1;
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'del') {
       pushUndoSnapshot();
+      selectedImgIdx = -1;
       if (state.blocks.length <= 1) state.blocks[0] = nbDefaultBlock('p');
       else state.blocks.splice(idx, 1);
       activeBlockId = state.blocks[Math.max(0, idx - 1)].id;
@@ -4181,14 +4204,7 @@ function openNotionNoteEditor(n = {}) {
       const curR = activeTblCell.idx === idx ? Math.max(0, Math.min(b.rows.length - 1, activeTblCell.r)) : (act === 'tblInsRowAbove' ? 0 : b.rows.length - 1);
       const insertAt = act === 'tblInsRowAbove' ? curR : curR + 1;
       b.rows.splice(insertAt, 0, Array(cols).fill(''));
-      if (b.cellBg) {
-        const nextBg = {};
-        for (const [k, v] of Object.entries(b.cellBg)) {
-          const [rr, cc] = k.split(',').map(Number);
-          nextBg[(rr >= insertAt ? rr + 1 : rr) + ',' + cc] = v;
-        }
-        b.cellBg = nextBg;
-      }
+      if (b.cellBg) b.cellBg = reindexCellBg(b.cellBg, 'row', insertAt, 1);
       renderBlocks();
       const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + insertAt + '"][data-tbl-c="0"]');
       if (nc) focusEditableEl(nc, 'start');
@@ -4197,15 +4213,7 @@ function openNotionNoteEditor(n = {}) {
       pushUndoSnapshot();
       const curR = activeTblCell.idx === idx ? Math.max(0, Math.min(b.rows.length - 1, activeTblCell.r)) : b.rows.length - 1;
       b.rows.splice(curR, 1);
-      if (b.cellBg) {
-        const nextBg = {};
-        for (const [k, v] of Object.entries(b.cellBg)) {
-          const [rr, cc] = k.split(',').map(Number);
-          if (rr === curR) continue;
-          nextBg[(rr > curR ? rr - 1 : rr) + ',' + cc] = v;
-        }
-        b.cellBg = nextBg;
-      }
+      if (b.cellBg) b.cellBg = reindexCellBg(b.cellBg, 'row', curR, -1);
       renderBlocks();
       const nr = Math.min(curR, b.rows.length - 1);
       const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="' + nr + '"][data-tbl-c="0"]');
@@ -4218,14 +4226,7 @@ function openNotionNoteEditor(n = {}) {
       const insertAt = act === 'tblInsColLeft' ? curC : curC + 1;
       b.rows.forEach((r, ri) => r.splice(insertAt, 0, ri === 0 && b.hasHeader !== false ? 'Cột mới' : ''));
       if (Array.isArray(b.colWidths)) delete b.colWidths;
-      if (b.cellBg) {
-        const nextBg = {};
-        for (const [k, v] of Object.entries(b.cellBg)) {
-          const [rr, cc] = k.split(',').map(Number);
-          nextBg[rr + ',' + (cc >= insertAt ? cc + 1 : cc)] = v;
-        }
-        b.cellBg = nextBg;
-      }
+      if (b.cellBg) b.cellBg = reindexCellBg(b.cellBg, 'col', insertAt, 1);
       renderBlocks();
       const nc = blocksEl.querySelector('[data-nb-idx="' + idx + '"][data-tbl-r="0"][data-tbl-c="' + insertAt + '"]');
       if (nc) focusEditableEl(nc, 'start');
@@ -4236,15 +4237,7 @@ function openNotionNoteEditor(n = {}) {
       const curC = activeTblCell.idx === idx ? Math.max(0, Math.min(cols - 1, activeTblCell.c)) : cols - 1;
       b.rows.forEach(r => r.splice(curC, 1));
       if (Array.isArray(b.colWidths)) delete b.colWidths;
-      if (b.cellBg) {
-        const nextBg = {};
-        for (const [k, v] of Object.entries(b.cellBg)) {
-          const [rr, cc] = k.split(',').map(Number);
-          if (cc === curC) continue;
-          nextBg[rr + ',' + (cc > curC ? cc - 1 : cc)] = v;
-        }
-        b.cellBg = nextBg;
-      }
+      if (b.cellBg) b.cellBg = reindexCellBg(b.cellBg, 'col', curC, -1);
       renderBlocks();
       scheduleAutoSave();
     } else if (act === 'tblToggleHdr') {
