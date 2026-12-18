@@ -801,7 +801,10 @@ async function convertStoredWordFileToNotion(fileId) {
       throw new Error('Không có dữ liệu tệp Word để chuyển đổi.');
     }
 
-    const blocks = await parseDocxToNotionBlocks(ab);
+    const mdRes = (typeof window !== 'undefined' && window.MarkItDownDocx)
+      ? await window.MarkItDownDocx.convertDocxToBlocks(ab, { uploadImage: uploadNoteImageFile })
+      : { blocks: await parseDocxToNotionBlocks(ab), markdown: '' };
+    const blocks = mdRes.blocks;
     const bodyHtml = blocksToHtml(blocks);
     const cleanTitle = String(f.name || 'Bài soạn từ Word').replace(/\.docx$/i, '').normalize('NFC');
     const linked = f.nid ? note(f.nid) : null;
@@ -810,6 +813,7 @@ async function convertStoredWordFileToNotion(fileId) {
     if (linked && confirm('Tệp này đang gắn với bài "' + linked.name + '". Bấm OK để cập nhật trực tiếp vào bài đó (bấm Cancel để tạo bài soạn mới riêng biệt).')) {
       linked.blocks = blocks;
       linked.body = bodyHtml;
+      if (mdRes.markdown) linked.markdown = mdRes.markdown;
       linked.updated = today();
       linked.updatedBy = getMemberName();
       linked.updatedAtMs = Date.now();
@@ -824,6 +828,7 @@ async function convertStoredWordFileToNotion(fileId) {
         tags: (f.tags || '').replace(/\s*\[?#[A-Za-z0-9_-]{2,24}\]?/g, '').trim(),
         body: bodyHtml,
         blocks,
+        ...(mdRes.markdown ? { markdown: mdRes.markdown } : {}),
         created: today(),
         updated: today(),
         updatedBy: getMemberName(),
@@ -903,9 +908,12 @@ function importLocalWordToNewNotionNote() {
       if (!file) throw new Error('Vui lòng chọn tệp .docx');
       const authorTagVal = String(v.authorTag || '').trim() || getMemberName();
       const authorName = (typeof normalize === 'function' && normalize(authorTagVal) === 'bai soan tai buoi hoc') ? getMemberName() : authorTagVal;
-      toast('Đang đọc và tách cấu trúc tệp Word…');
+      toast('Đang chuyển Word (.docx) → Markdown chuẩn MarkItDown…');
       const ab = await file.arrayBuffer();
-      const blocks = await parseDocxToNotionBlocks(ab);
+      const mdRes = (typeof window !== 'undefined' && window.MarkItDownDocx)
+        ? await window.MarkItDownDocx.convertDocxToBlocks(ab, { uploadImage: uploadNoteImageFile })
+        : { blocks: await parseDocxToNotionBlocks(ab), markdown: '' };
+      const blocks = mdRes.blocks;
       const bodyHtml = blocksToHtml(blocks);
       const cleanTitle = file.name.replace(/\.docx$/i, '').normalize('NFC');
       const tagHit = typeof resolveLessonFromTagsOrName === 'function'
@@ -924,6 +932,7 @@ function importLocalWordToNewNotionNote() {
         tags: mergeNoteTags('Nhập từ Word', authorTagVal, v.extraTags),
         body: bodyHtml,
         blocks,
+        ...(mdRes.markdown ? { markdown: mdRes.markdown } : {}),
         created: today(),
         updated: today(),
         updatedBy: authorName,
@@ -2683,12 +2692,17 @@ function openNotionNoteEditor(n = {}) {
     setSyncPill('○ Đang chuyển đổi tệp Word…', false);
     try {
       const ab = await file.arrayBuffer();
-      const imported = await parseDocxToNotionBlocks(ab);
+      const mdRes = (typeof window !== 'undefined' && window.MarkItDownDocx)
+        ? await window.MarkItDownDocx.convertDocxToBlocks(ab, { uploadImage: uploadNoteImageFile })
+        : { blocks: await parseDocxToNotionBlocks(ab), markdown: '' };
+      const imported = mdRes.blocks;
       const hasContent = state.blocks.some(b => (b.html && b.html.replace(/<[^>]+>/g, '').trim()) || b.src);
       if (hasContent && confirm('Bài đang có sẵn nội dung. Bấm OK để chèn thêm vào cuối bài (Cancel để thay thế toàn bộ bằng tệp Word).')) {
         state.blocks.push(...imported);
+        if (mdRes.markdown) state.markdown = (state.markdown ? state.markdown + '\n\n' : '') + mdRes.markdown;
       } else {
         state.blocks = imported;
+        if (mdRes.markdown) state.markdown = mdRes.markdown;
       }
       if (!state.name.trim()) {
         state.name = file.name.replace(/\.docx$/i, '').normalize('NFC');
@@ -2697,7 +2711,7 @@ function openNotionNoteEditor(n = {}) {
       activeBlockId = state.blocks[0]?.id || '';
       renderBlocks();
       await saveAndSync(true);
-      toast('Đã nhập ' + imported.length + ' khối từ tệp Word!');
+      toast('Đã chuyển đổi Word → Markdown (' + imported.length + ' khối, giữ nguyên định dạng)!');
     } catch (err) {
       toast('Lỗi nhập Word: ' + (err?.message || 'Chỉ hỗ trợ tệp .docx'));
       setSyncPill('○ Lỗi nhập tệp Word', false);

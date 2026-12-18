@@ -915,6 +915,14 @@ function pdfItemsToMarkdownLines(items) {
 }
 
 async function convertDocxToMarkdown(file) {
+  if (typeof window !== 'undefined' && window.MarkItDownDocx) {
+    try {
+      const md = await window.MarkItDownDocx.convertDocxToMarkdown(file, { includeImages: false });
+      if (md && md.trim()) return md;
+    } catch (err) {
+      console.warn('MarkItDownDocx fallback:', err);
+    }
+  }
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', () => typeof window.JSZip !== 'undefined');
   const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
   const docXml = await zip.file('word/document.xml')?.async('string');
@@ -1475,6 +1483,64 @@ function openEditQuizLinksModal(quizId) {
   if (formEl.elements.sid) {
     formEl.elements.sid.onchange = () => pickerApi.setSid(formEl.elements.sid.value);
   }
+}
+
+async function autoConvertDocxToQuiz(file, opts = {}) {
+  const fileName = (file?.name || 'de-on-tap.docx').normalize('NFC');
+  let questions = [];
+  let autoTitle = '';
+  let autoDate = '';
+
+  // Priority 1: Direct 4-column DOCX table parser (preserves images & highlighted answers)
+  if (typeof parseDocxTableQuiz === 'function') {
+    try {
+      const tableRes = await parseDocxTableQuiz(file, () => {});
+      if (tableRes && tableRes.questions && tableRes.questions.length) {
+        questions = tableRes.questions;
+        autoTitle = tableRes.detectedTitle || '';
+        autoDate = tableRes.detectedDate || '';
+      }
+    } catch {}
+  }
+
+  // Priority 2: MarkItDown DOCX -> rich Markdown -> structured quiz parser
+  let mdText = '';
+  if (!questions.length) {
+    mdText = await convertFileToMarkdown(file);
+    questions = parseQuestionsLocally(mdText, fileName);
+    if (!questions.length && typeof getGeminiKey === 'function' && getGeminiKey()) {
+      questions = await parseQuestionsWithAI(mdText, fileName, sub(opts.sid || S.subjects[0]?.id)?.name || '', () => {});
+    }
+  }
+
+  if (!questions.length) return null;
+
+  const finalSid = opts.sid || S.subjects[0]?.id || '';
+  const finalTid = opts.tid || '';
+  const finalNid = opts.nid || '';
+  const finalTitle = (opts.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '');
+  const newQuiz = {
+    id: 'qz-' + uid(),
+    userId: currentUser?.id || '',
+    title: finalTitle.normalize('NFC'),
+    date: opts.date || autoDate || today(),
+    sid: finalSid,
+    tid: finalTid,
+    tids: finalTid ? [finalTid] : [],
+    nid: finalNid,
+    nids: finalNid ? [finalNid] : [],
+    tags: String(opts.tags || '').trim(),
+    sourceFileName: fileName,
+    createdBy: getMemberName(),
+    questions,
+    completed: false,
+    completedAt: '',
+    completedBy: '',
+    updatedAt: new Date().toISOString(),
+    shared: Boolean(currentUser && getSbClient())
+  };
+  await saveQuizSet(newQuiz, true);
+  return newQuiz;
 }
 
 function openCreateQuizModal(preset = {}) {

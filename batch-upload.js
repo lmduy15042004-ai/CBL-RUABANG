@@ -195,6 +195,9 @@ function openBatchUploadModal(preset = {}) {
         : autoMatchLessonForFile(cleanName, defaultSid);
       const initCat = 'Bộ môn';
       const initCode = suggestDocCode(matched.sid, matched.nid, initCat);
+      const initMdConvert = ext === 'docx'
+        ? ((typeof window !== 'undefined' && window.MarkItDownDocx) ? window.MarkItDownDocx.guessDocxPurpose(cleanName) : 'note')
+        : 'none';
       queue.push({
         uid: 'bq-' + uid(),
         file: f,
@@ -208,7 +211,8 @@ function openBatchUploadModal(preset = {}) {
         tags: '',
         manualCode: false,
         mode: 'new',
-        replaceId: ''
+        replaceId: '',
+        mdConvert: initMdConvert
       });
       added++;
     }
@@ -331,6 +335,15 @@ function openBatchUploadModal(preset = {}) {
           '<label class="batch-span2">Gắn vào bài học / bài soạn<select data-bfield="nid" data-bidx="' + idx + '">' + opts([['', '— Chưa gắn bài cụ thể —'], ...pairs(notesForFilter)], it.nid) + '</select></label>' +
           '<label>Mã tài liệu (#Mã)<div class="code-input-row"><input type="text" data-bfield="docCode" data-bidx="' + idx + '" value="' + esc(it.docCode) + '" placeholder="SAN-75-BM"><button type="button" class="chip" data-bact="regenCode" data-bidx="' + idx + '" title="Tự sinh mã">⚡</button></div></label>' +
           '<label>Từ khóa / Tags bổ sung<input type="text" data-bfield="tags" data-bidx="' + idx + '" value="' + esc(it.tags) + '" placeholder="vd: TBL 2026-2027, ĐHYD"></label>' +
+          (it.ext === 'docx' && !it.driveUrl
+            ? '<label class="batch-span2">✨ MarkItDown (.md) — tự động chuyển tệp Word sau khi tải lên<select data-bfield="mdConvert" data-bidx="' + idx + '">' +
+                opts([
+                  ['note', '→ Chuyển thành Bài soạn (giữ nguyên định dạng Word)'],
+                  ['quiz', '→ Chuyển thành Đề ôn tập (giao diện đánh đề trên web)'],
+                  ['none', 'Chỉ lưu tệp Word trong Thư viện']
+                ], it.mdConvert || 'note') +
+              '</select></label>'
+            : '') +
         '</div>' +
         '<div class="batch-qtags">' +
           '<span class="muted" style="font-size:12px">Tag nhanh:</span>' +
@@ -590,6 +603,10 @@ function openBatchUploadModal(preset = {}) {
     const cfg = getSbConfig();
     let okNew = 0;
     let okUpd = 0;
+    let okMdNotes = 0;
+    let okMdQuizzes = 0;
+    let lastCreatedQuizId = '';
+    let lastCreatedNoteId = '';
     let failList = [];
 
     for (let i = 0; i < queue.length; i++) {
@@ -764,6 +781,72 @@ function openBatchUploadModal(preset = {}) {
           }
           okNew++;
         }
+
+        // Auto MarkItDown conversion for uploaded Word (.docx) files
+        if (it.ext === 'docx' && it.file && !it.driveUrl && (it.mdConvert === 'note' || it.mdConvert === 'quiz')) {
+          try {
+            if (it.mdConvert === 'quiz' && typeof autoConvertDocxToQuiz === 'function') {
+              progressBox.innerHTML = '<b>✨ MarkItDown đang chuyển thành đề ôn tập:</b> ' + esc(finalName);
+              const qz = await autoConvertDocxToQuiz(it.file, {
+                sid: it.sid,
+                tid: it.tid || '',
+                nid: it.nid || '',
+                title: it.title || finalName.replace(/\.docx$/i, ''),
+                tags: rawTags
+              });
+              if (qz) {
+                okMdQuizzes++;
+                lastCreatedQuizId = qz.id;
+              }
+            } else if (typeof window !== 'undefined' && window.MarkItDownDocx) {
+              progressBox.innerHTML = '<b>✨ MarkItDown đang chuyển thành bài soạn (.md):</b> ' + esc(finalName);
+              const ab = await it.file.arrayBuffer();
+              const mdRes = await window.MarkItDownDocx.convertDocxToBlocks(ab, {
+                uploadImage: typeof uploadNoteImageFile === 'function' ? uploadNoteImageFile : null
+              });
+              const bodyHtml = typeof blocksToHtml === 'function' ? blocksToHtml(mdRes.blocks) : '';
+              const cleanTitle = (it.title || finalName.replace(/\.docx$/i, '')).normalize('NFC');
+              const linkedNote = it.nid ? note(it.nid) : null;
+              let targetNote = null;
+              if (linkedNote && !linkedNote.body) {
+                linkedNote.blocks = mdRes.blocks;
+                linkedNote.body = bodyHtml;
+                if (mdRes.markdown) linkedNote.markdown = mdRes.markdown;
+                linkedNote.updated = today();
+                linkedNote.updatedBy = who;
+                linkedNote.updatedAtMs = Date.now();
+                targetNote = linkedNote;
+              } else {
+                targetNote = {
+                  id: uid(),
+                  sid: it.sid || S.subjects[0]?.id || '',
+                  tid: it.tid || '',
+                  nids: it.nid ? [it.nid] : [],
+                  name: cleanTitle,
+                  tags: [rawTags, 'MarkItDown .md'].filter(Boolean).join(', '),
+                  body: bodyHtml,
+                  blocks: mdRes.blocks,
+                  ...(mdRes.markdown ? { markdown: mdRes.markdown } : {}),
+                  created: today(),
+                  updated: today(),
+                  updatedBy: who,
+                  updatedAtMs: Date.now(),
+                  step: 0,
+                  mastery: 0,
+                  due: ''
+                };
+                S.notes.push(targetNote);
+              }
+              if (client && currentUser && typeof pushNoteToCloud === 'function') {
+                await pushNoteToCloud(targetNote, true);
+              }
+              okMdNotes++;
+              lastCreatedNoteId = targetNote.id;
+            }
+          } catch (mdErr) {
+            console.warn('MarkItDown auto-convert skipped:', mdErr);
+          }
+        }
       } catch (err) {
         failList.push(finalName + ' (' + (err?.message || 'lỗi') + ')');
       }
@@ -779,13 +862,27 @@ function openBatchUploadModal(preset = {}) {
       toast('Đã xử lý ' + totalOk + ' tệp, có ' + failList.length + ' tệp bị lỗi.');
     } else {
       dlg.close();
-      render();
       const parts = [];
       if (okNew) parts.push('tải mới ' + okNew + ' tệp');
       if (okUpd) parts.push('cập nhật thay thế ' + okUpd + ' tệp');
-      const summaryMsg = 'Đã ' + parts.join(' và ') + ' thành công!';
-      if (typeof askSyncAfterSave === 'function') askSyncAfterSave(summaryMsg);
-      else toast(summaryMsg);
+      if (okMdNotes) parts.push('chuyển ' + okMdNotes + ' bài soạn MarkItDown');
+      if (okMdQuizzes) parts.push('tạo ' + okMdQuizzes + ' đề ôn tập trên web');
+      const summaryMsg = 'Đã ' + parts.join(' · ') + '!';
+      if (okMdQuizzes === 1 && okMdNotes === 0 && lastCreatedQuizId && typeof quizState !== 'undefined') {
+        quizState.activeId = lastCreatedQuizId;
+        quizState.mode = 'take';
+        quizState.qIdx = 0;
+        go('review');
+        toast(summaryMsg);
+      } else {
+        if (okMdNotes === 1 && okMdQuizzes === 0 && lastCreatedNoteId) {
+          activeNote = lastCreatedNoteId;
+          libTab = 'notes';
+        }
+        render();
+        if (typeof askSyncAfterSave === 'function') askSyncAfterSave(summaryMsg);
+        else toast(summaryMsg);
+      }
     }
   };
 
