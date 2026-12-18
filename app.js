@@ -344,11 +344,19 @@ function getSbConfig(){
 function isSbConfigured(cfg){
   return Boolean(cfg.url&&cfg.anonKey&&!cfg.url.includes('YOUR_PROJECT_ID')&&!cfg.anonKey.includes('YOUR_SUPABASE_ANON_KEY'));
 }
+const cblAuthStorage={
+  isRemember(){try{return localStorage.getItem('co_ba_la_remember_me')!=='0'}catch{return true}},
+  getItem(k){try{return this.isRemember()?(localStorage.getItem(k)||sessionStorage.getItem(k)):(sessionStorage.getItem(k)||localStorage.getItem(k))}catch{return null}},
+  setItem(k,v){try{if(this.isRemember()){localStorage.setItem(k,v);sessionStorage.removeItem(k)}else{sessionStorage.setItem(k,v);localStorage.removeItem(k)}}catch{}},
+  removeItem(k){try{localStorage.removeItem(k);sessionStorage.removeItem(k)}catch{}}
+};
 function getSbClient(){
   const cfg=getSbConfig();
   if(!isSbConfigured(cfg)||!window.supabase?.createClient)return null;
   if(!sbClient||sbClient._cobalaKey!==(cfg.url+'|'+cfg.anonKey)){
-    sbClient=window.supabase.createClient(cfg.url,cfg.anonKey);
+    sbClient=window.supabase.createClient(cfg.url,cfg.anonKey,{
+      auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storage:cblAuthStorage}
+    });
     sbClient._cobalaKey=cfg.url+'|'+cfg.anonKey;
   }
   return sbClient;
@@ -395,8 +403,13 @@ function bindAuthGate(){
   const gate=$('#authGate');
   if(!gate||gate.dataset.bound)return;
   gate.dataset.bound='1';
-  const formEl=$('#authGateForm'),nameWrap=$('#authGateNameWrap'),nameInp=$('#authGateName'),emailInp=$('#authGateEmail'),passInp=$('#authGatePass'),codeInp=$('#authGateCode'),msgEl=$('#authGateMsg'),subBtn=$('#authGateSubmit'),eyeBtn=$('#authGateEye'),forgotBtn=$('#authGateForgot');
-  try{if(codeInp&&!codeInp.value)codeInp.value=localStorage.getItem('co_ba_la_last_member_code')||''}catch{}
+  const formEl=$('#authGateForm'),nameWrap=$('#authGateNameWrap'),nameInp=$('#authGateName'),emailInp=$('#authGateEmail'),passInp=$('#authGatePass'),codeInp=$('#authGateCode'),remInp=$('#authGateRemember'),msgEl=$('#authGateMsg'),subBtn=$('#authGateSubmit'),eyeBtn=$('#authGateEye'),forgotBtn=$('#authGateForgot');
+  try{
+    if(codeInp&&!codeInp.value)codeInp.value=localStorage.getItem('co_ba_la_last_member_code')||'';
+    const savedRem=localStorage.getItem('co_ba_la_remember_me');
+    if(remInp)remInp.checked=savedRem!=='0';
+    if(emailInp&&!emailInp.value&&savedRem!=='0')emailInp.value=localStorage.getItem('co_ba_la_last_email')||'';
+  }catch{}
   const setTab=mode=>{
     authGateMode=mode==='register'?'register':'login';
     const isReg=authGateMode==='register';
@@ -446,11 +459,18 @@ function bindAuthGate(){
       const password=passInp?.value||'';
       const fullName=(nameInp?.value||'').trim();
       const codeMeta=verifyMemberActivationCode(codeInp?.value);
+      const rememberMe=remInp?Boolean(remInp.checked):true;
       if(msgEl){msgEl.hidden=true;msgEl.textContent='';msgEl.classList.remove('ok')}
       if(subBtn){subBtn.disabled=true;subBtn.textContent=isReg?'Đang tạo tài khoản…':'Đang đăng nhập…'}
       try{
         if(!codeMeta)throw new Error('Mã kích hoạt thành viên chưa đúng. Hãy liên hệ trưởng nhóm để lấy mã.');
-        try{localStorage.setItem('co_ba_la_last_member_code',codeMeta.code);if(codeMeta.icon)localStorage.setItem('co_ba_la_member_icon',codeMeta.icon)}catch{}
+        try{
+          localStorage.setItem('co_ba_la_remember_me',rememberMe?'1':'0');
+          if(rememberMe&&email)localStorage.setItem('co_ba_la_last_email',email);
+          else localStorage.removeItem('co_ba_la_last_email');
+          localStorage.setItem('co_ba_la_last_member_code',codeMeta.code);
+          if(codeMeta.icon)localStorage.setItem('co_ba_la_member_icon',codeMeta.icon);
+        }catch{}
         if(isReg){
           if(!fullName)throw new Error('Vui lòng nhập họ và tên.');
           if(password.length<6)throw new Error('Mật khẩu cần tối thiểu 6 ký tự.');
@@ -463,6 +483,7 @@ function bindAuthGate(){
             if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
             if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
             if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
+            if(typeof syncUserEvents==='function'){await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);connectStudySyncStreams()}
             render();
           }else if(msgEl){
             msgEl.textContent='Đã tạo tài khoản! Hãy kiểm tra email để xác nhận rồi chuyển sang tab Đăng nhập.';
@@ -478,6 +499,7 @@ function bindAuthGate(){
           if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
           if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
           if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
+          if(typeof syncUserEvents==='function'){await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);connectStudySyncStreams()}
           render();
         }
       }catch(err){
@@ -602,7 +624,7 @@ async function initAuth(){
   try{
     const sessRes=await Promise.race([
       client.auth.getSession(),
-      new Promise(ok=>setTimeout(()=>ok({data:{session:null},timedOut:true}),4500))
+      new Promise(ok=>setTimeout(()=>ok({data:{session:null},timedOut:true}),8000))
     ]);
     authGateChecked=true;
     setUserFromSession(sessRes?.data?.session||null);
@@ -621,6 +643,7 @@ async function initAuth(){
           if(typeof syncSharedQuizzes==='function'){syncSharedQuizzes(true);connectQuizStream()}
           if(typeof syncSharedNotes==='function'){syncSharedNotes(true);connectNotesStream()}
           if(typeof syncQuestionsInitial==='function'){syncQuestionsInitial();connectQuestionsStream()}
+          if(typeof syncUserEvents==='function'){syncUserEvents(true);syncUserStudyState(true);connectStudySyncStreams()}
           render();
         }else{sharedFiles=[];sharedOnline=false;render()}
       }
