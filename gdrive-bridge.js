@@ -135,20 +135,27 @@ async function callGDriveBridge(payload, customCfg = null) {
   return data;
 }
 
+const gdriveSubFolderCache = new Map();
+
 async function uploadFileToGDrive(file, finalName, subFolderName = '') {
   if (file.size > GDRIVE_MAX_DIRECT_BYTES) {
     throw new Error('Tệp lớn hơn 35 MB. Hãy tải tệp lên Google Drive rồi dùng nút "🔗 + Thêm link Google Drive" ngay trong cửa sổ này.');
   }
   const base64 = await fileToBase64Raw(file);
+  const subKey = String(subFolderName || '').trim();
+  const cachedFolderId = subKey ? (gdriveSubFolderCache.get(subKey) || '') : '';
   const res = await callGDriveBridge({
     action: 'upload',
     fileName: finalName || file.name.normalize('NFC'),
     mimeType: file.type || 'application/octet-stream',
-    subFolder: subFolderName || '',
+    subFolder: subKey,
+    ...(cachedFolderId ? { subFolderId: cachedFolderId } : {}),
     base64
   });
+  if (subKey && res.folderId) gdriveSubFolderCache.set(subKey, res.folderId);
   return {
     fileId: res.fileId,
+    folderId: res.folderId || cachedFolderId,
     storagePath: 'gdrive:' + res.fileId,
     publicUrl: res.viewUrl || ('https://drive.google.com/file/d/' + res.fileId + '/view'),
     size: res.size || file.size

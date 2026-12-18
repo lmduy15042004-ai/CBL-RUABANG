@@ -1,21 +1,14 @@
 /**
- * google-drive-bridge.gs — Cầu nối Google Drive cho web Cỏ Ba Lá (BSNT 2026)
+ * google-drive-bridge.gs — Cầu nối Google Drive cho web Cỏ Ba Lá (BSNT 2026) — v1.8.0
  *
- * CÁCH CÀI ĐẶT (chỉ làm 1 lần trên tài khoản Google Drive của nhóm):
- * 1. Vào https://script.google.com -> bấm "Dự án mới" (New project).
- * 2. Xóa code mẫu, dán toàn bộ file này vào và nhấn Ctrl+S để lưu.
- * 3. (Tùy chọn) Dán ID thư mục Drive chung vào DEFAULT_FOLDER_ID bên dưới.
- * 4. Bấm "Triển khai" (Deploy) -> "Tùy chọn triển khai mới" (New deployment):
- *    - Loại: "Ứng dụng web" (Web app)
- *    - Thực thi dưới dạng (Execute as): "Tôi" (Me)
- *    - Người có quyền truy cập (Who has access): "Bất kỳ ai" (Anyone)
- * 5. Bấm Triển khai -> Cấp quyền truy cập Drive -> Copy "URL ứng dụng web" (.../exec)
- *    rồi dán vào mục Cài đặt -> Cấu hình Google Drive trên web Cỏ Ba Lá
- *    (hoặc lưu vào file supabase-config.js để cả nhóm dùng chung tự động).
+ * Cải tiến tốc độ v1.8.0:
+ * - Cache folderId theo CacheService (6 giờ) -> bỏ getFoldersByName() lặp lại mỗi file.
+ * - Share ANYONE_WITH_LINK 1 lần trên thư mục -> file con tự kế thừa, giảm 1–2 lời gọi Drive API mỗi file.
+ * - Nhận subFolderId từ client và trả về folderId để trình duyệt cache theo phiên.
  */
 
-const DEFAULT_FOLDER_ID = ''; // Tùy chọn: ID thư mục Google Drive mặc định của nhóm
-const BRIDGE_SECRET = '';     // Tùy chọn: mật khẩu chung nếu muốn giới hạn người upload
+const DEFAULT_FOLDER_ID = '';
+const BRIDGE_SECRET = '';
 
 function jsonOut(obj) {
   return ContentService
@@ -23,26 +16,63 @@ function jsonOut(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function getTargetFolder(folderId, subFolderName) {
-  let root;
+function ensureFolderSharedOnce(folder, cache, cacheKey) {
+  const shareKey = 'shr_' + cacheKey;
+  if (cache && cache.get(shareKey) === '1') return true;
+  try {
+    folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    if (cache) cache.put(shareKey, '1', 21600);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function getTargetFolder(folderId, subFolderName, subFolderId) {
+  const directSubId = String(subFolderId || '').trim();
+  if (directSubId) {
+    try {
+      return { folder: DriveApp.getFolderById(directSubId), shared: true };
+    } catch (e) {}
+  }
+  const cache = CacheService.getScriptCache();
   const fid = String(folderId || DEFAULT_FOLDER_ID || '').trim();
+  const sub = String(subFolderName || '').trim().replace(/[\\/:*?"<>|]/g, '-');
+  const fullKey = 'fld_' + (fid || 'default') + '|' + sub;
+  const cachedId = cache ? cache.get(fullKey) : null;
+  if (cachedId) {
+    try {
+      const f = DriveApp.getFolderById(cachedId);
+      const shared = cache.get('shr_' + cachedId) === '1';
+      return { folder: f, shared: shared };
+    } catch (e) {}
+  }
+
+  let root;
   if (fid) {
     root = DriveApp.getFolderById(fid);
   } else {
     const it = DriveApp.getFoldersByName('CoBaLa-TaiLieu');
     root = it.hasNext() ? it.next() : DriveApp.createFolder('CoBaLa-TaiLieu');
   }
-  const sub = String(subFolderName || '').trim().replace(/[\\/:*?"<>|]/g, '-');
-  if (!sub) return root;
-  const subIt = root.getFoldersByName(sub);
-  return subIt.hasNext() ? subIt.next() : root.createFolder(sub);
+  const target = sub
+    ? (() => {
+        const subIt = root.getFoldersByName(sub);
+        return subIt.hasNext() ? subIt.next() : root.createFolder(sub);
+      })()
+    : root;
+
+  const tid = target.getId();
+  const shared = ensureFolderSharedOnce(target, cache, tid);
+  if (cache) cache.put(fullKey, tid, 21600);
+  return { folder: target, shared: shared };
 }
 
 function doGet() {
   return jsonOut({
     ok: true,
     service: 'Co Ba La Google Drive Bridge',
-    version: '1.7.0'
+    version: '1.8.0'
   });
 }
 
@@ -58,11 +88,11 @@ function doPost(e) {
     const action = String(data.action || 'upload');
 
     if (action === 'ping') {
-      const folder = getTargetFolder(data.folderId, '');
+      const target = getTargetFolder(data.folderId, '', '');
       return jsonOut({
         ok: true,
-        folderId: folder.getId(),
-        folderName: folder.getName()
+        folderId: target.folder.getId(),
+        folderName: target.folder.getName()
       });
     }
 
@@ -85,19 +115,21 @@ function doPost(e) {
 
       const bytes = Utilities.base64Decode(b64);
       const blob = Utilities.newBlob(bytes, mimeType, fileName);
-      const folder = getTargetFolder(data.folderId, data.subFolder || '');
+      const target = getTargetFolder(data.folderId, data.subFolder || '', data.subFolderId || '');
+      const folder = target.folder;
       const file = folder.createFile(blob);
 
-      try {
-        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-      } catch (shareErr) {
-        // Một số tài khoản Workspace tổ chức khóa ANYONE_WITH_LINK; vẫn giữ file bình thường
+      if (!target.shared || data.shareFile) {
+        try {
+          file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (shareErr) {}
       }
 
       const id = file.getId();
       return jsonOut({
         ok: true,
         fileId: id,
+        folderId: folder.getId(),
         name: file.getName(),
         size: file.getSize(),
         viewUrl: 'https://drive.google.com/file/d/' + id + '/view',

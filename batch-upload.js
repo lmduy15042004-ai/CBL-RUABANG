@@ -276,7 +276,7 @@ function openBatchUploadModal(preset = {}) {
     return added;
   }
 
-  function renderQueue() {
+  function updateSummaryBar() {
     summaryBar.hidden = queue.length === 0;
     const matchedCount = queue.filter(it => it.nid).length;
     const updateCount = queue.filter(it => it.mode === 'update').length;
@@ -284,21 +284,17 @@ function openBatchUploadModal(preset = {}) {
     statusText.textContent = matchedCount + '/' + queue.length + ' tệp đã gắn bài' + (updateCount ? ' · ' + updateCount + ' bản Update' : '');
     startBtn.textContent = '⬆ Tải lên tất cả (' + queue.length + ' tệp)';
     startBtn.disabled = uploading || queue.length === 0;
+  }
 
-    if (!queue.length) {
-      queueList.innerHTML = '<p class="empty" style="text-align:center">Chưa có tệp nào. Chọn nhiều tệp hoặc cả thư mục ở khung trên để bắt đầu phân loại nhanh.</p>';
-      return;
-    }
-
-    const existingFiles = getExistingLibraryFiles();
-
-    queueList.innerHTML = queue.map((it, idx) => {
-      const topicsForSub = S.topics.filter(t => t.sid === it.sid);
-      const notesForFilter = S.notes.filter(n => n.sid === it.sid && (!it.tid || (n.tid || '') === it.tid));
+  function buildCardHtml(it, idx, existingFiles, quickTags) {
+    const topicsForSub = S.topics.filter(t => t.sid === it.sid);
+    const notesForFilter = S.notes.filter(n => n.sid === it.sid && (!it.tid || (n.tid || '') === it.tid));
+    let replaceOpts = [];
+    if (it.mode === 'update') {
       const sameSubFiles = existingFiles.filter(f => f.sid === it.sid);
       const otherSubFiles = existingFiles.filter(f => f.sid !== it.sid);
       const orderedExisting = [...sameSubFiles, ...otherSubFiles];
-      const replaceOpts = [
+      replaceOpts = [
         ['', '— Chọn tài liệu cũ cần thay thế —'],
         ...orderedExisting.map(f => {
           const code = extractCode(f);
@@ -307,81 +303,104 @@ function openBatchUploadModal(preset = {}) {
           return [f.id, label];
         })
       ];
+    }
 
-      const statusBadge = it.mode === 'update'
-        ? (it.replaceId ? '<span class="q-badge q-disputed">↻ Thay thế bản cũ</span>' : '<span class="q-badge q-unsure">⚠ Chọn tệp cũ để Update</span>')
-        : (it.nid ? '<span class="q-badge q-sure">✓ Đã gắn bài</span>' : '<span class="q-badge q-unsure">Chưa gắn bài cụ thể</span>');
+    const statusBadge = it.mode === 'update'
+      ? (it.replaceId ? '<span class="q-badge q-disputed">↻ Thay thế bản cũ</span>' : '<span class="q-badge q-unsure">⚠ Chọn tệp cũ để Update</span>')
+      : (it.nid ? '<span class="q-badge q-sure">✓ Đã gắn bài</span>' : '<span class="q-badge q-unsure">Chưa gắn bài cụ thể</span>');
 
-      const replacedFile = it.replaceId ? existingFiles.find(f => f.id === it.replaceId) : null;
-      const finalNamePreview = computeFinalFileName(it);
-      const pathPreview = computePathPreview(it);
+    const replacedFile = it.mode === 'update' && it.replaceId ? existingFiles.find(f => f.id === it.replaceId) : null;
+    const finalNamePreview = computeFinalFileName(it);
+    const pathPreview = computePathPreview(it);
 
-      return '<article class="batch-card" data-bidx="' + idx + '">' +
-        '<div class="spread row batch-card-head">' +
-          '<div class="row">' +
-            '<span class="batch-ext">' + esc(it.driveUrl ? 'DRIVE' : it.ext.toUpperCase()) + '</span>' +
-            '<div><b>' + esc(it.driveUrl ? it.title : it.file.name.normalize('NFC')) + '</b><small class="muted" style="display:block">' + (it.driveUrl ? ('🔗 Link Google Drive · ' + esc(it.driveUrl.slice(0, 56)) + (it.driveUrl.length > 56 ? '…' : '')) : (formatFileSize(it.file.size) + (gdriveReady ? ' · ☁ Đẩy sang Google Drive' : ''))) + '</small></div>' +
-          '</div>' +
-          '<div class="row">' +
-            statusBadge +
-            '<button type="button" class="link" data-bact="remove" data-bidx="' + idx + '" title="Xóa khỏi hàng chờ">✕</button>' +
-          '</div>' +
+    return '<article class="batch-card" data-bidx="' + idx + '">' +
+      '<div class="spread row batch-card-head">' +
+        '<div class="row">' +
+          '<span class="batch-ext">' + esc(it.driveUrl ? 'DRIVE' : it.ext.toUpperCase()) + '</span>' +
+          '<div><b>' + esc(it.driveUrl ? it.title : it.file.name.normalize('NFC')) + '</b><small class="muted" style="display:block">' + (it.driveUrl ? ('🔗 Link Google Drive · ' + esc(it.driveUrl.slice(0, 56)) + (it.driveUrl.length > 56 ? '…' : '')) : (formatFileSize(it.file.size) + (gdriveReady ? ' · ☁ Đẩy sang Google Drive' : ''))) + '</small></div>' +
         '</div>' +
-        '<div class="batch-grid">' +
-          '<label>Tên hiển thị của tài liệu<input type="text" data-bfield="title" data-bidx="' + idx + '" value="' + esc(it.title) + '"></label>' +
-          '<label>Phân loại nguồn<select data-bfield="category" data-bidx="' + idx + '">' + opts(catOpts, it.category) + '</select></label>' +
-          '<label>Môn học<select data-bfield="sid" data-bidx="' + idx + '">' + opts(pairs(S.subjects), it.sid) + '</select></label>' +
-          '<label>Chủ đề / Chương<select data-bfield="tid" data-bidx="' + idx + '">' + opts([['', 'Tất cả chủ đề'], ...pairs(topicsForSub)], it.tid) + '</select></label>' +
-          '<label class="batch-span2">Gắn vào bài học / bài soạn<select data-bfield="nid" data-bidx="' + idx + '">' + opts([['', '— Chưa gắn bài cụ thể —'], ...pairs(notesForFilter)], it.nid) + '</select></label>' +
-          '<label>Mã tài liệu (#Mã)<div class="code-input-row"><input type="text" data-bfield="docCode" data-bidx="' + idx + '" value="' + esc(it.docCode) + '" placeholder="SAN-75-BM"><button type="button" class="chip" data-bact="regenCode" data-bidx="' + idx + '" title="Tự sinh mã">⚡</button></div></label>' +
-          '<label>Từ khóa / Tags bổ sung<input type="text" data-bfield="tags" data-bidx="' + idx + '" value="' + esc(it.tags) + '" placeholder="vd: TBL 2026-2027, ĐHYD"></label>' +
-          (it.ext === 'docx' && !it.driveUrl
-            ? '<label class="batch-span2">✨ MarkItDown (.md) — tự động chuyển tệp Word sau khi tải lên<select data-bfield="mdConvert" data-bidx="' + idx + '">' +
-                opts([
-                  ['note', '→ Chuyển thành Bài soạn (giữ nguyên định dạng Word)'],
-                  ['quiz', '→ Chuyển thành Đề ôn tập (giao diện đánh đề trên web)'],
-                  ['none', 'Chỉ lưu tệp Word trong Thư viện']
-                ], it.mdConvert || 'note') +
-              '</select></label>'
-            : '') +
+        '<div class="row">' +
+          statusBadge +
+          '<button type="button" class="link" data-bact="remove" data-bidx="' + idx + '" title="Xóa khỏi hàng chờ">✕</button>' +
         '</div>' +
-        '<div class="batch-qtags">' +
-          '<span class="muted" style="font-size:12px">Tag nhanh:</span>' +
-          (typeof getQuickDocTags === 'function' ? getQuickDocTags().slice(0, 10) : []).map(t =>
-            '<button type="button" class="chip qtag-chip ' + (typeof hasTagInList === 'function' && hasTagInList(it.tags, t) ? 'on' : '') + '" data-bact="toggleQTag" data-bidx="' + idx + '" data-qtag="' + esc(t) + '">' + esc(t) + '</button>'
-          ).join('') +
+      '</div>' +
+      '<div class="batch-grid">' +
+        '<label>Tên hiển thị của tài liệu<input type="text" data-bfield="title" data-bidx="' + idx + '" value="' + esc(it.title) + '"></label>' +
+        '<label>Phân loại nguồn<select data-bfield="category" data-bidx="' + idx + '">' + opts(catOpts, it.category) + '</select></label>' +
+        '<label>Môn học<select data-bfield="sid" data-bidx="' + idx + '">' + opts(pairs(S.subjects), it.sid) + '</select></label>' +
+        '<label>Chủ đề / Chương<select data-bfield="tid" data-bidx="' + idx + '">' + opts([['', 'Tất cả chủ đề'], ...pairs(topicsForSub)], it.tid) + '</select></label>' +
+        '<label class="batch-span2">Gắn vào bài học / bài soạn<select data-bfield="nid" data-bidx="' + idx + '">' + opts([['', '— Chưa gắn bài cụ thể —'], ...pairs(notesForFilter)], it.nid) + '</select></label>' +
+        '<label>Mã tài liệu (#Mã)<div class="code-input-row"><input type="text" data-bfield="docCode" data-bidx="' + idx + '" value="' + esc(it.docCode) + '" placeholder="SAN-75-BM"><button type="button" class="chip" data-bact="regenCode" data-bidx="' + idx + '" title="Tự sinh mã">⚡</button></div></label>' +
+        '<label>Từ khóa / Tags bổ sung<input type="text" data-bfield="tags" data-bidx="' + idx + '" value="' + esc(it.tags) + '" placeholder="vd: TBL 2026-2027, ĐHYD"></label>' +
+        (it.ext === 'docx' && !it.driveUrl
+          ? '<label class="batch-span2">✨ MarkItDown (.md) — tự động chuyển tệp Word sau khi tải lên<select data-bfield="mdConvert" data-bidx="' + idx + '">' +
+              opts([
+                ['note', '→ Chuyển thành Bài soạn (giữ nguyên định dạng Word)'],
+                ['quiz', '→ Chuyển thành Đề ôn tập (giao diện đánh đề trên web)'],
+                ['none', 'Chỉ lưu tệp Word trong Thư viện']
+              ], it.mdConvert || 'note') +
+            '</select></label>'
+          : '') +
+      '</div>' +
+      '<div class="batch-qtags">' +
+        '<span class="muted" style="font-size:12px">Tag nhanh:</span>' +
+        quickTags.map(t =>
+          '<button type="button" class="chip qtag-chip ' + (typeof hasTagInList === 'function' && hasTagInList(it.tags, t) ? 'on' : '') + '" data-bact="toggleQTag" data-bidx="' + idx + '" data-qtag="' + esc(t) + '">' + esc(t) + '</button>'
+        ).join('') +
+      '</div>' +
+      '<div class="batch-mode-box">' +
+        '<div class="batch-mode-grid">' +
+          '<label>Lần đầu / Update' +
+            '<select data-bfield="mode" data-bidx="' + idx + '">' +
+              opts([['new', 'Lần đầu (Tải lên tài liệu mới)'], ['update', 'Update (Thay thế bản cũ đã có)']], it.mode) +
+            '</select>' +
+          '</label>' +
+          (it.mode === 'update'
+            ? '<label>Chọn tài liệu cũ cần thay thế' +
+                '<select data-bfield="replaceId" data-bidx="' + idx + '">' + opts(replaceOpts, it.replaceId) + '</select>' +
+              '</label>'
+            : '<div class="batch-mode-hint muted">Lần đầu: tạo tài liệu mới trong Thư viện. Chọn <b>Update</b> khi có bản mới (vd: TBL 2027-2028) để ghi đè trực tiếp bản cũ mà không cần xóa thủ công.</div>') +
         '</div>' +
-        '<div class="batch-mode-box">' +
-          '<div class="batch-mode-grid">' +
-            '<label>Lần đầu / Update' +
-              '<select data-bfield="mode" data-bidx="' + idx + '">' +
-                opts([['new', 'Lần đầu (Tải lên tài liệu mới)'], ['update', 'Update (Thay thế bản cũ đã có)']], it.mode) +
-              '</select>' +
-            '</label>' +
-            (it.mode === 'update'
-              ? '<label>Chọn tài liệu cũ cần thay thế' +
-                  '<select data-bfield="replaceId" data-bidx="' + idx + '">' + opts(replaceOpts, it.replaceId) + '</select>' +
-                '</label>'
-              : '<div class="batch-mode-hint muted">Lần đầu: tạo tài liệu mới trong Thư viện. Chọn <b>Update</b> khi có bản mới (vd: TBL 2027-2028) để ghi đè trực tiếp bản cũ mà không cần xóa thủ công.</div>') +
-          '</div>' +
-          (it.mode === 'update' && replacedFile
-            ? '<div class="batch-replace-note">↻ Khi tải lên, tệp mới này sẽ thay thế trực tiếp <b>' + esc(replacedFile.name) + '</b> (cập nhật ngày ' + esc(replacedFile.updated || '—') + ').</div>'
-            : '') +
+        (it.mode === 'update' && replacedFile
+          ? '<div class="batch-replace-note">↻ Khi tải lên, tệp mới này sẽ thay thế trực tiếp <b>' + esc(replacedFile.name) + '</b> (cập nhật ngày ' + esc(replacedFile.updated || '—') + ').</div>'
+          : '') +
+      '</div>' +
+      '<div class="batch-preview-box">' +
+        '<div class="spread row" style="margin-bottom:6px">' +
+          '<span class="batch-preview-label">📄 TÊN TỆP SẼ LƯU</span>' +
+          '<button type="button" class="chip" data-bact="focusTitle" data-bidx="' + idx + '">✏️ Sửa tên</button>' +
         '</div>' +
-        '<div class="batch-preview-box">' +
-          '<div class="spread row" style="margin-bottom:6px">' +
-            '<span class="batch-preview-label">📄 TÊN TỆP SẼ LƯU</span>' +
-            '<button type="button" class="chip" data-bact="focusTitle" data-bidx="' + idx + '">✏️ Sửa tên</button>' +
-          '</div>' +
-          '<div class="batch-preview-name" data-bpreview-name="' + idx + '">' + esc(finalNamePreview) + '</div>' +
-          '<div class="batch-preview-path" data-bpreview-path="' + idx + '">📁 ' + esc(pathPreview) + '</div>' +
-        '</div>' +
-        '<div class="spread row batch-card-foot">' +
-          '<button type="button" class="chip" data-bact="applyAll" data-bidx="' + idx + '" title="Sao chép Môn học, Chủ đề, Phân loại, Lần đầu/Update và Tags sang tất cả các tệp khác">📋 Dùng thuộc tính này cho các tệp khác</button>' +
-          '<small class="muted">Ngày upload được ghi tự động (' + esc(today()) + ')</small>' +
-        '</div>' +
-      '</article>';
-    }).join('');
+        '<div class="batch-preview-name" data-bpreview-name="' + idx + '">' + esc(finalNamePreview) + '</div>' +
+        '<div class="batch-preview-path" data-bpreview-path="' + idx + '">📁 ' + esc(pathPreview) + '</div>' +
+      '</div>' +
+      '<div class="spread row batch-card-foot">' +
+        '<button type="button" class="chip" data-bact="applyAll" data-bidx="' + idx + '" title="Sao chép Môn học, Chủ đề, Phân loại, Lần đầu/Update và Tags sang tất cả các tệp khác">📋 Dùng thuộc tính này cho các tệp khác</button>' +
+        '<small class="muted">Ngày upload được ghi tự động (' + esc(today()) + ')</small>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function renderCard(idx) {
+    const it = queue[idx];
+    const oldEl = queueList.querySelector('article.batch-card[data-bidx="' + idx + '"]');
+    if (!it || !oldEl) return renderQueue();
+    const existingFiles = it.mode === 'update' ? getExistingLibraryFiles() : [];
+    const quickTags = typeof getQuickDocTags === 'function' ? getQuickDocTags().slice(0, 10) : [];
+    const tmp = document.createElement('div');
+    tmp.innerHTML = buildCardHtml(it, idx, existingFiles, quickTags);
+    if (tmp.firstElementChild) oldEl.replaceWith(tmp.firstElementChild);
+    updateSummaryBar();
+  }
+
+  function renderQueue() {
+    updateSummaryBar();
+    if (!queue.length) {
+      queueList.innerHTML = '<p class="empty" style="text-align:center">Chưa có tệp nào. Chọn nhiều tệp hoặc cả thư mục ở khung trên để bắt đầu phân loại nhanh.</p>';
+      return;
+    }
+    const existingFiles = queue.some(it => it.mode === 'update') ? getExistingLibraryFiles() : [];
+    const quickTags = typeof getQuickDocTags === 'function' ? getQuickDocTags().slice(0, 10) : [];
+    queueList.innerHTML = queue.map((it, idx) => buildCardHtml(it, idx, existingFiles, quickTags)).join('');
   }
 
   // Event delegation for per-card edits
@@ -398,22 +417,22 @@ function openBatchUploadModal(preset = {}) {
       it.tid = '';
       it.nid = '';
       if (!it.manualCode) it.docCode = suggestDocCode(it.sid, it.nid, it.category);
-      renderQueue();
+      renderCard(idx);
     } else if (field === 'tid') {
       if (it.nid) {
         const linked = note(it.nid);
         if (!linked || (it.tid && linked.tid !== it.tid)) it.nid = '';
       }
       if (!it.manualCode) it.docCode = suggestDocCode(it.sid, it.nid, it.category);
-      renderQueue();
+      renderCard(idx);
     } else if (field === 'nid') {
       const linked = note(it.nid);
       if (linked && linked.tid) it.tid = linked.tid;
       if (!it.manualCode) it.docCode = suggestDocCode(it.sid, it.nid, it.category);
-      renderQueue();
+      renderCard(idx);
     } else if (field === 'category') {
       if (!it.manualCode) it.docCode = suggestDocCode(it.sid, it.nid, it.category);
-      renderQueue();
+      renderCard(idx);
     } else if (field === 'mode') {
       if (it.mode === 'update') {
         if (!it.replaceId) {
@@ -426,10 +445,10 @@ function openBatchUploadModal(preset = {}) {
       } else {
         it.replaceId = '';
       }
-      renderQueue();
+      renderCard(idx);
     } else if (field === 'replaceId') {
       if (it.replaceId) syncFromReplacedFile(it, it.replaceId);
-      renderQueue();
+      renderCard(idx);
     }
   });
 
@@ -464,7 +483,7 @@ function openBatchUploadModal(preset = {}) {
     } else if (act === 'regenCode') {
       it.manualCode = false;
       it.docCode = suggestDocCode(it.sid, it.nid, it.category);
-      renderQueue();
+      renderCard(idx);
     } else if (act === 'focusTitle') {
       const inp = queueList.querySelector('input[data-bfield="title"][data-bidx="' + idx + '"]');
       if (inp) {
@@ -475,7 +494,7 @@ function openBatchUploadModal(preset = {}) {
       const tag = b.dataset.qtag || '';
       if (tag && typeof toggleTagInList === 'function') {
         it.tags = toggleTagInList(it.tags, tag);
-        renderQueue();
+        renderCard(idx);
       }
     } else if (act === 'applyAll') {
       if (queue.length < 2) {
@@ -601,6 +620,9 @@ function openBatchUploadModal(preset = {}) {
 
     const who = getMemberName();
     const cfg = getSbConfig();
+    const useGDrive = typeof isGDriveConfigured === 'function' && isGDriveConfigured();
+    const total = queue.length;
+    const CONCURRENCY = Math.min(useGDrive ? 3 : 4, total);
     let okNew = 0;
     let okUpd = 0;
     let okMdNotes = 0;
@@ -608,8 +630,16 @@ function openBatchUploadModal(preset = {}) {
     let lastCreatedQuizId = '';
     let lastCreatedNoteId = '';
     let failList = [];
+    const mdTasks = [];
+    let nextIdx = 0;
+    let doneCount = 0;
 
-    for (let i = 0; i < queue.length; i++) {
+    function updateProgress(label, activeName) {
+      const pct = Math.min(100, Math.round((doneCount * 100) / Math.max(1, total)));
+      progressBox.innerHTML = '<b>' + label + ' (' + doneCount + '/' + total + ' · ' + CONCURRENCY + ' luồng song song):</b> ' + esc(activeName) + progress(pct);
+    }
+
+    async function processUploadItem(i) {
       const it = queue[i];
       const finalName = computeFinalFileName(it);
       const cleanCode = String(it.docCode || '').trim().replace(/^#+/, '').toUpperCase();
@@ -617,11 +647,9 @@ function openBatchUploadModal(preset = {}) {
       const mergedTags = cleanCode ? (rawTags ? (rawTags + ' [#' + cleanCode + ']') : '[#' + cleanCode + ']') : rawTags;
       const finalKind = it.category || BATCH_KIND_BY_EXT[it.ext] || 'Tài liệu tham khảo';
       const isUpdate = it.mode === 'update' && Boolean(it.replaceId);
-
-      const useGDrive = typeof isGDriveConfigured === 'function' && isGDriveConfigured();
       const subName = S.subjects.find(s => s.id === it.sid)?.name || '';
-      const uploadTargetLabel = it.driveUrl ? 'Đang lưu link Drive ' : (useGDrive ? 'Đang đẩy lên Google Drive ' : (isUpdate ? 'Đang cập nhật ' : 'Đang tải lên '));
-      progressBox.innerHTML = '<b>' + uploadTargetLabel + (i + 1) + '/' + queue.length + ':</b> ' + esc(finalName) + progress(Math.round((i + 1) * 100 / queue.length));
+      const uploadTargetLabel = it.driveUrl ? 'Đang lưu link Drive' : (useGDrive ? 'Đang đẩy lên Google Drive' : (isUpdate ? 'Đang cập nhật' : 'Đang tải lên'));
+      updateProgress(uploadTargetLabel, finalName);
 
       async function resolveStoragePayload(prefix) {
         if (it.driveUrl) {
@@ -676,12 +704,11 @@ function openBatchUploadModal(preset = {}) {
             }
             if (dbErr) throw dbErr;
 
-            // Xóa tệp cũ trên Drive hoặc Storage (nếu cùng chủ sở hữu), bỏ qua lỗi nếu khác chủ sở hữu
             if (oldShared.storagePath && oldShared.storagePath !== uploaded.storagePath) {
               if (oldShared.storagePath.startsWith('gdrive:')) {
-                if (typeof deleteGDriveFile === 'function') await deleteGDriveFile(oldShared.storagePath);
+                if (typeof deleteGDriveFile === 'function') deleteGDriveFile(oldShared.storagePath).catch(() => {});
               } else {
-                try { await client.storage.from(cfg.bucket).remove([oldShared.storagePath]); } catch {}
+                client.storage.from(cfg.bucket).remove([oldShared.storagePath]).catch(() => {});
               }
             }
 
@@ -782,73 +809,90 @@ function openBatchUploadModal(preset = {}) {
           okNew++;
         }
 
-        // Auto MarkItDown conversion for uploaded Word (.docx) files
         if (it.ext === 'docx' && it.file && !it.driveUrl && (it.mdConvert === 'note' || it.mdConvert === 'quiz')) {
-          try {
-            if (it.mdConvert === 'quiz' && typeof autoConvertDocxToQuiz === 'function') {
-              progressBox.innerHTML = '<b>✨ MarkItDown đang chuyển thành đề ôn tập:</b> ' + esc(finalName);
-              const qz = await autoConvertDocxToQuiz(it.file, {
-                sid: it.sid,
-                tid: it.tid || '',
-                nid: it.nid || '',
-                title: it.title || finalName.replace(/\.docx$/i, ''),
-                tags: rawTags
-              });
-              if (qz) {
-                okMdQuizzes++;
-                lastCreatedQuizId = qz.id;
-              }
-            } else if (typeof window !== 'undefined' && window.MarkItDownDocx) {
-              progressBox.innerHTML = '<b>✨ MarkItDown đang chuyển thành bài soạn (.md):</b> ' + esc(finalName);
-              const ab = await it.file.arrayBuffer();
-              const mdRes = await window.MarkItDownDocx.convertDocxToBlocks(ab, {
-                uploadImage: typeof uploadNoteImageFile === 'function' ? uploadNoteImageFile : null
-              });
-              const bodyHtml = typeof blocksToHtml === 'function' ? blocksToHtml(mdRes.blocks) : '';
-              const cleanTitle = (it.title || finalName.replace(/\.docx$/i, '')).normalize('NFC');
-              const linkedNote = it.nid ? note(it.nid) : null;
-              let targetNote = null;
-              if (linkedNote && !linkedNote.body) {
-                linkedNote.blocks = mdRes.blocks;
-                linkedNote.body = bodyHtml;
-                if (mdRes.markdown) linkedNote.markdown = mdRes.markdown;
-                linkedNote.updated = today();
-                linkedNote.updatedBy = who;
-                linkedNote.updatedAtMs = Date.now();
-                targetNote = linkedNote;
-              } else {
-                targetNote = {
-                  id: uid(),
-                  sid: it.sid || S.subjects[0]?.id || '',
-                  tid: it.tid || '',
-                  nids: it.nid ? [it.nid] : [],
-                  name: cleanTitle,
-                  tags: [rawTags, 'MarkItDown .md'].filter(Boolean).join(', '),
-                  body: bodyHtml,
-                  blocks: mdRes.blocks,
-                  ...(mdRes.markdown ? { markdown: mdRes.markdown } : {}),
-                  created: today(),
-                  updated: today(),
-                  updatedBy: who,
-                  updatedAtMs: Date.now(),
-                  step: 0,
-                  mastery: 0,
-                  due: ''
-                };
-                S.notes.push(targetNote);
-              }
-              if (client && currentUser && typeof pushNoteToCloud === 'function') {
-                await pushNoteToCloud(targetNote, true);
-              }
-              okMdNotes++;
-              lastCreatedNoteId = targetNote.id;
-            }
-          } catch (mdErr) {
-            console.warn('MarkItDown auto-convert skipped:', mdErr);
-          }
+          mdTasks.push({ it, finalName, rawTags });
         }
       } catch (err) {
         failList.push(finalName + ' (' + (err?.message || 'lỗi') + ')');
+      } finally {
+        doneCount++;
+        updateProgress(uploadTargetLabel, finalName);
+      }
+    }
+
+    const workers = Array.from({ length: CONCURRENCY }, async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= total) break;
+        await processUploadItem(idx);
+      }
+    });
+    await Promise.all(workers);
+
+    // Defer MarkItDown conversions until all Drive/Supabase uploads finish
+    for (let m = 0; m < mdTasks.length; m++) {
+      const { it, finalName, rawTags } = mdTasks[m];
+      try {
+        if (it.mdConvert === 'quiz' && typeof autoConvertDocxToQuiz === 'function') {
+          progressBox.innerHTML = '<b>✨ MarkItDown đang chuyển thành đề ôn tập (' + (m + 1) + '/' + mdTasks.length + '):</b> ' + esc(finalName);
+          const qz = await autoConvertDocxToQuiz(it.file, {
+            sid: it.sid,
+            tid: it.tid || '',
+            nid: it.nid || '',
+            title: it.title || finalName.replace(/\.docx$/i, ''),
+            tags: rawTags
+          });
+          if (qz) {
+            okMdQuizzes++;
+            lastCreatedQuizId = qz.id;
+          }
+        } else if (typeof window !== 'undefined' && window.MarkItDownDocx) {
+          progressBox.innerHTML = '<b>✨ MarkItDown đang chuyển thành bài soạn (' + (m + 1) + '/' + mdTasks.length + '):</b> ' + esc(finalName);
+          const ab = await it.file.arrayBuffer();
+          const mdRes = await window.MarkItDownDocx.convertDocxToBlocks(ab, {
+            uploadImage: typeof uploadNoteImageFile === 'function' ? uploadNoteImageFile : null
+          });
+          const bodyHtml = typeof blocksToHtml === 'function' ? blocksToHtml(mdRes.blocks) : '';
+          const cleanTitle = (it.title || finalName.replace(/\.docx$/i, '')).normalize('NFC');
+          const linkedNote = it.nid ? note(it.nid) : null;
+          let targetNote = null;
+          if (linkedNote && !linkedNote.body) {
+            linkedNote.blocks = mdRes.blocks;
+            linkedNote.body = bodyHtml;
+            if (mdRes.markdown) linkedNote.markdown = mdRes.markdown;
+            linkedNote.updated = today();
+            linkedNote.updatedBy = who;
+            linkedNote.updatedAtMs = Date.now();
+            targetNote = linkedNote;
+          } else {
+            targetNote = {
+              id: uid(),
+              sid: it.sid || S.subjects[0]?.id || '',
+              tid: it.tid || '',
+              nids: it.nid ? [it.nid] : [],
+              name: cleanTitle,
+              tags: [rawTags, 'MarkItDown .md'].filter(Boolean).join(', '),
+              body: bodyHtml,
+              blocks: mdRes.blocks,
+              ...(mdRes.markdown ? { markdown: mdRes.markdown } : {}),
+              created: today(),
+              updated: today(),
+              updatedBy: who,
+              updatedAtMs: Date.now(),
+              step: 0,
+              mastery: 0,
+              due: ''
+            };
+            S.notes.push(targetNote);
+          }
+          if (client && currentUser && typeof pushNoteToCloud === 'function') {
+            await pushNoteToCloud(targetNote, true);
+          }
+          okMdNotes++;
+          lastCreatedNoteId = targetNote.id;
+        }
+      } catch (mdErr) {
+        console.warn('MarkItDown auto-convert skipped:', mdErr);
       }
     }
 
