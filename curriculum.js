@@ -51,13 +51,19 @@ function ensureAllSyllabusLessons(state) {
       changed = true;
     }
     const groups = new Map();
+    const validGroupIds = new Set();
     for (const [i, lesson] of book.lessons.entries()) {
       if (!groups.has(lesson.group)) {
         const gid = sid + '-group-' + groups.size;
         groups.set(lesson.group, gid);
-        if (!state.topics.some(t => t.id === gid)) {
+        validGroupIds.add(gid);
+        const existingTopic = state.topics.find(t => t.id === gid);
+        if (!existingTopic) {
           state.topics.push({ id: gid, sid, name: lesson.group });
           changed = true;
+        } else {
+          if (existingTopic.name !== lesson.group) { existingTopic.name = lesson.group; changed = true; }
+          if (existingTopic.sid !== sid) { existingTopic.sid = sid; changed = true; }
         }
       }
       const tid = groups.get(lesson.group);
@@ -82,6 +88,41 @@ function ensureAllSyllabusLessons(state) {
         if (existing.sourceFile !== fid) { existing.sourceFile = fid; changed = true; }
         if (existing.order !== i + 1) { existing.order = i + 1; changed = true; }
         if (!existing.name) { existing.name = lesson.name; changed = true; }
+      }
+    }
+    const stalePrefix = sid + '-group-';
+    const staleGroupIds = new Set(
+      state.topics
+        .filter(t => t && t.sid === sid && String(t.id || '').startsWith(stalePrefix) && !validGroupIds.has(t.id))
+        .map(t => t.id)
+    );
+    if (staleGroupIds.size) {
+      for (const arrKey of ['files', 'events', 'reviews']) {
+        if (!Array.isArray(state[arrKey])) continue;
+        for (const item of state[arrKey]) {
+          if (item && staleGroupIds.has(item.tid) && item.nid) {
+            const linked = noteById.get(item.nid);
+            if (linked?.tid && validGroupIds.has(linked.tid)) {
+              item.tid = linked.tid;
+              changed = true;
+            }
+          }
+        }
+      }
+      const usedStale = new Set();
+      for (const n of state.notes) {
+        if (n && staleGroupIds.has(n.tid)) usedStale.add(n.tid);
+      }
+      for (const arrKey of ['files', 'events', 'reviews']) {
+        if (!Array.isArray(state[arrKey])) continue;
+        for (const item of state[arrKey]) {
+          if (item && staleGroupIds.has(item.tid)) usedStale.add(item.tid);
+        }
+      }
+      const removable = new Set([...staleGroupIds].filter(id => !usedStale.has(id)));
+      if (removable.size) {
+        state.topics = state.topics.filter(t => !t || !removable.has(t.id));
+        changed = true;
       }
     }
   }
