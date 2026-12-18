@@ -43,7 +43,13 @@ const WC_ICONS = {
   ruler: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.8" y="5" width="12.4" height="6" rx="1"/><path d="M4.5 5v2.5M7 5v1.8M9.5 5v2.5M12 5v1.8"/></svg>',
   exportDoc: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5m-3-2.5L8 10.5l3-3M3 13h10"/></svg>',
   print: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4.5 5.5V2.5h7v3M4.5 11.5H2.5V7a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 7v4.5h-2"/><rect x="4.5" y="9.5" width="7" height="4"/></svg>',
-  find: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>'
+  find: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>',
+  tblRowAbove: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="9" width="15" height="8.5" rx="1.2" stroke="currentColor" stroke-width="1.3" opacity=".55"/><path d="M2.5 13.2h15M7.5 9v8.5M12.5 9v8.5" stroke="currentColor" stroke-width="1.1" opacity=".45"/><rect x="2.5" y="3.5" width="15" height="4" rx="1" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/><path d="M10 7V1.8m0 0-2 2m2-2 2 2" stroke="#2563eb" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  tblRowBelow: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="2.5" width="15" height="8.5" rx="1.2" stroke="currentColor" stroke-width="1.3" opacity=".55"/><path d="M2.5 6.8h15M7.5 2.5V11M12.5 2.5V11" stroke="currentColor" stroke-width="1.1" opacity=".45"/><rect x="2.5" y="12.5" width="15" height="4" rx="1" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/><path d="M10 13v5.2m0 0-2-2m2 2 2-2" stroke="#2563eb" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  tblDelRow: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="3" width="15" height="14" rx="1.2" stroke="currentColor" stroke-width="1.2" opacity=".5"/><rect x="2.5" y="7.8" width="15" height="4.4" fill="#fee2e2" stroke="#d32f45" stroke-width="1.2"/><path d="M7.5 3v4.8M12.5 3v4.8M7.5 12.2V17M12.5 12.2V17" stroke="currentColor" stroke-width="1.1" opacity=".4"/><path d="m14.2 8.4 3.4 3.4m0-3.4-3.4 3.4" stroke="#d32f45" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  tblColLeft: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="9" y="2.5" width="8.5" height="15" rx="1.2" stroke="currentColor" stroke-width="1.3" opacity=".55"/><path d="M13.2 2.5v15M9 7.5h8.5M9 12.5h8.5" stroke="currentColor" stroke-width="1.1" opacity=".45"/><rect x="3.5" y="2.5" width="4" height="15" rx="1" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/><path d="M7 10H1.8m0 0 2-2m-2 2 2 2" stroke="#2563eb" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  tblColRight: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="2.5" width="8.5" height="15" rx="1.2" stroke="currentColor" stroke-width="1.3" opacity=".55"/><path d="M6.8 2.5v15M2.5 7.5H11M2.5 12.5H11" stroke="currentColor" stroke-width="1.1" opacity=".45"/><rect x="12.5" y="2.5" width="4" height="15" rx="1" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/><path d="M13 10h5.2m0 0-2-2m2 2-2 2" stroke="#2563eb" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  tblDelCol: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="3" y="2.5" width="14" height="15" rx="1.2" stroke="currentColor" stroke-width="1.2" opacity=".5"/><rect x="7.8" y="2.5" width="4.4" height="15" fill="#fee2e2" stroke="#d32f45" stroke-width="1.2"/><path d="M3 7.5h4.8M3 12.5h4.8M12.2 7.5H17M12.2 12.5H17" stroke="currentColor" stroke-width="1.1" opacity=".4"/><path d="m8.3 14.2 3.4 3.4m0-3.4-3.4 3.4" stroke="#d32f45" stroke-width="1.6" stroke-linecap="round"/></svg>'
 };
 
 function nbUid() {
@@ -1995,13 +2001,13 @@ function openNotionNoteEditor(n = {}) {
       ];
       return '<div class="nb-table-block" data-tbl-block="' + idx + '">' +
         '<div class="nb-tbl-ctx-bar">' +
-          '<button type="button" data-nb-act="tblInsRowAbove" data-nb-idx="' + idx + '" title="Chèn hàng ở trên hàng đang chọn">↑+ Hàng</button>' +
-          '<button type="button" data-nb-act="tblInsRowBelow" data-nb-idx="' + idx + '" title="Chèn hàng ở dưới hàng đang chọn">↓+ Hàng</button>' +
-          '<button type="button" data-nb-act="tblDelCurRow" data-nb-idx="' + idx + '" title="Xóa hàng đang chọn">✕H</button>' +
+          '<button type="button" class="nb-tbl-ico-btn" data-nb-act="tblInsRowAbove" data-nb-idx="' + idx + '" title="Chèn hàng ở trên" aria-label="Chèn hàng ở trên">' + WC_ICONS.tblRowAbove + '</button>' +
+          '<button type="button" class="nb-tbl-ico-btn" data-nb-act="tblInsRowBelow" data-nb-idx="' + idx + '" title="Chèn hàng ở dưới" aria-label="Chèn hàng ở dưới">' + WC_ICONS.tblRowBelow + '</button>' +
+          '<button type="button" class="nb-tbl-ico-btn nb-tbl-ico-del" data-nb-act="tblDelCurRow" data-nb-idx="' + idx + '" title="Xóa hàng đang chọn" aria-label="Xóa hàng đang chọn">' + WC_ICONS.tblDelRow + '</button>' +
           '<span class="nb-ctx-sep"></span>' +
-          '<button type="button" data-nb-act="tblInsColLeft" data-nb-idx="' + idx + '" title="Chèn cột bên trái cột đang chọn">←+ Cột</button>' +
-          '<button type="button" data-nb-act="tblInsColRight" data-nb-idx="' + idx + '" title="Chèn cột bên phải cột đang chọn">→+ Cột</button>' +
-          '<button type="button" data-nb-act="tblDelCurCol" data-nb-idx="' + idx + '" title="Xóa cột đang chọn">✕C</button>' +
+          '<button type="button" class="nb-tbl-ico-btn" data-nb-act="tblInsColLeft" data-nb-idx="' + idx + '" title="Chèn cột bên trái" aria-label="Chèn cột bên trái">' + WC_ICONS.tblColLeft + '</button>' +
+          '<button type="button" class="nb-tbl-ico-btn" data-nb-act="tblInsColRight" data-nb-idx="' + idx + '" title="Chèn cột bên phải" aria-label="Chèn cột bên phải">' + WC_ICONS.tblColRight + '</button>' +
+          '<button type="button" class="nb-tbl-ico-btn nb-tbl-ico-del" data-nb-act="tblDelCurCol" data-nb-idx="' + idx + '" title="Xóa cột đang chọn" aria-label="Xóa cột đang chọn">' + WC_ICONS.tblDelCol + '</button>' +
           '<span class="nb-ctx-sep"></span>' +
           '<button type="button" class="' + (hasHdr ? 'on' : '') + '" data-nb-act="tblToggleHdr" data-nb-idx="' + idx + '" title="Bật/tắt hàng tiêu đề">Tiêu đề</button>' +
           '<span class="nb-ctx-sep"></span>' +

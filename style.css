@@ -942,6 +942,9 @@ body.dark .lib-q-link-pill{background:#21345c;color:#a9cbff;border-color:#3a5691
 .nb-img-ctx-bar{position:absolute;top:-38px;left:50%;transform:translateX(-50%);z-index:14;display:none;align-items:center;gap:2px;padding:3px 6px;border-radius:9px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 22px rgba(15,23,42,.18);white-space:nowrap}
 .nb-img-frame.is-selected .nb-img-ctx-bar,.nb-img-block:hover .nb-img-ctx-bar{display:inline-flex}
 .nb-img-ctx-bar button,.nb-tbl-ctx-bar button{border:0;background:transparent;color:var(--ink);padding:3px 7px;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;line-height:1.2}
+.nb-tbl-ctx-bar .nb-tbl-ico-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;padding:0;border-radius:6px}
+.nb-tbl-ctx-bar .nb-tbl-ico-btn:hover{background:rgba(37,99,235,.1)}
+.nb-tbl-ctx-bar .nb-tbl-ico-del:hover{background:rgba(211,47,69,.12)}
 .nb-img-ctx-bar button:hover,.nb-tbl-ctx-bar button:hover{background:var(--pale);color:var(--blue)}
 .nb-img-ctx-bar button.on,.nb-tbl-ctx-bar button.on{background:var(--blue);color:#fff}
 .nb-ctx-sep{width:1px;height:15px;background:var(--line);margin:0 2px;display:inline-block;flex-shrink:0}
