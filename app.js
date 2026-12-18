@@ -1940,14 +1940,16 @@ function renderUnifiedOutlineSection(nq){
       const lessonsHtml=isChapOpen
         ? (chapNotes.map(n=>renderLessonRow(n,true)).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
         : '';
+      const chapMetaHtml=(chapFiles.length?'<span class="clip-meta">'+ic('clip')+' '+chapFiles.length+' tệp</span>':'')+
+        (chapFiles.length&&chapQuizzes.length?' · ':'')+
+        (chapQuizzes.length?chapQuizzes.length+' đề ôn tập':'');
       return '<div class="outline-group spread row">'+
           '<button type="button" class="lib-toggle-btn" data-a="toggleLibChap" data-id="'+esc(t.id)+'">'+
             '<span class="lib-toggle-caret">'+(isChapOpen?'▾':'▸')+'</span>'+
             '<h3 style="margin:0">'+esc(t.name)+'</h3>'+
-            '<small class="muted" style="font-weight:400"> · '+chapNotes.length+' bài'+(chapFiles.length?' · <span class="clip-meta">'+ic('clip')+' '+chapFiles.length+' tệp</span>':'')+(chapQuizzes.length?' · '+chapQuizzes.length+' đề ôn tập':'')+'</small>'+
+            (chapMetaHtml?'<small class="muted" style="font-weight:400"> · '+chapMetaHtml+'</small>':'')+
             (chapQuizzes.length?'<span class="lib-quiz-pill lib-chap-quiz-badge" title="Chương có '+chapQuizzes.length+' bộ đề ôn tập">'+ic('quiz')+' '+chapQuizzes.length+'</span>':'')+
           '</button>'+
-          btn('+ Thêm tài liệu vào chương','uploadForTopic',t.id,'link')+
         '</div>'+
         chapQuizzesHtml+
         chapFilesHtml+
