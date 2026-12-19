@@ -1424,28 +1424,42 @@ function stopRecCleanup(){
   if(recState.stream){recState.stream.getTracks().forEach(t=>t.stop());recState.stream=null}
   recState.active=false;
 }
+let _autoAudioCleanRunning=false;
 async function cleanupSummarizedAudioAt22(){
-  if(!Array.isArray(S?.events))return 0;
+  if(_autoAudioCleanRunning||!Array.isArray(S?.events))return 0;
   const now=new Date();
   const isPast22=now.getHours()>=22;
   const todayStr=today();
   let cleaned=0;
-  for(const e of S.events){
-    if(!e)continue;
-    const hasAudio=Boolean(e.audioData)||(Array.isArray(e.audioSegments)&&e.audioSegments.length>0);
-    const hasSummary=Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
-    if(!hasAudio||!hasSummary)continue;
-    if(isPast22||(e.date&&e.date<todayStr)){
-      delete e.audioData;
-      delete e.audioMime;
-      delete e.audioSegments;
-      e.audioCleanedAt=now.toISOString();
-      cleaned++;
+  _autoAudioCleanRunning=true;
+  try{
+    for(const e of S.events){
+      if(!e)continue;
+      const hasAudio=Boolean(e.audioData)||(Array.isArray(e.audioSegments)&&e.audioSegments.length>0);
+      if(!hasAudio)continue;
+      if(!(isPast22||(e.date&&e.date<todayStr)))continue;
+      if(recState.active&&recState.eventId===e.id)continue;
+      const hasSummary=Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
+      if(!hasSummary){
+        const ok=await aiSummarizeEvent(e.id,true);
+        if(!ok)continue;
+      }
+      if(Array.isArray(e.summaryRows)&&e.summaryRows.length>0){
+        delete e.audioData;
+        delete e.audioMime;
+        delete e.audioSegments;
+        e.audioCleanedAt=now.toISOString();
+        cleaned++;
+        if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});
+      }
     }
-  }
-  if(cleaned>0){
-    try{await persist()}catch{}
-    if(!dlg.open&&(page==='cal'||page==='home'))render();
+    if(cleaned>0){
+      try{await persist()}catch{}
+      toast('Đã tự động tóm tắt và xóa '+cleaned+' file ghi âm sau 22:00.');
+      if(!dlg.open&&(page==='cal'||page==='home'))render();
+    }
+  }finally{
+    _autoAudioCleanRunning=false;
   }
   return cleaned;
 }
@@ -1530,10 +1544,10 @@ function buildLocalSummaryRows(text){
     action:'Đối chiếu lại với bài giảng / đề cương'
   }));
 }
-async function aiSummarizeEvent(id){
-  const e=eventBy(id);if(!e)return;
+async function aiSummarizeEvent(id,silent=false){
+  const e=eventBy(id);if(!e)return false;
   const key=getGeminiKey();
-  const btnEl=$('#aiSummarizeBtn');
+  const btnEl=!silent?$('#aiSummarizeBtn'):null;
   if(btnEl){btnEl.disabled=true;btnEl.textContent='Đang phân tích bằng AI…'}
   try{
     if(key&&e.audioData){
@@ -1556,11 +1570,10 @@ async function aiSummarizeEvent(id){
       if(parsed.transcript)e.transcript=parsed.transcript;
       if(Array.isArray(parsed.summaryRows)&&parsed.summaryRows.length)e.summaryRows=parsed.summaryRows;
       await persist();
-      toast('AI đã tạo Script và Bảng tóm tắt!');
-      eventDetail(id);
-      return;
+      if(!silent){toast('AI đã tạo Script và Bảng tóm tắt!');eventDetail(id);}
+      return Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
     }
-    const baseText=$('#eventTranscriptInput')?.value?.trim()||e.transcript||String(e.studyNote||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+    const baseText=(!silent?$('#eventTranscriptInput')?.value?.trim():'')||e.transcript||String(e.studyNote||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
     if(!baseText&&!e.audioData)throw new Error('Hãy ghi âm buổi học hoặc nhập nội dung trước.');
     if(key&&baseText){
       const prompt='Hãy chuẩn hóa đoạn ghi chép/script buổi học "' + e.name + '" dưới đây thành JSON hợp lệ: {"transcript":"bản script sạch, rõ ý","summaryRows":[{"topic":"Chủ đề","keyPoints":"Ý chính","action":"Cần ôn tập"}]}. Nội dung: ' + baseText;
@@ -1579,11 +1592,17 @@ async function aiSummarizeEvent(id){
       e.summaryRows=buildLocalSummaryRows(e.transcript);
     }
     await persist();
-    toast(key?'AI đã tạo Script và Bảng tóm tắt!':'Đã tạo bảng tóm tắt nhanh (thêm Gemini API Key để AI tự nghe ghi âm).');
-    eventDetail(id);
+    if(!silent){
+      toast(key?'AI đã tạo Script và Bảng tóm tắt!':'Đã tạo bảng tóm tắt nhanh (thêm Gemini API Key để AI tự nghe ghi âm).');
+      eventDetail(id);
+    }
+    return Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
   }catch(err){
-    toast('Lỗi tạo tóm tắt: '+(err.message||'thử lại sau'));
-    if(btnEl){btnEl.disabled=false;btnEl.textContent='✨ AI tạo Script & Bảng tóm tắt'}
+    if(!silent){
+      toast('Lỗi tạo tóm tắt: '+(err.message||'thử lại sau'));
+      if(btnEl){btnEl.disabled=false;btnEl.textContent='✨ AI tạo Script & Bảng tóm tắt'}
+    }
+    return false;
   }
 }
 
@@ -1693,7 +1712,7 @@ function eventDetail(id){
     '<div class="row" style="margin-top:8px">'+btn(isRec?'⏹ Dừng ghi âm':(hasAnyAudio?'🎙 Tiếp tục ghi âm':'🎙 Bắt đầu ghi âm'),'toggleRec',id,isRec?'primary':'')+(isRec?'<span class="rec-status"><i class="rec-dot"></i>Đang ghi <span id="recClock">'+fmtSec(recState.seconds)+'</span></span>':'')+(hasAnyAudio&&!isRec?'<button type="button" id="aiSummarizeBtn" class="primary" data-a="aiSummarize" data-id="'+esc(id)+'">✨ AI tạo Script &amp; Bảng tóm tắt</button>':'')+(!hasAnyAudio&&!isRec&&(e.transcript||e.studyNote)?'<button type="button" id="aiSummarizeBtn" data-a="aiSummarize" data-id="'+esc(id)+'">✨ Tạo bảng tóm tắt</button>':'')+'</div>'+
     (isRec?'<div id="recLiveScript" class="script-box">'+esc(recState.liveText||'Đang lắng nghe giọng nói tiếng Việt…')+'</div>':'')+
     audioPlayersHtml+
-    (hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Ghi âm chỉ lưu tạm trên máy (không đẩy lên cloud) và sẽ tự động xóa sau <b>22:00</b> khi đã có bảng tóm tắt.</small>':'')+
+    (hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Ghi âm chỉ lưu tạm trên máy (không đẩy lên cloud) · <b>22:00</b> tự động chuyển thành bảng tóm tắt rồi xóa ghi âm.</small>':'')+
     (e.audioCleanedAt&&!hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Đã tự động xóa file ghi âm sau khi tạo bảng tóm tắt (giữ lại Script &amp; tóm tắt).</small>':'')+
     (e.transcript?'<label style="margin-top:10px">Script buổi học<textarea id="eventTranscriptInput" rows="4">'+esc(e.transcript)+'</textarea></label><div class="row">'+btn('Lưu script','saveTranscript',id)+btn('Chèn vào bài soạn','appendAiToNote',id,'link')+'</div>':'')+
     rowsHtml+'</div>';
