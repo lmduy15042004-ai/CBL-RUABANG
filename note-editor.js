@@ -3605,6 +3605,13 @@ function openNotionNoteEditor(n = {}) {
       }
     }
     const k = ev.key.toLowerCase();
+    if (k === 's') {
+      ev.preventDefault();
+      if (typeof saveAndSync === 'function') {
+        saveAndSync(true).then(() => toast('Đã lưu bài soạn!')).catch(() => toast('Không thể lưu ngay, đang giữ bản nháp.'));
+      }
+      return;
+    }
     if (k === 'f') {
       ev.preventDefault();
       openFindBar(false);
@@ -3614,6 +3621,31 @@ function openNotionNoteEditor(n = {}) {
       ev.preventDefault();
       openFindBar(true);
       return;
+    }
+    if (ev.altKey && !isPlainInput) {
+      const headingMap = { '1': 'h1', '2': 'h2', '3': 'h3', '0': 'p' };
+      const ht = headingMap[ev.key];
+      if (ht) {
+        ev.preventDefault();
+        convertActiveBlockType(ht, false);
+        updateToolbarActiveState();
+        return;
+      }
+    }
+    if (ev.shiftKey && k === 'l' && !isPlainInput) {
+      ev.preventDefault();
+      convertActiveBlockType('bullet', true);
+      updateToolbarActiveState();
+      return;
+    }
+    if ((k === 'e' || k === 'l' || k === 'r' || k === 'j') && !ev.shiftKey && !ev.altKey && !isPlainInput) {
+      const alignMap = { e: 'center', l: 'left', r: 'right', j: 'justify' };
+      const alignBtn = toolbar?.querySelector('[data-align="' + alignMap[k] + '"]');
+      if (alignBtn) {
+        ev.preventDefault();
+        alignBtn.click();
+        return;
+      }
     }
     if ((k === 'b' || k === 'i' || k === 'u') && !isPlainInput) {
       const sel = window.getSelection();
@@ -3686,25 +3718,87 @@ function openNotionNoteEditor(n = {}) {
   window.addEventListener('mouseup', onDragSelUp);
   dlg.addEventListener('close', () => window.removeEventListener('mouseup', onDragSelUp), { once: true });
 
+  function getSingleBlockPlainAndHtml(blk) {
+    if (!blk) return { text: '', html: '' };
+    const html = blocksToHtml([blk]);
+    let text = '';
+    if (blk.type === 'math') text = blk.formula || '';
+    else if (blk.type === 'divider') text = '---';
+    else if (blk.type === 'table') text = (blk.rows || []).map(r => r.map(c => String(c).replace(/<[^>]+>/g, '')).join('\t')).join('\n');
+    else {
+      const d = document.createElement('div');
+      d.innerHTML = blk.html || '';
+      const body = blk.bodyHtml ? ('\n' + blk.bodyHtml.replace(/<[^>]+>/g, '')) : '';
+      text = (d.textContent || '') + body;
+    }
+    return { text, html };
+  }
+  function getWordCopyTargetIndex() {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return -1;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed) return -1;
+    const anchorEl = sel?.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel?.anchorNode;
+    const blkEl = anchorEl?.closest?.('.nb-block') || document.activeElement?.closest?.('.nb-block');
+    if (blkEl && blocksEl.contains(blkEl)) {
+      const i = Number(blkEl.dataset.nbIdx);
+      if (Number.isInteger(i) && i >= 0 && i < state.blocks.length) return i;
+    }
+    const ai = state.blocks.findIndex(b => b.id === activeBlockId);
+    return ai >= 0 ? ai : -1;
+  }
   dlg.addEventListener('copy', ev => {
-    if (!getMultiSelRange()) return;
-    const { text, html } = getSelectedBlocksPlainAndHtml();
-    if (ev.clipboardData) {
-      ev.preventDefault();
-      ev.clipboardData.setData('text/plain', text);
-      ev.clipboardData.setData('text/html', html);
-      toast('Đã sao chép các khối đang chọn!');
+    if (getMultiSelRange()) {
+      const { text, html } = getSelectedBlocksPlainAndHtml();
+      if (ev.clipboardData) {
+        ev.preventDefault();
+        ev.clipboardData.setData('text/plain', text);
+        ev.clipboardData.setData('text/html', html);
+        toast('Đã sao chép các khối đang chọn!');
+      }
+      return;
+    }
+    const idx = getWordCopyTargetIndex();
+    if (idx >= 0 && ev.clipboardData) {
+      const blk = state.blocks[idx];
+      const { text, html } = getSingleBlockPlainAndHtml(blk);
+      if (text || html) {
+        ev.preventDefault();
+        ev.clipboardData.setData('text/plain', text);
+        ev.clipboardData.setData('text/html', html);
+        toast('Đã sao chép dòng hiện tại (Ctrl+C)');
+      }
     }
   });
   dlg.addEventListener('cut', ev => {
-    if (!getMultiSelRange()) return;
-    const { text, html } = getSelectedBlocksPlainAndHtml();
-    if (ev.clipboardData) {
-      ev.preventDefault();
-      ev.clipboardData.setData('text/plain', text);
-      ev.clipboardData.setData('text/html', html);
-      deleteMultiSelectedBlocks();
-      toast('Đã cắt các khối đang chọn!');
+    if (getMultiSelRange()) {
+      const { text, html } = getSelectedBlocksPlainAndHtml();
+      if (ev.clipboardData) {
+        ev.preventDefault();
+        ev.clipboardData.setData('text/plain', text);
+        ev.clipboardData.setData('text/html', html);
+        deleteMultiSelectedBlocks();
+        toast('Đã cắt các khối đang chọn!');
+      }
+      return;
+    }
+    const idx = getWordCopyTargetIndex();
+    if (idx >= 0 && ev.clipboardData) {
+      const blk = state.blocks[idx];
+      const { text, html } = getSingleBlockPlainAndHtml(blk);
+      if (text || html) {
+        ev.preventDefault();
+        ev.clipboardData.setData('text/plain', text);
+        ev.clipboardData.setData('text/html', html);
+        pushUndoSnapshot();
+        if (state.blocks.length <= 1) state.blocks[0] = nbDefaultBlock('p');
+        else state.blocks.splice(idx, 1);
+        const nextIdx = Math.max(0, Math.min(idx, state.blocks.length - 1));
+        activeBlockId = state.blocks[nextIdx].id;
+        renderBlocks(nextIdx, 'start');
+        scheduleAutoSave();
+        toast('Đã cắt dòng hiện tại (Ctrl+X)');
+      }
     }
   });
 
@@ -4092,7 +4186,7 @@ function openNotionNoteEditor(n = {}) {
       return;
     }
 
-    // 5. Enter: split text at caret cleanly like Word/Notion, or exit empty list/quote
+    // 5. Enter: stay inside blue callout box (<br>), Ctrl+Enter exits; split normal blocks like Word/Notion
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       if (!slashMenu.hidden) {
@@ -4104,6 +4198,12 @@ function openNotionNoteEditor(n = {}) {
         }
       }
       const isEmpty = !t.textContent.trim();
+      if (b.type === 'callout' && !(ev.ctrlKey || ev.metaKey) && !isEmpty) {
+        document.execCommand('insertLineBreak');
+        b.html = t.innerHTML;
+        scheduleAutoSave();
+        return;
+      }
       if (isEmpty && (b.type === 'bullet' || b.type === 'numbered' || b.type === 'todo' || b.type === 'quote' || b.type === 'callout')) {
         // Pressing Enter on an empty list/quote item exits format to plain paragraph
         const pBlock = nbDefaultBlock('p');
@@ -4129,11 +4229,15 @@ function openNotionNoteEditor(n = {}) {
       return;
     }
 
-    // 6. Backspace at offset 0: unformat heading/list/quote, or merge with previous text block
+    // 6. Backspace at offset 0: unformat heading/list/quote (keep non-empty callout frame), or merge with previous text block
     if (ev.key === 'Backspace') {
       const info = getCaretOffsetInfo(t);
       const isEmpty = !t.textContent.trim();
       if (info.atStart || isEmpty) {
+        if (b.type === 'callout' && !isEmpty) {
+          ev.preventDefault();
+          return;
+        }
         if (b.type !== 'p') {
           ev.preventDefault();
           const pBlock = nbDefaultBlock('p');

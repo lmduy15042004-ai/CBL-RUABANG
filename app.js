@@ -1647,6 +1647,92 @@ function eventDetail(id){
     };
   }
   bindRichImagePaste(ed);
+  bindWordEditorShortcuts(ed,()=>dlg.querySelector('[data-a="saveEventNote"]')?.click(),syncEventFmtState);
+}
+function bindWordEditorShortcuts(el,onSave,onFmtSync){
+  if(!el||el.dataset.wordKeysBound==='1')return;
+  el.dataset.wordKeysBound='1';
+  const selectCurrentLine=()=>{
+    const sel=window.getSelection();
+    if(!sel||!sel.rangeCount||!sel.isCollapsed)return null;
+    try{
+      const rng=sel.getRangeAt(0).cloneRange();
+      rng.collapse(true);
+      if(typeof sel.modify==='function'){
+        sel.modify('move','backward','lineboundary');
+        sel.modify('extend','forward','lineboundary');
+        return sel.toString();
+      }
+      const node=rng.startContainer.nodeType===3?rng.startContainer.parentElement:rng.startContainer;
+      const blk=node?.closest?.('p,div,li,h1,h2,h3,blockquote,td,th');
+      if(blk&&el.contains(blk)){
+        const r2=document.createRange();
+        r2.selectNodeContents(blk);
+        sel.removeAllRanges();
+        sel.addRange(r2);
+        return sel.toString();
+      }
+    }catch{}
+    return null;
+  };
+  el.addEventListener('keydown',ev=>{
+    if(!(ev.ctrlKey||ev.metaKey))return;
+    const k=ev.key.toLowerCase();
+    if(k==='s'){
+      if(typeof onSave==='function'){ev.preventDefault();onSave();}
+      return;
+    }
+    if(ev.altKey){
+      const map={'1':'h1','2':'h2','3':'h3','0':'p'};
+      if(map[ev.key]){
+        ev.preventDefault();
+        document.execCommand('formatBlock',false,map[ev.key]);
+        onFmtSync?.();
+      }
+      return;
+    }
+    if(ev.shiftKey&&k==='l'){
+      ev.preventDefault();
+      document.execCommand('insertUnorderedList',false,null);
+      onFmtSync?.();
+      return;
+    }
+    if(ev.shiftKey&&k==='z'){
+      ev.preventDefault();
+      document.execCommand('redo',false,null);
+      onFmtSync?.();
+      return;
+    }
+    if(!ev.shiftKey){
+      const cmds={b:'bold',i:'italic',u:'underline',e:'justifyCenter',l:'justifyLeft',r:'justifyRight',j:'justifyFull',z:'undo',y:'redo'};
+      if(cmds[k]){
+        ev.preventDefault();
+        document.execCommand(cmds[k],false,null);
+        onFmtSync?.();
+      }
+    }
+  });
+  el.addEventListener('copy',ev=>{
+    const sel=window.getSelection();
+    if(!sel||!sel.isCollapsed||!ev.clipboardData)return;
+    const line=selectCurrentLine();
+    if(line){
+      ev.preventDefault();
+      ev.clipboardData.setData('text/plain',line);
+      toast('Đã sao chép dòng hiện tại (Ctrl+C)');
+    }
+  });
+  el.addEventListener('cut',ev=>{
+    const sel=window.getSelection();
+    if(!sel||!sel.isCollapsed||!ev.clipboardData)return;
+    const line=selectCurrentLine();
+    if(line){
+      ev.preventDefault();
+      ev.clipboardData.setData('text/plain',line);
+      document.execCommand('delete',false,null);
+      toast('Đã cắt dòng hiện tại (Ctrl+X)');
+    }
+  });
 }
 function finish(id){let e=eventBy(id);form('Ghi nhận buổi học',field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});const savedSn=saveEventStudyToLibrary(e);const linked=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);linked.forEach(n=>{n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);n._progUpdatedAtMs=Date.now()});if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();await saved(savedSn?'Đã hoàn thành & tự động lưu bài soạn về Thư viện!':'Đã cập nhật tiến độ')})}
 const allDocs=()=>[...sharedFiles.map(f=>({...f,shared:true})),...S.files,...S.notes.map(n=>({...n,kind:'Bài soạn'}))], normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
@@ -2306,7 +2392,7 @@ function subjectForm(id){let s=sub(id);form(id?'Sửa môn học':'Tạo môn h�
 function topicForm(sid,id){let t=S.topics.find(t=>t.id===id);form(id?'Sửa chủ đề':'Tạo chủ đề',field('Tên chủ đề','name',t?.name,'text',true),async v=>{if(t)t.name=v.name;else S.topics.push({...v,id:uid(),sid});await saved()})}
 function notesPage(){if(activeNote&&note(activeNote))return noteDetail(note(activeNote));const heading=head('Bài soạn của tôi','Ôn thi bác sĩ nội trú theo đề cương năm 2026.',btn('+ Viết bài soạn','newNote','','primary'))+'<div class="filters">'+btn('Theo đề cương','notesMode','syllabus','chip '+(notesMode==='syllabus'?'on':''))+btn('Quản lý tất cả bài','notesMode','all','chip '+(notesMode==='all'?'on':''))+'</div>';if(notesMode==='syllabus')return heading+outlineNotesPage();return heading+btn('+ Tạo môn học','newSubject')+S.subjects.map(s=>section(esc(s.icon)+' '+esc(s.name),'<div>'+btn('Chủ đề mới','newTopic',s.id,'link')+btn('Sửa môn','editSubject',s.id,'link')+btn('Xóa môn','delSubject',s.id,'link')+'</div>')+'<div class="card">'+S.topics.filter(t=>t.sid===s.id).map(t=>'<details><summary><b>'+esc(t.name)+'</b> <small> · '+S.notes.filter(n=>n.tid===t.id).length+' bài soạn</small></summary><div class="filters">'+btn('Sửa','editTopic',t.id,'link')+btn('Đưa lên','moveTopic',t.id,'link')+btn('Xóa','delTopic',t.id,'link')+'</div>'+S.notes.filter(n=>n.tid===t.id).map(n=>btn(esc(n.name),'note',n.id,'agendaRow')).join('')+'</details>').join('')+S.notes.filter(n=>n.sid===s.id&&!n.tid).map(n=>btn(esc(n.name),'note',n.id,'agendaRow')).join('')+'</div>').join('')}
 function clean(html){let template=document.createElement('template');template.innerHTML=html;let allowed=new Set('P BR DIV B STRONG I EM U MARK SPAN H2 H3 UL OL LI TABLE TBODY TR TD TH INPUT IMG A PRE CODE SUB SUP'.split(' '));for(let el of [...template.content.querySelectorAll('*')]){if(!allowed.has(el.tagName)){el.replaceWith(document.createTextNode(el.textContent));continue}let href=el.getAttribute('href')||'',src=el.getAttribute('src')||'',checked=el.hasAttribute('checked'),style=el.style.backgroundColor;for(let attr of [...el.attributes])el.removeAttribute(attr.name);if(el.tagName==='A'&&/^https?:\/\//i.test(href)){el.href=href;el.target='_blank';el.rel='noopener noreferrer'}if(el.tagName==='IMG'&&/^data:image\/(png|jpeg|gif|webp);base64,/i.test(src))el.src=src;if(el.tagName==='INPUT'){el.type='checkbox';if(checked)el.setAttribute('checked','')}if(el.tagName==='SPAN'&&style)el.style.backgroundColor=style}return template.innerHTML}
-function noteForm(n={}){if(typeof openNotionNoteEditor==='function')return openNotionNoteEditor(n);if(!needSub())return;let sid=n.sid||S.subjects[0].id;form(n.id?'Chỉnh sửa bài soạn':'Viết bài soạn','<div class="note-meta-grid">'+field('Tên bài soạn','name',n.name,'text',true)+select('Môn học','sid',pairs(S.subjects),sid)+select('Chủ đề','tid',pairs(S.topics.filter(t=>t.sid===sid)),n.tid)+field('Tags','tags',n.tags)+'</div><div class="editbar note-editbar">'+Object.entries({h:'Tiêu đề',bold:'Đậm',italic:'Nghiêng',underline:'Gạch dưới',mark:'Tô sáng',insertUnorderedList:'Danh sách',table:'Bảng',check:'Checklist',link:'Liên kết',code:'Code',image:'🖼 Thêm ảnh'}).map(([k,l])=>btn(l,'format',k,k==='image'?'img-add-btn':'')).join('')+'</div><div id="editor" contenteditable="true" role="textbox" aria-label="Nội dung bài soạn" data-placeholder="Soạn nội dung bài học, dán ảnh chụp (Ctrl+V) hoặc bấm 🖼 Thêm ảnh…">'+clean(n.body||'')+'</div><input hidden style="display:none" type="file" id="inlineImage" accept="image/*" multiple><label class="note-attach-row"><span>Tệp đính kèm</span><input name="attachments" type="file" multiple accept=".pdf,.docx,.pptx,.png,.jpeg,.jpg"></label>',async(v,f)=>{let id=n.id||uid();let files=await Promise.all([...f.attachments.files].map(file=>fileObj(file,v.sid,v.tid,id)));delete v.attachments;let data={...v,id,body:clean($('#editor').innerHTML),updated:today()};if(n.id)Object.assign(n,data);else{S.notes.push({...data,created:today(),step:0,mastery:0,due:''});if(n._linkEventId){const ev=eventBy(n._linkEventId);if(ev)ev.nid=id}}for(let file of S.files.filter(x=>x.nid===id))Object.assign(file,{sid:v.sid,tid:v.tid});S.files.push(...files);activeNote=id;await saved();go('notes')});dlg.classList.add('fullscreen-dialog');dlg.querySelector('.editbar').onmousedown=e=>e.preventDefault();$('#inlineImage').onchange=async e=>{await insertEditorImages($('#editor'),[...e.target.files]);e.target.value=''};bindRichImagePaste($('#editor'))}
+function noteForm(n={}){if(typeof openNotionNoteEditor==='function')return openNotionNoteEditor(n);if(!needSub())return;let sid=n.sid||S.subjects[0].id;form(n.id?'Chỉnh sửa bài soạn':'Viết bài soạn','<div class="note-meta-grid">'+field('Tên bài soạn','name',n.name,'text',true)+select('Môn học','sid',pairs(S.subjects),sid)+select('Chủ đề','tid',pairs(S.topics.filter(t=>t.sid===sid)),n.tid)+field('Tags','tags',n.tags)+'</div><div class="editbar note-editbar">'+Object.entries({h:'Tiêu đề',bold:'Đậm',italic:'Nghiêng',underline:'Gạch dưới',mark:'Tô sáng',insertUnorderedList:'Danh sách',table:'Bảng',check:'Checklist',link:'Liên kết',code:'Code',image:'🖼 Thêm ảnh'}).map(([k,l])=>btn(l,'format',k,k==='image'?'img-add-btn':'')).join('')+'</div><div id="editor" contenteditable="true" role="textbox" aria-label="Nội dung bài soạn" data-placeholder="Soạn nội dung bài học, dán ảnh chụp (Ctrl+V) hoặc bấm 🖼 Thêm ảnh…">'+clean(n.body||'')+'</div><input hidden style="display:none" type="file" id="inlineImage" accept="image/*" multiple><label class="note-attach-row"><span>Tệp đính kèm</span><input name="attachments" type="file" multiple accept=".pdf,.docx,.pptx,.png,.jpeg,.jpg"></label>',async(v,f)=>{let id=n.id||uid();let files=await Promise.all([...f.attachments.files].map(file=>fileObj(file,v.sid,v.tid,id)));delete v.attachments;let data={...v,id,body:clean($('#editor').innerHTML),updated:today()};if(n.id)Object.assign(n,data);else{S.notes.push({...data,created:today(),step:0,mastery:0,due:''});if(n._linkEventId){const ev=eventBy(n._linkEventId);if(ev)ev.nid=id}}for(let file of S.files.filter(x=>x.nid===id))Object.assign(file,{sid:v.sid,tid:v.tid});S.files.push(...files);activeNote=id;await saved();go('notes')});dlg.classList.add('fullscreen-dialog');dlg.querySelector('.editbar').onmousedown=e=>e.preventDefault();$('#inlineImage').onchange=async e=>{await insertEditorImages($('#editor'),[...e.target.files]);e.target.value=''};bindRichImagePaste($('#editor'));bindWordEditorShortcuts($('#editor'))}
 function format(k){$('#editor').focus();let cmds={h:['formatBlock','h3'],code:['formatBlock','pre'],mark:['hiliteColor','#ffeb98'],table:['insertHTML','<table><tr><th>Tiêu đề</th><th>Nội dung</th></tr><tr><td>…</td><td>…</td></tr></table><p><br></p>'],check:['insertHTML','<p><input type="checkbox"> Mục cần làm</p>']};if(k==='image')return $('#inlineImage').click();if(k==='link'){let url=prompt('Địa chỉ liên kết https://');if(/^https?:\/\//i.test(url||''))document.execCommand('createLink',false,url);return}let [cmd,val]=cmds[k]||[k,null];document.execCommand(cmd,false,val)}
 function noteDetail(n){
   const pInfo=parsePersonalNoteId(n.id);
