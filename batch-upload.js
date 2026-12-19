@@ -25,6 +25,8 @@ function autoMatchLessonForFile(filename, defaultSid = '', filterTid = '') {
   let bestScore = 0;
 
   for (const n of S.notes) {
+    if (typeof isPersonalNote === 'function' && isPersonalNote(n)) continue;
+    if (typeof isSessionNote === 'function' && isSessionNote(n)) continue;
     if (filterTid && (n.tid || '') !== filterTid) continue;
     const hay = normalize(n.name + ' ' + topic(n.tid));
     let score = 0;

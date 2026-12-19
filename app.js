@@ -309,9 +309,17 @@ function fileNoteRole(f){
   }
   return null;
 }
+function unwrapParentLessonId(nid){
+  if(!nid)return '';
+  const p=typeof parsePersonalNoteId==='function'?parsePersonalNoteId(nid):null;
+  if(p?.lessonId)return p.lessonId;
+  const s=typeof parseSessionNoteId==='function'?parseSessionNoteId(nid):'';
+  if(s)return s;
+  return nid;
+}
 function resolveLessonIdForFile(f){
   if(!f)return '';
-  if(f.nid)return f.nid;
+  if(f.nid)return unwrapParentLessonId(f.nid);
   if(/^bsnt26-.*-pdf$/.test(String(f.id||'')))return '';
   const codeMap={SAN:'bsnt26-san',NGOAI:'bsnt26-ngoai',GP:'bsnt26-gp',SL:'bsnt26-sl',HS:'bsnt26-hs',DT:'bsnt26-dt'};
   const code=String(extractCode(f)||'').trim();
@@ -322,9 +330,15 @@ function resolveLessonIdForFile(f){
     const hit=S.notes.find(x=>x&&x.syllabusKey&&x.sid===sid&&Number(x.order)===num);
     if(hit)return hit.id;
   }
-  if(f.tags&&typeof resolveLessonFromTagsOrName==='function'){
-    const hit=resolveLessonFromTagsOrName(f.tags,'',f.sid||'');
-    if(hit)return hit.id;
+  if(typeof resolveLessonFromTagsOrName==='function'){
+    if(f.tags){
+      const hitTag=resolveLessonFromTagsOrName(f.tags,'',f.sid||'');
+      if(hitTag&&(!f.sid||hitTag.sid===f.sid))return unwrapParentLessonId(hitTag.id);
+    }
+    if(f.name){
+      const hitName=resolveLessonFromTagsOrName('',f.name,f.sid||'');
+      if(hitName&&(!f.sid||hitName.sid===f.sid))return unwrapParentLessonId(hitName.id);
+    }
   }
   return '';
 }
