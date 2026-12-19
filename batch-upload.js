@@ -34,7 +34,8 @@ function autoMatchLessonForFile(filename, defaultSid = '', filterTid = '') {
     if (filterTid && (n.tid || '') !== filterTid) continue;
     let hay = _matchHayCache.map.get(n.id);
     if (hay === undefined) {
-      hay = normalize(n.name + ' ' + topic(n.tid));
+      // Match strictly against the lesson title so chapter-level files stay in the chapter instead of landing on the first lesson
+      hay = normalize(n.name);
       _matchHayCache.map.set(n.id, hay);
     }
     let score = 0;

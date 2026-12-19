@@ -330,15 +330,9 @@ function resolveLessonIdForFile(f){
     const hit=S.notes.find(x=>x&&x.syllabusKey&&x.sid===sid&&Number(x.order)===num);
     if(hit)return hit.id;
   }
-  if(typeof resolveLessonFromTagsOrName==='function'){
-    if(f.tags){
-      const hitTag=resolveLessonFromTagsOrName(f.tags,'',f.sid||'');
-      if(hitTag&&(!f.sid||hitTag.sid===f.sid))return unwrapParentLessonId(hitTag.id);
-    }
-    if(f.name){
-      const hitName=resolveLessonFromTagsOrName('',f.name,f.sid||'');
-      if(hitName&&(!f.sid||hitName.sid===f.sid))return unwrapParentLessonId(hitName.id);
-    }
+  if(typeof resolveLessonFromTagsOrName==='function'&&f.tags){
+    const hitTag=resolveLessonFromTagsOrName(f.tags,'',f.sid||'');
+    if(hitTag&&(!f.sid||hitTag.sid===f.sid))return unwrapParentLessonId(hitTag.id);
   }
   return '';
 }
