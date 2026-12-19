@@ -2026,7 +2026,12 @@ function renderLibraryResultsHtml(nq){
 function library(){
   if(activeNote&&note(activeNote))return noteDetail(note(activeNote));
   const configured=isSbConfigured(getSbConfig());
-  const topActions='<div class="row">'+btn('+ Thêm bài học','addLesson')+btn('+ Viết bài soạn','newNote')+btn('📄 Tạo bài từ Word','importWordNote')+btn(ic('up')+' Tải tài liệu','upload','','primary')+'</div>';
+  const topActions='<div class="lib-top-actions">'+
+    btn('+ Bài học','addLesson','','lib-top-btn')+
+    btn('+ Bài soạn','newNote','','lib-top-btn')+
+    btn('📄 Từ Word','importWordNote','','lib-top-btn')+
+    btn(ic('up')+' Tải tài liệu','upload','','primary lib-top-btn')+
+  '</div>';
   const nq=normalize(query);
   const statusLabel=!configured?'○ Chưa cấu hình Supabase':(!currentUser?'○ Chưa đăng nhập thành viên':(sharedOnline?'● '+esc(getMemberName())+' · Đã đồng bộ '+sharedFiles.length+' tài liệu nhóm':'○ Đang kết nối Supabase…'));
   const kindButtons=[['','Tất cả'],...DOC_CATS.map(c=>[c.id,c.label]),['Bài soạn','Bài soạn']];
