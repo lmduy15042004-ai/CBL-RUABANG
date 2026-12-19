@@ -309,7 +309,26 @@ function fileNoteRole(f){
   }
   return null;
 }
-function allLessonFilesRaw(nid){return nid?[...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>f.nid&&f.nid===nid):[]}
+function resolveLessonIdForFile(f){
+  if(!f)return '';
+  if(f.nid)return f.nid;
+  if(/^bsnt26-.*-pdf$/.test(String(f.id||'')))return '';
+  const codeMap={SAN:'bsnt26-san',NGOAI:'bsnt26-ngoai',GP:'bsnt26-gp',SL:'bsnt26-sl',HS:'bsnt26-hs',DT:'bsnt26-dt'};
+  const code=String(extractCode(f)||'').trim();
+  const mc=code.match(/^(SAN|NGOAI|GP|SL|HS|DT)[-\s_]?0*(\d{1,3})(?:-[A-Z0-9]+)?$/i);
+  if(mc){
+    const sid=codeMap[mc[1].toUpperCase()];
+    const num=Number(mc[2]);
+    const hit=S.notes.find(x=>x&&x.syllabusKey&&x.sid===sid&&Number(x.order)===num);
+    if(hit)return hit.id;
+  }
+  if(f.tags&&typeof resolveLessonFromTagsOrName==='function'){
+    const hit=resolveLessonFromTagsOrName(f.tags,'',f.sid||'');
+    if(hit)return hit.id;
+  }
+  return '';
+}
+function allLessonFilesRaw(nid){return nid?[...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>resolveLessonIdForFile(f)===nid):[]}
 function filesForNote(nid){return allLessonFilesRaw(nid).filter(f=>!fileNoteRole(f))}
 function personalFilesForLessonByIcon(lessonId,iconId){return allLessonFilesRaw(lessonId).filter(f=>{const r=fileNoteRole(f);return r&&r.type==='personal'&&r.iconId===iconId})}
 function personalFilesForLesson(lessonId){return PERSONAL_ICONS.flatMap(icon=>personalFilesForLessonByIcon(lessonId,icon.id).map(file=>({icon,file})))}
@@ -1942,9 +1961,10 @@ function renderUnifiedOutlineSection(nq){
   const filesByNid=new Map();
   const filesByTid=new Map();
   for(const f of allCombinedFiles){
-    if(f.nid){
-      if(!filesByNid.has(f.nid))filesByNid.set(f.nid,[]);
-      filesByNid.get(f.nid).push(f);
+    const resolvedNid=resolveLessonIdForFile(f);
+    if(resolvedNid){
+      if(!filesByNid.has(resolvedNid))filesByNid.set(resolvedNid,[]);
+      filesByNid.get(resolvedNid).push(f);
     }else if(f.tid){
       if(!filesByTid.has(f.tid))filesByTid.set(f.tid,[]);
       filesByTid.get(f.tid).push(f);
