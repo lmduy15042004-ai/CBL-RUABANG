@@ -39,6 +39,12 @@ function installSyllabi(state) {
 function ensureAllSyllabusLessons(state) {
   if (!state || !Array.isArray(state.subjects) || !Array.isArray(state.topics) || !Array.isArray(state.notes)) return false;
   let changed = false;
+  const removedSet = new Set(Array.isArray(state.removedLessonIds) ? state.removedLessonIds.filter(Boolean) : []);
+  if (removedSet.size) {
+    const before = state.notes.length;
+    state.notes = state.notes.filter(n => !(n && n.syllabusKey && removedSet.has(n.id)));
+    if (state.notes.length !== before) changed = true;
+  }
   const noteById = new Map();
   for (const n of state.notes) {
     if (n?.id && !noteById.has(n.id)) noteById.set(n.id, n);
@@ -68,6 +74,7 @@ function ensureAllSyllabusLessons(state) {
       }
       const tid = groups.get(lesson.group);
       const nid = sid + '-lesson-' + (i + 1);
+      if (removedSet.has(nid)) continue;
       const existing = noteById.get(nid);
       if (!existing) {
         const sourcePage = book.key === 'san' && i === 4 ? '1–2' : book.key === 'dt' && i === 5 ? '1–2' : lesson.page;
@@ -139,7 +146,7 @@ function ensureAllSyllabusLessons(state) {
     const isSess = n => (typeof isSessionNote === 'function' && isSessionNote(n)) || /^snote::/.test(String(n?.id || ''));
     const toRemove = new Set();
     for (const n of state.notes) {
-      if (!n || !n.id || n.syllabusKey || isPers(n) || isSess(n)) continue;
+      if (!n || !n.id || n.syllabusKey || n.customLesson || /^lesson::/.test(String(n.id)) || isPers(n) || isSess(n)) continue;
       if (Array.isArray(n.nids) && n.nids.length > 0) continue;
       const canonId = canonByKey.get((n.sid || '') + '||' + normalize(n.name || ''));
       if (!canonId || canonId === n.id) continue;

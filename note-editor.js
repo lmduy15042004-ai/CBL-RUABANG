@@ -485,7 +485,32 @@ async function syncSharedNotes(silent = true) {
     sharedNotesMissingTable = false;
     sharedNotesOnline = true;
     let changed = false;
+    const REMOVED_LESSONS_SYNC_ID = '__cbl_removed_lessons__';
+    if (!Array.isArray(S.removedLessonIds)) S.removedLessonIds = [];
+    const removedRow = (data || []).find(r => r && r.id === REMOVED_LESSONS_SYNC_ID);
+    if (removedRow) {
+      const rCloudTs = removedRow.updated_at ? Date.parse(removedRow.updated_at) : 0;
+      const rMeta = Array.isArray(removedRow.blocks) ? removedRow.blocks.find(b => b && b.type === 'meta') : null;
+      const cloudRemoved = Array.isArray(rMeta?.removedLessonIds) ? rMeta.removedLessonIds.filter(Boolean) : [];
+      if (rCloudTs >= (Number(S.removedLessonsUpdatedAtMs) || 0)) {
+        const merged = [...new Set(cloudRemoved)];
+        if (JSON.stringify(merged) !== JSON.stringify(S.removedLessonIds)) {
+          S.removedLessonIds = merged;
+          changed = true;
+        }
+        S.removedLessonsUpdatedAtMs = rCloudTs || Date.now();
+      }
+    }
+    const removedSet = new Set(S.removedLessonIds);
+    if (removedSet.size) {
+      const beforeLen = S.notes.length;
+      S.notes = S.notes.filter(n => !(n && n.syllabusKey && removedSet.has(n.id)));
+      if (S.notes.length !== beforeLen) changed = true;
+    }
     for (const row of (data || [])) {
+      if (!row || !row.id || row.id === REMOVED_LESSONS_SYNC_ID) continue;
+      const sylMatch = String(row.id || '').match(/^bsnt26-([a-z0-9]+)-lesson-(\d+)$/);
+      if (sylMatch && removedSet.has(row.id)) continue;
       const existing = S.notes.find(x => x.id === row.id);
       const cloudTs = row.updated_at ? Date.parse(row.updated_at) : 0;
       const rawBlocks = Array.isArray(row.blocks) ? row.blocks : null;
@@ -494,11 +519,17 @@ async function syncSharedNotes(silent = true) {
       const nids = Array.isArray(row.nids)
         ? row.nids
         : (Array.isArray(metaBlk?.nids) ? metaBlk.nids : (existing?.nids || []));
-      const sylMatch = String(row.id || '').match(/^bsnt26-([a-z0-9]+)-lesson-(\d+)$/);
+      const isCustom = Boolean(metaBlk?.customLesson || /^lesson::/.test(String(row.id || '')) || existing?.customLesson);
+      const incomingTid = (sylMatch && existing?.tid) ? existing.tid : (row.tid || existing?.tid || '');
+      const incomingSid = row.sid || (existing?.sid || S.subjects[0]?.id || '');
+      if (incomingTid && metaBlk?.topicName && Array.isArray(S.topics) && !S.topics.some(t => t && t.id === incomingTid)) {
+        S.topics.push({ id: incomingTid, sid: incomingSid, name: String(metaBlk.topicName) });
+        changed = true;
+      }
       const incoming = {
         id: row.id,
-        sid: row.sid || (existing?.sid || S.subjects[0]?.id || ''),
-        tid: (sylMatch && existing?.tid) ? existing.tid : (row.tid || existing?.tid || ''),
+        sid: incomingSid,
+        tid: incomingTid,
         nids: [...new Set((nids || []).filter(Boolean))],
         name: row.name || (existing?.name || 'Bài soạn'),
         tags: row.tags || '',
@@ -511,6 +542,10 @@ async function syncSharedNotes(silent = true) {
           syllabusKey: existing?.syllabusKey || sylMatch[1],
           sourceFile: existing?.sourceFile || ('bsnt26-' + sylMatch[1] + '-pdf'),
           order: existing?.order || Number(sylMatch[2])
+        } : {}),
+        ...(isCustom ? {
+          customLesson: true,
+          ...(Number.isFinite(Number(metaBlk?.order)) ? { order: Number(metaBlk.order) } : (existing?.order ? { order: existing.order } : {}))
         } : {})
       };
       if (existing) {
@@ -542,15 +577,63 @@ async function syncSharedNotes(silent = true) {
   }
 }
 
+async function pushRemovedLessonsToCloud() {
+  const client = getSbClient();
+  if (!client || !currentUser) return false;
+  const list = [...new Set(Array.isArray(S.removedLessonIds) ? S.removedLessonIds.filter(Boolean) : [])];
+  try {
+    const payload = {
+      sid: '__meta__',
+      tid: '',
+      name: 'Danh sách bài đề cương đã bỏ',
+      tags: '',
+      body: '',
+      blocks: [{ id: '__meta_removed__', type: 'meta', removedLessonIds: list }],
+      updated_by: getMemberName(),
+      updated: today(),
+      updated_at: new Date().toISOString()
+    };
+    const updRes = await client
+      .from('shared_notes')
+      .update(payload)
+      .eq('id', '__cbl_removed_lessons__')
+      .select('id,updated_at');
+    let serverRow = Array.isArray(updRes.data) ? updRes.data[0] : null;
+    let error = updRes.error;
+    if (!error && !serverRow) {
+      const insRes = await client
+        .from('shared_notes')
+        .insert({ ...payload, id: '__cbl_removed_lessons__', user_id: currentUser.id })
+        .select('id,updated_at');
+      error = insRes.error;
+      serverRow = Array.isArray(insRes.data) ? insRes.data[0] : null;
+    }
+    if (error) return false;
+    S.removedLessonsUpdatedAtMs = serverRow?.updated_at ? Date.parse(serverRow.updated_at) : Date.now();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function pushNoteToCloud(noteObj, silent = true) {
   const client = getSbClient();
   if (!client || !currentUser || !noteObj) return false;
   try {
     const cleanBlocks = Array.isArray(noteObj.blocks) ? noteObj.blocks.filter(b => b && b.type !== 'meta') : [];
     const linkedIds = Array.isArray(noteObj.nids) ? [...new Set(noteObj.nids.filter(Boolean))] : [];
-    const blocksPayload = linkedIds.length
-      ? [...cleanBlocks, { id: '__meta_nids__', type: 'meta', nids: linkedIds }]
-      : cleanBlocks;
+    const isCustom = Boolean(noteObj.customLesson || /^lesson::/.test(String(noteObj.id || '')));
+    const customTopicName = (noteObj.tid && !/-group-\d+$/.test(String(noteObj.tid)) && Array.isArray(S.topics))
+      ? (S.topics.find(t => t && t.id === noteObj.tid)?.name || '')
+      : '';
+    const needsMeta = linkedIds.length > 0 || isCustom || Boolean(customTopicName);
+    const metaObj = { id: '__meta_nids__', type: 'meta', nids: linkedIds };
+    if (isCustom) {
+      metaObj.customLesson = true;
+      if (Number.isFinite(Number(noteObj.order))) metaObj.order = Number(noteObj.order);
+    }
+    if (customTopicName) metaObj.topicName = customTopicName;
+    const blocksPayload = needsMeta ? [...cleanBlocks, metaObj] : cleanBlocks;
     const updatePayload = {
       sid: noteObj.sid || '',
       tid: noteObj.tid || '',

@@ -767,6 +767,9 @@ body.dark .qz-pick-item.on{background:#1b2c4e}
 .lib-lesson-sub-bar{display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap;padding:6px 10px 10px}
 .lib-4btn-open{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 35%,var(--line))}
 .lib-4btn-cal{width:36px;padding:0;justify-content:center;color:var(--blue)}
+.lib-4btn-del{width:34px;padding:0;justify-content:center;color:#94a3b8;font-size:13px}
+.lib-4btn-del:hover{color:#dc2626;background:rgba(220,38,38,.08);border-color:rgba(220,38,38,.25)}
+.lib-removed-restore{margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(37,99,235,.05);border:1px dashed rgba(37,99,235,.28)}
 .lib-4btn{position:relative;display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
 .lib-4btn:hover{border-color:var(--blue);background:var(--pale);transform:none}
 .lib-4btn.is-open{border-color:var(--blue);background:#eef4ff;color:var(--blue)}
