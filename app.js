@@ -1427,13 +1427,18 @@ function stopRecCleanup(){
 async function toggleEventRec(id){
   const e=eventBy(id);if(!e)return;
   if(recState.active){
+    if(recState.eventId&&recState.eventId!==id){
+      toast('Đang ghi âm ở một buổi học khác. Hãy dừng buổi đó trước khi ghi tiếp.');
+      return;
+    }
     if(recState.recorder&&recState.recorder.state!=='inactive')recState.recorder.stop();
     else stopRecCleanup();
     return;
   }
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Trình duyệt không hỗ trợ ghi âm microphone.');
   const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-  recState={active:true,eventId:id,recorder:null,stream,chunks:[],recognition:null,timer:null,seconds:0,liveText:''};
+  const priorSec=Array.isArray(e.audioSegments)?e.audioSegments.reduce((s,x)=>s+Number(x.seconds||0),0):0;
+  recState={active:true,eventId:id,recorder:null,stream,chunks:[],recognition:null,timer:null,seconds:0,priorSeconds:priorSec,liveText:''};
   const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(m=>window.MediaRecorder?.isTypeSupported?.(m))||'';
   const recorder=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
   recState.recorder=recorder;
@@ -1441,13 +1446,21 @@ async function toggleEventRec(id){
   recorder.onstop=async()=>{
     const blob=new Blob(recState.chunks,{type:recorder.mimeType||'audio/webm'});
     const live=recState.liveText.trim();
+    const segSec=recState.seconds;
     stopRecCleanup();
     try{
-      e.audioData=await readFile(blob);
-      e.audioMime=blob.type||'audio/webm';
-      if(live&&!e.transcript)e.transcript=live;
+      const dataUrl=await readFile(blob);
+      const mimeType=blob.type||'audio/webm';
+      if(!Array.isArray(e.audioSegments)){
+        e.audioSegments=e.audioData?[{data:e.audioData,mime:e.audioMime||'audio/webm',seconds:0}]:[];
+      }
+      e.audioSegments.push({data:dataUrl,mime:mimeType,seconds:segSec});
+      e.audioData=dataUrl;
+      e.audioMime=mimeType;
+      if(live)e.transcript=e.transcript?(e.transcript.trim()+'\n'+live):live;
       await persist();
-      toast('Đã lưu ghi âm buổi học!');
+      if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});
+      toast('Đã lưu đoạn ghi âm '+e.audioSegments.length+' ('+fmtSec(segSec)+')!');
     }catch(err){toast('Không lưu được ghi âm: '+err.message)}
     if(dlg.open&&eventBy(id))eventDetail(id);
   };
@@ -1498,7 +1511,7 @@ async function aiSummarizeEvent(id){
       const b64=e.audioData.slice(comma+1);
       const mime=(e.audioMime||e.audioData.slice(5,e.audioData.indexOf(';'))||'audio/webm').split(';')[0];
       const prompt='Bạn là trợ lý y khoa. Hãy nghe đoạn ghi âm buổi học/buổi họp về chủ đề "'+e.name+'" và trả về DUY NHẤT một JSON hợp lệ (không bọc markdown) có cấu trúc: {"transcript":"toàn bộ lời thoại tiếng Việt rõ ràng theo từng đoạn","summaryRows":[{"topic":"Chủ đề/Mục","keyPoints":"Nội dung trọng tâm","action":"Việc cần làm/Cần ôn"}]}.';
-      const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(key),{
+      const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(key),{
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
@@ -1521,7 +1534,7 @@ async function aiSummarizeEvent(id){
     if(!baseText&&!e.audioData)throw new Error('Hãy ghi âm buổi học hoặc nhập nội dung trước.');
     if(key&&baseText){
       const prompt='Hãy chuẩn hóa đoạn ghi chép/script buổi học "' + e.name + '" dưới đây thành JSON hợp lệ: {"transcript":"bản script sạch, rõ ý","summaryRows":[{"topic":"Chủ đề","keyPoints":"Ý chính","action":"Cần ôn tập"}]}. Nội dung: ' + baseText;
-      const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key='+encodeURIComponent(key),{
+      const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(key),{
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}})
@@ -1545,9 +1558,15 @@ async function aiSummarizeEvent(id){
 }
 
 function studyNoteToHtml(raw){
-  const s=String(raw||'');
+  let s=String(raw||'');
   if(!s.trim())return '';
-  if(/<(p|div|h[1-6]|ul|ol|li|table|img|br|b|strong|i|em|mark|span)/i.test(s))return clean(s);
+  if(/&lt;(?:\/)?(?:p|div|h[1-6]|ul|ol|li|table|img|br|b|strong|i|em|mark|span)\b/i.test(s)){
+    const d=document.createElement('textarea');
+    d.innerHTML=s;
+    const unesc=d.value;
+    if(/<(p|div|h[1-6]|ul|ol|li|table|img|br|b|strong|i|em|mark|span)\b/i.test(unesc))s=unesc;
+  }
+  if(/<(p|div|h[1-6]|ul|ol|li|table|img|br|b|strong|i|em|mark|span)\b/i.test(s))return clean(s);
   return '<p>'+esc(s).replace(/\n/g,'<br>')+'</p>';
 }
 async function insertEditorImages(editorEl,files){
@@ -1635,10 +1654,15 @@ function eventDetail(id){
     '</div>'+
     '<input hidden style="display:none" type="file" id="eventStudyImg" accept="image/*" multiple>'+
     '<small class="muted">Mẹo: Khi bấm <b>Hoàn thành</b> buổi học, bài soạn tại đây sẽ tự động được lưu về <b>Thư viện</b> (mục Bài soạn tại buổi học) cho các bài đã liên kết.</small></div>';
+  const audioSegs=Array.isArray(e.audioSegments)&&e.audioSegments.length?e.audioSegments:(e.audioData?[{data:e.audioData,mime:e.audioMime||'audio/webm',seconds:0}]:[]);
+  const hasAnyAudio=audioSegs.length>0;
+  const audioPlayersHtml=audioSegs.length>1
+    ? audioSegs.map((seg,i)=>'<div style="margin-top:8px"><small class="muted">Đoạn '+(i+1)+(seg.seconds?' · '+fmtSec(seg.seconds):'')+'</small><audio class="rec-audio" controls src="'+esc(seg.data)+'"></audio></div>').join('')
+    : (hasAnyAudio?'<audio class="rec-audio" controls src="'+esc(audioSegs[0].data)+'"></audio>':'');
   const recHtml='<div class="rec-box"><div class="spread"><h3>🎙 Thu âm &amp; AI Script</h3>'+(!getGeminiKey()?btn('Cài Gemini Key','geminiConfig','','link'):'<small class="muted">Đã sẵn sàng Gemini AI</small>')+'</div>'+
-    '<div class="row" style="margin-top:8px">'+btn(isRec?'⏹ Dừng ghi âm':'🎙 Bắt đầu ghi âm','toggleRec',id,isRec?'primary':'')+(isRec?'<span class="rec-status"><i class="rec-dot"></i>Đang ghi <span id="recClock">'+fmtSec(recState.seconds)+'</span></span>':'')+(e.audioData&&!isRec?'<button type="button" id="aiSummarizeBtn" class="primary" data-a="aiSummarize" data-id="'+esc(id)+'">✨ AI tạo Script &amp; Bảng tóm tắt</button>':'')+(!e.audioData&&!isRec&&(e.transcript||e.studyNote)?'<button type="button" id="aiSummarizeBtn" data-a="aiSummarize" data-id="'+esc(id)+'">✨ Tạo bảng tóm tắt</button>':'')+'</div>'+
+    '<div class="row" style="margin-top:8px">'+btn(isRec?'⏹ Dừng ghi âm':(hasAnyAudio?'🎙 Tiếp tục ghi âm':'🎙 Bắt đầu ghi âm'),'toggleRec',id,isRec?'primary':'')+(isRec?'<span class="rec-status"><i class="rec-dot"></i>Đang ghi <span id="recClock">'+fmtSec(recState.seconds)+'</span></span>':'')+(hasAnyAudio&&!isRec?'<button type="button" id="aiSummarizeBtn" class="primary" data-a="aiSummarize" data-id="'+esc(id)+'">✨ AI tạo Script &amp; Bảng tóm tắt</button>':'')+(!hasAnyAudio&&!isRec&&(e.transcript||e.studyNote)?'<button type="button" id="aiSummarizeBtn" data-a="aiSummarize" data-id="'+esc(id)+'">✨ Tạo bảng tóm tắt</button>':'')+'</div>'+
     (isRec?'<div id="recLiveScript" class="script-box">'+esc(recState.liveText||'Đang lắng nghe giọng nói tiếng Việt…')+'</div>':'')+
-    (e.audioData?'<audio class="rec-audio" controls src="'+esc(e.audioData)+'"></audio>':'')+
+    audioPlayersHtml+
     (e.transcript?'<label style="margin-top:10px">Script buổi học<textarea id="eventTranscriptInput" rows="4">'+esc(e.transcript)+'</textarea></label><div class="row">'+btn('Lưu script','saveTranscript',id)+btn('Chèn vào bài soạn','appendAiToNote',id,'link')+'</div>':'')+
     rowsHtml+'</div>';
   const linkedChipsHtml=linkedNotes.length?'<div class="event-linked-chips">'+linkedNotes.map(ln=>btn('📘 '+esc(ln.name),'note',ln.id,'chip')).join('')+'</div>':'';

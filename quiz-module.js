@@ -1270,7 +1270,7 @@ async function parseQuestionsWithAI(rawText, fileName, subjectName, onProgress) 
       '{"questions":[{"stem":"Nội dung câu hỏi đầy đủ","options":{"A":"...","B":"...","C":"...","D":"..."},"refAnswer":"A hoặc B hoặc C hoặc D (để rỗng nếu file không ghi đáp án)","source":"Tên nguồn/sách/đề trích trong file (nếu không có ghi tên file)","explanation":"Phần giải thích/chú thích có trong file (nếu có)"}]}\n\nVăn bản:\n' + chunks[c];
 
     try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(key), {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
