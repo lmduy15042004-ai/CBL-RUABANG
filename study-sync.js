@@ -17,9 +17,10 @@ function isMissingTableErr(err) {
 function sanitizeEventPayload(ev) {
   const copy = { ...ev };
   delete copy._updatedAtMs;
-  if (typeof copy.audioData === 'string' && copy.audioData.length > 512000) {
-    delete copy.audioData;
-  }
+  // Never store/sync audio recordings to cloud
+  delete copy.audioData;
+  delete copy.audioMime;
+  delete copy.audioSegments;
   return copy;
 }
 
