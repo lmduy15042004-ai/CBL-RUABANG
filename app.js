@@ -180,18 +180,20 @@ function sessionNotesForLesson(lessonId){
 function sessionNoteForLesson(lessonId){return sessionNotesForLesson(lessonId)[0]||null}
 function extraNotesForLesson(lessonId){return S.notes.filter(x=>x.id!==lessonId&&!isPersonalNote(x)&&!isSessionNote(x)&&Array.isArray(x.nids)&&x.nids.includes(lessonId)&&hasWrittenNote(x))}
 function resolveLessonFromTagsOrName(tagsStr='',nameStr='',preferredSid=''){
-  const list=typeof extractCleanTagList==='function'?extractCleanTagList(tagsStr):String(tagsStr||'').split(',').map(x=>x.trim()).filter(Boolean);
+  const rawStr=String(tagsStr||'');
   const codeMap={SAN:'bsnt26-san',NGOAI:'bsnt26-ngoai',GP:'bsnt26-gp',SL:'bsnt26-sl',HS:'bsnt26-hs',DT:'bsnt26-dt'};
   const genericTags=new Set(['ca','bi','lmd','bai soan tai buoi hoc','nhap tu word','de cuong bsnt 2026','de cuong on thi bsnt 2026','khoa truoc','cbl']);
+  const codeRe=/(?:^|[\s,;\[\]])#?(SAN|NGOAI|GP|SL|HS|DT)[-\s_]?0*(\d{1,3})(?:-[A-Z0-9]+)?(?=$|[\s,;\[\]])/gi;
+  let cm;
+  while((cm=codeRe.exec(rawStr))!==null){
+    const sid=codeMap[cm[1].toUpperCase()];
+    const num=Number(cm[2]);
+    const hit=S.notes.find(x=>x&&x.syllabusKey&&x.sid===sid&&Number(x.order)===num);
+    if(hit)return hit;
+  }
+  const list=typeof extractCleanTagList==='function'?extractCleanTagList(rawStr):rawStr.split(/[,;]+/).map(x=>x.trim()).filter(Boolean);
   for(const rawTag of list){
-    const mCode=String(rawTag).trim().match(/^#?(SAN|NGOAI|GP|SL|HS|DT)[-\s_]?0*(\d{1,3})$/i);
-    if(mCode){
-      const sid=codeMap[mCode[1].toUpperCase()];
-      const num=Number(mCode[2]);
-      const hit=S.notes.find(x=>x&&x.syllabusKey&&x.sid===sid&&Number(x.order)===num);
-      if(hit)return hit;
-    }
-    const mBai=String(rawTag).trim().match(/^(?:bai|bài)\s*0*(\d{1,3})$/i);
+    const mBai=String(rawTag).trim().match(/^(?:bai|bài)\s*0*(\d{1,3})(?:\b|[.:])/i);
     if(mBai){
       const num=Number(mBai[1]);
       if(preferredSid){
@@ -798,6 +800,7 @@ async function syncSharedFiles(silent=true){
     const {data,error}=await client.from('shared_files').select('*').order('uploaded_at',{ascending:false});
     if(error)throw error;
     sharedFiles=(data||[]).map(mapSbRow);
+invalidateLessonFilesIndex();
     sharedOnline=true;
     render();
     if(!silent)toast('Đã đồng bộ '+sharedFiles.length+' tài liệu nhóm.');
@@ -2634,6 +2637,16 @@ function editFileForm(id){
       const cleanCode=String(v.docCode||'').trim().replace(/^#+/,'').toUpperCase();
       const rawTags=String(v.tags||'').trim();
       const mergedTags=cleanCode?(rawTags?(rawTags+' [#'+cleanCode+']'):'[#'+cleanCode+']'):rawTags;
+      let finalNid=v.nid||'';
+      let finalTid=v.tid||'';
+      if(!finalNid){
+        const autoNid=resolveLessonIdForFile({sid:v.sid,tid:finalTid,nid:'',docCode:cleanCode,tags:mergedTags});
+        if(autoNid){
+          finalNid=autoNid;
+          const hitNote=note(autoNid);
+          if(hitNote&&!finalTid&&hitNote.tid)finalTid=hitNote.tid;
+        }
+      }
       const cf=formNode.elements.coverFile?.files?.[0];
       let newCoverData=cf?await compressImage(cf,600):'';
       const newDriveLink=String(v.driveLink||'').trim();
@@ -2648,7 +2661,7 @@ function editFileForm(id){
           const {error:cErr}=await client.storage.from(cfg.bucket).upload(cPath,cBlob,{contentType:'image/jpeg',upsert:false});
           if(!cErr){coverUrl=client.storage.from(cfg.bucket).getPublicUrl(cPath).data.publicUrl}
         }
-        const patch={name:cleanName,kind:v.kind,sid:v.sid,tid:v.tid||'',nid:v.nid||'',tags:mergedTags,doc_code:cleanCode,cover_url:coverUrl,updated:today()};
+        const patch={name:cleanName,kind:v.kind,sid:v.sid,tid:finalTid,nid:finalNid,tags:mergedTags,doc_code:cleanCode,cover_url:coverUrl,updated:today()};
         const oldNonDrivePath=(f.storagePath&&!String(f.storagePath).startsWith('gdrive:'))?f.storagePath:'';
         if(newDriveLink&&/^https?:\/\//i.test(newDriveLink)){
           const did=typeof extractGDriveId==='function'?extractGDriveId(newDriveLink):'';
@@ -2668,23 +2681,33 @@ function editFileForm(id){
         }
         const idx=sharedFiles.findIndex(x=>x.id===id);
         if(idx>=0)sharedFiles[idx]={...mapSbRow(dbRow),data:newDriveLink?null:f.data};
+        invalidateLessonFilesIndex();
         const newRole=fileNoteRole({kind:v.kind,tags:mergedTags});
-        if(v.nid&&newRole){
-          if(typeof expandedLessonBars!=='undefined')expandedLessonBars.add(v.nid);
-          if(typeof openLessonDrawers!=='undefined')openLessonDrawers.set(v.nid,'personal');
-          if(newRole.type==='personal'&&typeof openPersonalPopdowns!=='undefined')openPersonalPopdowns.add(v.nid+'::'+newRole.iconId);
+        if(finalNid){
+          if(typeof expandedLessonBars!=='undefined')expandedLessonBars.add(finalNid);
+          if(newRole){
+            if(typeof openLessonDrawers!=='undefined')openLessonDrawers.set(finalNid,'personal');
+            if(newRole.type==='personal'&&typeof openPersonalPopdowns!=='undefined')openPersonalPopdowns.add(finalNid+'::'+newRole.iconId);
+          }else if(typeof openLessonDrawers!=='undefined'){
+            openLessonDrawers.set(finalNid,'files');
+          }
         }
         dlg.close();render();askSyncAfterSave('Đã cập nhật phân loại cho "'+cleanName+'".');
         return;
       }
-      f.name=cleanName;f.kind=v.kind;f.sid=v.sid;f.tid=v.tid||'';f.nid=v.nid||'';f.docCode=cleanCode;f.tags=mergedTags;f.updated=today();
+      f.name=cleanName;f.kind=v.kind;f.sid=v.sid;f.tid=finalTid;f.nid=finalNid;f.docCode=cleanCode;f.tags=mergedTags;f.updated=today();
       if(v.removeCover)f.coverData='';
       if(newCoverData)f.coverData=newCoverData;
+      invalidateLessonFilesIndex();
       const newRole=fileNoteRole({kind:v.kind,tags:mergedTags});
-      if(v.nid&&newRole){
-        if(typeof expandedLessonBars!=='undefined')expandedLessonBars.add(v.nid);
-        if(typeof openLessonDrawers!=='undefined')openLessonDrawers.set(v.nid,'personal');
-        if(newRole.type==='personal'&&typeof openPersonalPopdowns!=='undefined')openPersonalPopdowns.add(v.nid+'::'+newRole.iconId);
+      if(finalNid){
+        if(typeof expandedLessonBars!=='undefined')expandedLessonBars.add(finalNid);
+        if(newRole){
+          if(typeof openLessonDrawers!=='undefined')openLessonDrawers.set(finalNid,'personal');
+          if(newRole.type==='personal'&&typeof openPersonalPopdowns!=='undefined')openPersonalPopdowns.add(finalNid+'::'+newRole.iconId);
+        }else if(typeof openLessonDrawers!=='undefined'){
+          openLessonDrawers.set(finalNid,'files');
+        }
       }
       await saved('Đã cập nhật phân loại tài liệu!');askSyncAfterSave('Đã cập nhật phân loại cho "'+cleanName+'".');
     },'Lưu thay đổi');
