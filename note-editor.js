@@ -290,9 +290,79 @@ function blocksToHtml(blocks) {
   }).join('');
 }
 
+function formatLegacyFrameHtml(html) {
+  let s = String(html || '').trim();
+  if (!s) return '';
+  s = s.replace(/^((?:<b>|<strong>)[^<]{2,90}(?:<\/b>|<\/strong>))\s+(?=\S)/i, '$1<br>');
+  s = s.replace(/([:.!?;)…]|\u2026)\s+((?:<(?:b|strong)>)?\d+[.)](?:<\/(?:b|strong)>)?\s+)/g, '$1<br>$2');
+  s = s.replace(/(\s)((?:<(?:b|strong)>)?[2-9]\d*[.)](?:<\/(?:b|strong)>)?\s+)/g, '<br>$2');
+  return s;
+}
+
+function repairLegacyPipeFrames(blocks) {
+  if (!Array.isArray(blocks) || blocks.length < 3) return blocks;
+  const plain = b => String(b?.html || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').trim();
+  const isEmptyPipeHeader = s => /^\|[\s|]*\|$/.test(s);
+  const isPipeSep = s => s.includes('|') && /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(s);
+  const splitPipeHtml = h => {
+    let t = String(h || '').trim();
+    t = t.replace(/^\|\s*/, '').replace(/\s*\|$/, '');
+    return t.split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, '|').trim());
+  };
+
+  let out = null;
+  let i = 0;
+  while (i < blocks.length) {
+    const b0 = blocks[i];
+    if (
+      b0 && b0.type === 'p' &&
+      i + 2 < blocks.length &&
+      blocks[i + 1]?.type === 'p' &&
+      blocks[i + 2]?.type === 'p' &&
+      isEmptyPipeHeader(plain(b0)) &&
+      isPipeSep(plain(blocks[i + 1])) &&
+      plain(blocks[i + 2]).includes('|')
+    ) {
+      if (!out) out = blocks.slice(0, i);
+      const bodyRows = [];
+      let j = i + 2;
+      while (j < blocks.length && blocks[j]?.type === 'p') {
+        const pt = plain(blocks[j]);
+        if (!pt.includes('|') || pt.length <= 1) break;
+        bodyRows.push(splitPipeHtml(blocks[j].html));
+        j++;
+      }
+      if (bodyRows.length && bodyRows.every(r => r.length === 1)) {
+        const innerHtml = bodyRows.map(r => formatLegacyFrameHtml(r[0])).filter(Boolean).join('<br>');
+        out.push({
+          id: b0.id || ('b-frame-' + i),
+          type: 'callout',
+          icon: '📘',
+          tone: 'blue',
+          align: 'left',
+          html: innerHtml
+        });
+      } else if (bodyRows.length) {
+        out.push({
+          id: b0.id || ('b-tbl-' + i),
+          type: 'table',
+          headerRow: false,
+          rows: bodyRows
+        });
+      }
+      i = j;
+      continue;
+    }
+    if (out) out.push(blocks[i]);
+    i++;
+  }
+  return out || blocks;
+}
+
 function renderNoteBlocksView(n) {
-  const blocks = Array.isArray(n.blocks) ? n.blocks.filter(b => b && b.type !== 'meta') : null;
-  if (!blocks || !blocks.length) return clean(n.body || '');
+  const rawBlocks = Array.isArray(n.blocks) ? n.blocks.filter(b => b && b.type !== 'meta') : null;
+  if (!rawBlocks || !rawBlocks.length) return clean(n.body || '');
+  const blocks = repairLegacyPipeFrames(rawBlocks);
 
   return '<div class="nb-view">' + blocks.map((b, idx) => {
     const al = 'text-align:' + (b.align || 'left');
@@ -1119,7 +1189,8 @@ function openNotionNoteEditor(n = {}) {
     tags: n.tags || '',
     blocks: (() => {
       const contentBlocks = Array.isArray(n.blocks) ? n.blocks.filter(b => b && b.type !== 'meta') : [];
-      return contentBlocks.length ? JSON.parse(JSON.stringify(contentBlocks)) : htmlToBlocks(n.body || '');
+      const base = contentBlocks.length ? JSON.parse(JSON.stringify(contentBlocks)) : htmlToBlocks(n.body || '');
+      return repairLegacyPipeFrames(base);
     })(),
     _linkEventId: n._linkEventId || ''
   };
