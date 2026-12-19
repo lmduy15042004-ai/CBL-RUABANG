@@ -366,19 +366,27 @@ function filesForTopic(tid){return [...sharedFiles.map(f=>({...f,shared:true})),
 function hasWrittenNote(n){if(!n)return false;if(n.learned||n.updatedBy)return true;if(Array.isArray(n.blocks)&&n.blocks.length)return true;const b=String(n.body||'');if(!n.syllabusKey)return b.replace(/<[^>]+>/g,'').trim().length>0;return /<img\b|data-nb-block|<h3>📝/i.test(b)}
 function extractCode(f){if(f.docCode)return f.docCode;const m=String(f.tags||'').match(/\[?#([A-Za-z0-9_-]{2,24})\]?/);return m?m[1]:''}
 let sharedFiles=[], sharedOnline=false, sbClient=null, sbChannel=null, currentUser=null, authTab='login';
+function getLocalFullName(){try{return (localStorage.getItem('co_ba_la_member')||'').trim()}catch{return ''}}
+function getLocalDisplayName(){try{return (localStorage.getItem('co_ba_la_display_name')||'').trim()}catch{return ''}}
 function getMemberName(){
+  if(currentUser?.displayName)return currentUser.displayName;
+  const localDisp=getLocalDisplayName();
+  if(localDisp)return localDisp;
   if(currentUser?.fullName)return currentUser.fullName;
+  const localFull=getLocalFullName();
+  if(localFull)return localFull;
   if(currentUser?.email)return currentUser.email.split('@')[0];
-  try{return localStorage.getItem('co_ba_la_member')||'Khách'}catch{return 'Khách'}
+  return 'Khách';
 }
 function updateAvatar(){
   const el=$('#profile');if(!el)return;
   if(!currentUser){el.textContent='Đăng nhập';el.title='Đăng nhập / Đăng ký thành viên';return}
   const name=getMemberName();
+  const full=currentUser.fullName||'';
   const parts=name.trim().split(/\s+/);
   const initials=parts.length>=2?(parts[0][0]+parts[parts.length-1][0]).toUpperCase():name.slice(0,2).toUpperCase();
   el.textContent=initials||'TV';
-  el.title=name+' ('+(currentUser.email||'')+') — Nhấn để xem tài khoản';
+  el.title=(full&&full!==name?(name+' · '+full):name)+' ('+(currentUser.email||'')+') — Nhấn để xem tài khoản';
 }
 function getSbConfig(){
   let localCfg=null;
@@ -618,7 +626,12 @@ function bindAuthGate(){
 }
 function setUserFromSession(session){
   const u=session?.user;
-  currentUser=u?{id:u.id,email:u.email||'',fullName:(u.user_metadata?.full_name||u.email?.split('@')[0]||'Thành viên').trim()}:null;
+  currentUser=u?{
+    id:u.id,
+    email:u.email||'',
+    fullName:(u.user_metadata?.full_name||getLocalFullName()||u.email?.split('@')[0]||'Thành viên').trim(),
+    displayName:(u.user_metadata?.display_name||getLocalDisplayName()||'').trim()
+  }:null;
   updateAvatar();
   if(authGateChecked)updateAuthGate(false);
 }
@@ -827,7 +840,8 @@ function authModal(tab=authTab){
   const client=getSbClient();
   if(!client)return sbConfigForm();
   if(currentUser){
-    modal('Tài khoản thành viên','<p><b>Họ tên:</b> '+esc(currentUser.fullName)+'</p><p><b>Email:</b> '+esc(currentUser.email)+'</p><div class="actions">'+btn('Đổi tên hiển thị','editDisplayName')+btn('Đăng xuất','logout','','primary')+'</div>');
+    const disp=currentUser.displayName||currentUser.fullName;
+    modal('Tài khoản thành viên','<p><b>Họ và tên:</b> '+esc(currentUser.fullName)+'</p><p><b>Tên hiện diện trên web:</b> '+esc(disp)+'</p><p><b>Email:</b> '+esc(currentUser.email)+'</p><div class="actions">'+btn('✎ Chỉnh họ tên / tên hiện diện','editDisplayName')+btn('Đăng xuất','logout','','primary')+'</div>');
     return;
   }
   const isReg=tab==='register';
@@ -886,15 +900,33 @@ function authModal(tab=authTab){
   }
 }
 function editDisplayNameForm(){
-  if(!currentUser)return authModal('login');
-  form('Đổi tên hiển thị',field('Họ và tên','fullName',currentUser.fullName,'text',true),async v=>{
-    const client=getSbClient();
-    const name=v.fullName.trim()||'Thành viên';
-    const {data,error}=await client.auth.updateUser({data:{full_name:name}});
-    if(error)throw error;
-    if(data?.user)currentUser.fullName=name;
-    updateAvatar();dlg.close();render();toast('Đã cập nhật tên: '+name);
-  });
+  const curFull=currentUser?.fullName||getLocalFullName()||'';
+  const curDisp=currentUser?.displayName||getLocalDisplayName()||'';
+  form('Chỉnh họ tên & tên hiện diện',
+    field('Họ và tên','fullName',curFull,'text',true)+
+    field('Tên hiện diện trên web (để trống sẽ dùng họ và tên)','displayName',curDisp,'text',false)+
+    '<p style="font-size:12px;opacity:.75;margin:4px 0 0">Tên hiện diện sẽ hiển thị trên ảnh đại diện góc trên, tài liệu tải lên, bài soạn và lịch học nhóm.</p>',
+    async v=>{
+      const fullName=v.fullName.trim()||'Thành viên';
+      const displayName=v.displayName.trim();
+      try{
+        localStorage.setItem('co_ba_la_member',fullName);
+        if(displayName)localStorage.setItem('co_ba_la_display_name',displayName);
+        else localStorage.removeItem('co_ba_la_display_name');
+      }catch{}
+      if(currentUser){
+        const client=getSbClient();
+        if(client){
+          const {data,error}=await client.auth.updateUser({data:{full_name:fullName,display_name:displayName}});
+          if(error)throw error;
+          if(data?.user){currentUser.fullName=fullName;currentUser.displayName=displayName;}
+        }else{
+          currentUser.fullName=fullName;currentUser.displayName=displayName;
+        }
+      }
+      updateAvatar();dlg.close();render();
+      toast('Đã cập nhật: '+(displayName||fullName));
+    },'Lưu thay đổi');
 }
 function sbConfigForm(){const cfg=getSbConfig();form('Kết nối Supabase (Chia sẻ nhóm)','<p>Dán <b>Project URL</b> và <b>Anon Public Key</b> từ Supabase Dashboard. Để áp dụng cho mọi thành viên, hãy lưu 2 giá trị này vào file <code>supabase-config.js</code> trên GitHub.</p>'+field('Project URL','url',cfg.url.includes('YOUR_PROJECT_ID')?'':cfg.url,'url',true)+field('Anon Public Key','anonKey',cfg.anonKey.includes('YOUR_SUPABASE_ANON_KEY')?'':cfg.anonKey,'text',true)+field('Tên Storage Bucket','bucket',cfg.bucket,'text',true),async v=>{try{localStorage.setItem('co_ba_la_sb_cfg',JSON.stringify({url:v.url.trim(),anonKey:v.anonKey.trim(),bucket:v.bucket.trim()||'cobala-files'}))}catch{}sbClient=null;dlg.close();await initAuth();await syncSharedFiles(false);connectSharedStream()})}
 function seed(){
@@ -2604,7 +2636,7 @@ function rate(i){let n=note(reviewId);let step=i===0?0:i===1?Math.max(0,n.step-1
 function schedule(n){form('Lên lịch ôn tập',field('Ngày ôn tiếp theo','date',n.due||plus(today(),S.intervals[0]),'date',true),async v=>{n.due=v.date;n._progUpdatedAtMs=Date.now();if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();await saved()})}
 const sum=a=>a.reduce((x,s)=>x+s.minutes,0), progress=n=>'<div class="bar"><i style="width:'+n+'%"></i></div>';
 function stats(){let total=sum(S.sessions),days=Array.from({length:30},(_,i)=>plus(today(),i-29)),values=days.map(d=>sum(S.sessions.filter(s=>s.date===d))),max=Math.max(1,...values),master=t=>{let ns=S.notes.filter(n=>n.tid===t.id);return ns.length?Math.round(ns.reduce((a,n)=>a+n.mastery,0)/ns.length):0},week=Array.from({length:7},(_,i)=>sum(S.sessions.filter(s=>s.date===plus(monday(today()),i))));return head('Tiến độ học tập','Theo dõi thời gian học, kết quả theo môn và mức độ thành thạo.')+'<div class="kpis">'+[['Tổng giờ học',minutes(total)],['Chuỗi ngày liên tiếp',streak()],['Bài soạn',S.notes.length],['Chủ đề hoàn thành',S.topics.filter(t=>master(t)===100).length],['Nhiệm vụ còn lại',S.events.filter(e=>e.status!=='Đã hoàn thành').length],['Bài đến hạn ôn',due().length]].map(([l,v])=>'<div class="card"><small>'+l+'</small><strong>'+v+'</strong></div>').join('')+'</div>'+section('Thời gian học')+'<div class="layout"><article class="card"><h3>Xu hướng 30 ngày</h3><small>Phút học mỗi ngày · cao nhất '+max+' phút</small><svg viewBox="0 0 300 100" class="chart" preserveAspectRatio="none" role="img" aria-label="Biểu đồ thời gian học 30 ngày"><polyline fill="none" stroke="#4773bd" stroke-width="2" points="'+values.map((v,i)=>i*300/29+','+(95-85*v/max)).join(' ')+'"/></svg><small>'+fmt(days[0])+' — '+fmt(today())+'</small></article><article class="card"><h3>Phân bố tuần này</h3><div class="hist">'+week.map((v,i)=>'<div><small>'+v+'</small><i style="height:'+v/Math.max(1,...week)*64+'px"></i><small>'+['T2','T3','T4','T5','T6','T7','CN'][i]+'</small></div>').join('')+'</div></article></div>'+section('Nhật ký 30 ngày')+'<div class="card heat">'+days.map((d,i)=>'<i title="'+fmt(d)+' · '+values[i]+' phút" style="background:rgba(45,134,108,'+(.08+.92*values[i]/max)+')"></i>').join('')+'</div>'+section('Kết quả theo môn')+'<div class="detail"><div class="card"><h3>Tiến độ môn học</h3>'+S.subjects.map(s=>{let es=S.events.filter(e=>e.sid===s.id),count=es.filter(e=>e.status==='Đã hoàn thành').length;return '<p>'+esc(s.name)+' · '+count+'/'+es.length+' buổi</p>'+progress(es.length?count*100/es.length:0)}).join('')+'</div><div class="card"><h3>Mức độ thành thạo</h3>'+S.topics.map(t=>'<small>'+esc(t.name)+' · '+master(t)+'%</small>'+progress(master(t))).join('')+'</div></div>'}
-function settings(){const cfg=getSbConfig();const gdOn=typeof isGDriveConfigured==='function'&&isGDriveConfigured();const ssTxt=typeof studySyncMissingTables!=='undefined'&&studySyncMissingTables?'Chưa tạo bảng (chạy mục 12 SQL)':(typeof studySyncOnline!=='undefined'&&studySyncOnline?'Đã đồng bộ':'Chờ kết nối');return head('Cài đặt','Quản lý tài khoản thành viên, kết nối Supabase, Google Drive nhóm và dữ liệu cá nhân.')+'<div class="card"><h3>Thành viên &amp; Chia sẻ nhóm (Supabase + Google Drive)</h3><p>'+(currentUser?'Đang đăng nhập: <b>'+esc(currentUser.fullName)+'</b> ('+esc(currentUser.email)+')':'Chưa đăng nhập tài khoản thành viên')+' · Supabase: <b>'+(sharedOnline?'Đã đồng bộ ('+sharedFiles.length+' tài liệu nhóm)':(isSbConfigured(cfg)?'Chưa kết nối hoặc chưa đăng nhập':'Chưa cấu hình'))+'</b> · Lịch &amp; tiến độ: <b>'+ssTxt+'</b> · Google Drive: <b>'+(gdOn?'● Đã kết nối (0 MB Supabase Storage)':'○ Chưa gắn Bridge')+'</b></p><div class="filters">'+btn(currentUser?'Tài khoản / Đăng xuất':'Đăng nhập / Đăng ký','openAuth')+btn('☁ Cấu hình Google Drive','gdriveConfig','',gdOn?'':'primary')+btn('Cấu hình Supabase','sbConfig')+btn('Cấu hình Gemini AI','geminiConfig')+btn('↻ Đồng bộ ngay','syncShared')+'</div>'+section('Giao diện')+'<div>'+btn(S.dark?'Chuyển sang giao diện sáng':'Chuyển sang giao diện tối','dark')+'</div>'+section('Khoảng cách ôn tập')+'<p>'+S.intervals.join(' · ')+' ngày</p>'+btn('Điều chỉnh','intervals')+section('Dữ liệu cá nhân')+'<p>Bài soạn, lịch học và tiến độ cá nhân lưu trên trình duyệt này. Tài liệu nhóm lưu trên Google Drive / Supabase.</p><div class="filters">'+btn('Xuất bản sao JSON','export')+btn('Nhập bản sao JSON','import')+btn('Xóa dữ liệu mẫu','clearDemo')+'</div></div>'}
+function settings(){const cfg=getSbConfig();const gdOn=typeof isGDriveConfigured==='function'&&isGDriveConfigured();const ssTxt=typeof studySyncMissingTables!=='undefined'&&studySyncMissingTables?'Chưa tạo bảng (chạy mục 12 SQL)':(typeof studySyncOnline!=='undefined'&&studySyncOnline?'Đã đồng bộ':'Chờ kết nối');const dispName=getMemberName();const fullName=currentUser?.fullName||getLocalFullName()||'';return head('Cài đặt','Quản lý tài khoản thành viên, họ tên hiển thị, kết nối Supabase, Google Drive nhóm và dữ liệu cá nhân.')+'<div class="card"><h3>Thành viên &amp; Chia sẻ nhóm (Supabase + Google Drive)</h3><p>'+(currentUser?'Đang đăng nhập: <b>'+esc(fullName)+'</b>'+(dispName&&dispName!==fullName?' · Hiện diện trên web: <b>'+esc(dispName)+'</b>':' · Hiện diện: <b>'+esc(dispName)+'</b>')+' ('+esc(currentUser.email)+')':'Chưa đăng nhập · Tên hiện diện cục bộ: <b>'+esc(dispName)+'</b>')+' · Supabase: <b>'+(sharedOnline?'Đã đồng bộ ('+sharedFiles.length+' tài liệu nhóm)':(isSbConfigured(cfg)?'Chưa kết nối hoặc chưa đăng nhập':'Chưa cấu hình'))+'</b> · Lịch &amp; tiến độ: <b>'+ssTxt+'</b> · Google Drive: <b>'+(gdOn?'● Đã kết nối (0 MB Supabase Storage)':'○ Chưa gắn Bridge')+'</b></p><div class="filters">'+btn(currentUser?'Tài khoản / Đăng xuất':'Đăng nhập / Đăng ký','openAuth')+btn('✎ Chỉnh họ tên / tên hiện diện','editDisplayName','','primary')+btn('☁ Cấu hình Google Drive','gdriveConfig','',gdOn?'':'primary')+btn('Cấu hình Supabase','sbConfig')+btn('Cấu hình Gemini AI','geminiConfig')+btn('↻ Đồng bộ ngay','syncShared')+'</div>'+section('Giao diện')+'<div>'+btn(S.dark?'Chuyển sang giao diện sáng':'Chuyển sang giao diện tối','dark')+'</div>'+section('Khoảng cách ôn tập')+'<p>'+S.intervals.join(' · ')+' ngày</p>'+btn('Điều chỉnh','intervals')+section('Dữ liệu cá nhân')+'<p>Bài soạn, lịch học và tiến độ cá nhân lưu trên trình duyệt này. Tài liệu nhóm lưu trên Google Drive / Supabase.</p><div class="filters">'+btn('Xuất bản sao JSON','export')+btn('Nhập bản sao JSON','import')+btn('Xóa dữ liệu mẫu','clearDemo')+'</div></div>'}
 function render(){let p=location.hash.slice(1);if(p==='notes'){p='lib';libTab='notes'}page=pages[p]?p:'home';document.body.classList.toggle('dark',S.dark);$('#nav').innerHTML=Object.entries(pages).map(([k,l])=>'<a class="'+(page===k?'on':'')+'" href="#'+k+'">'+ic(k)+l+'</a>').join('');app.innerHTML=({home,cal:calendar,lib:library,review:reviewPage,stats,settings})[page]();if(page==='review'&&typeof bindQuizTakeEditors==='function')bindQuizTakeEditors();if(page==='lib'&&activeNote&&typeof bindNoteViewScrollSpy==='function')bindNoteViewScrollSpy();clearInterval(timer);if(page==='home'){clock();timer=setInterval(()=>{if($('#count')&&!upcoming().length)render();else clock()},1000)}}
 function removeItem(key,id){let x=S[key].find(a=>a.id===id);if(!x)return;if(key==='subjects'&&['notes','files','events','topics','sessions'].some(k=>S[k].some(t=>t.sid===id)))return toast('Môn đang chứa dữ liệu. Hãy chuyển hoặc xóa nội dung trước.');if(!confirm('Xóa “'+x.name+'”?'))return;S[key]=S[key].filter(t=>t.id!==id);if(key==='topics')for(let k of ['notes','files','events'])S[k].filter(n=>n.tid===id).forEach(n=>n.tid='');if(key==='notes'){for(let k of ['files','events'])S[k].filter(a=>a.nid===id).forEach(a=>a.nid='');S.reviews=S.reviews.filter(r=>r.nid!==id);activeNote='';if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync()}if(key==='events'&&typeof deleteUserEvent==='function')deleteUserEvent(id).catch(()=>{});return saved('Đã xóa')}
 async function convertSessionNoteToPersonal(noteId,lessonId,iconId){
