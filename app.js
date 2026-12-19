@@ -1744,12 +1744,15 @@ function docCard(n){
   const cm=resolveDocCat(n);
   const code=extractCode(n);
   const linked=n.nid?note(n.nid):null;
+  const skipCatNorm=new Set([cm?.label,cm?.shortTag].filter(Boolean).map(normalize));
+  const customTags=extractCleanTagList(n.tags).filter(t=>!skipCatNorm.has(normalize(t)));
+  const tagsHtml=customTags.slice(0,4).map(t=>'<span class="doc-tag-pill">'+esc(t)+'</span>').join('')+(customTags.length>4?'<span class="doc-tag-pill doc-tag-more">+'+(customTags.length-4)+'</span>':'');
   const coverStyle=coverSrc?'--cover:'+esc(s.color)+';background:linear-gradient(180deg,rgba(16,35,92,.22),rgba(16,35,92,.72)),url(\''+esc(coverSrc)+'\') center/cover no-repeat':'--cover:'+esc(s.color);
   const isNote=n.kind==='Bài soạn';
   const isSysPdf=/^bsnt26-.*-pdf$/.test(String(n.id));
   const canDel=isNote?(!n.syllabusKey||hasWrittenNote(n)):(!isSysPdf&&(!n.shared||canDeleteShared(n)));
   const delAct=isNote?'delNote':(n.shared?'delSharedFile':'delFile');
-  return '<div class="card doc" role="button" tabindex="0" data-a="'+(isNote?'note':'file')+'" data-id="'+esc(n.id)+'"><div class="cover '+(n.ext&&!coverSrc?'paper':'')+(coverSrc?' has-img':'')+'" style="'+coverStyle+'">'+(canDel?'<button type="button" class="doc-del-btn" data-a="'+delAct+'" data-id="'+esc(n.id)+'" title="Xóa '+(isNote?'bài soạn':'tệp')+'">🗑</button>':'')+'<small>'+esc(cm?cm.label:n.kind.toUpperCase())+'</small><b>'+esc(n.name.replace(/\.(pdf|docx|pptx)$/i,''))+'</b><small>'+esc(s.name.toUpperCase())+'</small></div><div class="docbody"><b>'+esc(n.name)+'</b><small>'+esc(topic(n.tid))+(linked?' · ↳ '+esc(linked.name):'')+'</small><div class="doc-badges">'+(code?'<span class="code-pill">#'+esc(code)+'</span>':'')+(cm?'<span class="cat-pill '+cm.cls+'">'+docCatSvg(cm.id)+' '+esc(cm.shortTag)+'</span>':'')+(n.shared?'<span class="shared-badge">Chia sẻ · '+esc(n.uploadedBy||'Thành viên')+'</span>':'')+'</div><small>'+fmt(n.updated)+'</small></div></div>';
+  return '<div class="card doc" role="button" tabindex="0" data-a="'+(isNote?'note':'file')+'" data-id="'+esc(n.id)+'"><div class="cover '+(n.ext&&!coverSrc?'paper':'')+(coverSrc?' has-img':'')+'" style="'+coverStyle+'">'+(canDel?'<button type="button" class="doc-del-btn" data-a="'+delAct+'" data-id="'+esc(n.id)+'" title="Xóa '+(isNote?'bài soạn':'tệp')+'">🗑</button>':'')+'<small>'+esc(cm?cm.label:n.kind.toUpperCase())+'</small><b>'+esc(n.name.replace(/\.(pdf|docx|pptx)$/i,''))+'</b><small>'+esc(s.name.toUpperCase())+'</small></div><div class="docbody"><b>'+esc(n.name)+'</b><small>'+esc(topic(n.tid))+(linked?' · ↳ '+esc(linked.name):'')+'</small><div class="doc-badges">'+(code?'<span class="code-pill">#'+esc(code)+'</span>':'')+(cm?'<span class="cat-pill '+cm.cls+'">'+docCatSvg(cm.id)+' '+esc(cm.shortTag)+'</span>':'')+tagsHtml+(n.shared?'<span class="shared-badge">Chia sẻ · '+esc(n.uploadedBy||'Thành viên')+'</span>':'')+'</div><small>'+fmt(n.updated)+'</small></div></div>';
 }
 const QUICK_DOC_TAGS=['TBL 2026-2027','ĐHYD','Slide Bộ môn','Đề cương BSNT','CBL','Sơ đồ','Guideline','Case lâm sàng','Trắc nghiệm','Tóm tắt AI'];
 const CAT_NORM_SET=new Set(['tu soan ai','tu soan · ai','khoa truoc','bo mon','tham khao']);
@@ -1777,7 +1780,9 @@ function getUsedLibraryTags(){
       map.get(key).count++;
     }
   }
-  return [...map.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,16).map(([key,v])=>({key,label:v.label,count:v.count}));
+  return [...map.entries()]
+    .sort((a,b)=>(b[1].count-a[1].count)||a[1].label.localeCompare(b[1].label,'vi'))
+    .map(([key,v])=>({key,label:v.label,count:v.count}));
 }
 function matchesKindFilter(n,k){
   if(!k)return true;
@@ -2002,7 +2007,8 @@ function renderUnifiedOutlineSection(nq){
       const sObj=sByLesson.get(n.id)||null;
       const pList=pByLesson.get(n.id)||[];
       if(libTag){
-        const hasTag=[n,sObj,...pList.map(x=>x.note)].filter(Boolean).some(x=>extractCleanTagList(x.tags).some(t=>normalize(t)===libTag));
+        const attachedFiles=filesByNid.get(n.id)||[];
+        const hasTag=[n,sObj,...pList.map(x=>x.note),...attachedFiles].filter(Boolean).some(x=>extractCleanTagList(x.tags).some(t=>normalize(t)===libTag));
         if(!hasTag)return false;
       }
       if(!nq)return true;
@@ -2016,9 +2022,12 @@ function renderUnifiedOutlineSection(nq){
 
     const topicBlocks=subTopics.map(t=>{
       const chapNotes=subNotes.filter(n=>n.tid===t.id).filter(matchesNote);
-      const chapFiles=(filesByTid.get(t.id)||[]).filter(f=>!nq||normalize([f.name,extractCode(f),f.tags,t.name].join(' ')).includes(nq));
-      const chapQuizzes=(quizByTid.get(t.id)||[]).filter(q=>!nq||normalize([q.title,q.tags,t.name].join(' ')).includes(nq));
-      if(nq&&!chapNotes.length&&!chapFiles.length&&!chapQuizzes.length&&!normalize(t.name).includes(nq))return '';
+      const chapFiles=(filesByTid.get(t.id)||[]).filter(f=>{
+        if(libTag&&!extractCleanTagList(f.tags).some(tg=>normalize(tg)===libTag))return false;
+        return !nq||normalize([f.name,extractCode(f),f.tags,t.name].join(' ')).includes(nq);
+      });
+      const chapQuizzes=(quizByTid.get(t.id)||[]).filter(q=>!libTag&&(!nq||normalize([q.title,q.tags,t.name].join(' ')).includes(nq)));
+      if((nq||libTag)&&!chapNotes.length&&!chapFiles.length&&!chapQuizzes.length&&(!nq||!normalize(t.name).includes(nq)))return '';
       const isChapOpen=Boolean(nq||libTag)||!libCollapsedChaps.has(t.id);
       const chapFilesHtml=chapFiles.length
         ? '<div class="lib-chap-files">'+chapFiles.map(f=>{const canDelF=!/^bsnt26-.*-pdf$/.test(String(f.id))&&(!f.shared||canDeleteShared(f));return '<span class="lib-mini-file-wrap"><button type="button" class="chip lib-chap-file-chip" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">'+docChipPrefix(f)+'<span>'+esc(f.name)+'</span></button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp" aria-label="Xóa tệp">✕</button>':'')+'</span>'}).join('')+'</div>'
