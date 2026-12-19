@@ -341,12 +341,27 @@
     return s;
   }
 
+  function formatBoxCellHtml(html) {
+    let s = String(html || '').trim();
+    if (!s) return '';
+    // Put bold box title on its own line when MarkItDown flattened it with body text
+    s = s.replace(/^(<b>[^<]{2,90}<\/b>)\s+(?=\S)/i, '$1<br>');
+    // Restore line breaks before flattened numbered list items: "…: 1. … 2. …" or "…: <b>1.</b> …"
+    s = s.replace(/([:.!?;)…]|\u2026)\s+((?:<b>)?\d+[.)](?:<\/b>)?\s+)/g, '$1<br>$2');
+    s = s.replace(/(\s)((?:<b>)?[2-9]\d*[.)](?:<\/b>)?\s+)/g, '<br>$2');
+    return s;
+  }
+
   function parseMarkdownToBlocks(mdText) {
     const lines = String(mdText || '').replace(/\r\n?/g, '\n').split('\n');
     const blocks = [];
     let i = 0;
 
-    const isTableSep = ln => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(ln.trim());
+    const isTableSep = ln => {
+      const t = ln.trim();
+      if (!t.includes('|')) return false;
+      return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(t);
+    };
     const splitRow = ln => {
       let t = ln.trim();
       if (t.startsWith('|')) t = t.slice(1);
@@ -359,13 +374,25 @@
       const trimmed = raw.trim();
       if (!trimmed) { i++; continue; }
 
-      // Markdown table
+      // Markdown table (including 1-column Word framed boxes like "| |\n| --- |\n| ... |")
       if (trimmed.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        const rows = [splitRow(trimmed).map(c => inlineMdToHtml(c))];
+        const headerCells = splitRow(trimmed).map(c => inlineMdToHtml(c));
+        const rows = [headerCells];
         i += 2;
         while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim().length > 1) {
           rows.push(splitRow(lines[i]).map(c => inlineMdToHtml(c)));
           i++;
+        }
+        const isAllEmptyHeader = headerCells.every(c => !String(c || '').replace(/<[^>]+>/g, '').trim());
+        const isSingleColBox = rows.length >= 2 && rows.every(r => r.length === 1) && isAllEmptyHeader;
+        if (isSingleColBox) {
+          const innerHtml = rows.slice(1).map(r => formatBoxCellHtml(r[0])).filter(Boolean).join('<br>');
+          blocks.push(makeBlock('callout', { icon: '📘', tone: 'blue', html: innerHtml }));
+          continue;
+        }
+        if (isAllEmptyHeader && rows.length >= 2) {
+          blocks.push(makeBlock('table', { rows: rows.slice(1), headerRow: false }));
+          continue;
         }
         blocks.push(makeBlock('table', { rows }));
         continue;
@@ -667,7 +694,11 @@
           }
         });
         mdLines.push('');
-        if (rowsHtml.length) blocks.push(makeBlock('table', { rows: rowsHtml }));
+        if (rowsHtml.length === 1 && rowsHtml[0].length === 1) {
+          blocks.push(makeBlock('callout', { icon: '📘', tone: 'blue', html: rowsHtml[0][0] }));
+        } else if (rowsHtml.length) {
+          blocks.push(makeBlock('table', { rows: rowsHtml }));
+        }
       }
     }
 

@@ -296,7 +296,7 @@ body.dark .nb-sync-pill.ok{background:#1b3e33;color:#8ee3c5}
 .nb-todo-cb{width:18px!important;height:18px;margin-top:8px;flex-shrink:0;cursor:pointer}
 .nb-todo-row.done .nb-edit{text-decoration:line-through;opacity:.65}
 .nb-dot{font-size:22px;line-height:1.35;color:var(--blue);font-weight:700;flex-shrink:0}
-.nb-callout-edit,.nb-v-callout{display:flex;align-items:flex-start;gap:10px;padding:11px 14px;border-radius:10px;border-left:4px solid var(--blue);background:#eef4ff}
+.nb-callout-edit,.nb-v-callout{display:flex;align-items:flex-start;gap:10px;padding:11px 14px;border-radius:10px;border:1px solid #bfdbfe;border-left:4px solid var(--blue);background:#eef4ff}
 .nb-tone-green{border-left-color:#129a6b!important;background:#e9f8f2!important}
 .nb-tone-amber{border-left-color:#e5930a!important;background:#fff7e6!important}
 .nb-tone-rose{border-left-color:#d32f45!important;background:#fff1f2!important}
