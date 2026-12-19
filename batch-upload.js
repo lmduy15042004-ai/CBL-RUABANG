@@ -15,12 +15,16 @@ function getExistingLibraryFiles() {
   ];
 }
 
+let _matchHayCache = { len: -1, map: new Map() };
 function autoMatchLessonForFile(filename, defaultSid = '', filterTid = '') {
   const cleanName = normalize(filename.replace(/\.(pdf|docx|pptx|png|jpg|jpeg)$/i, '').replace(/[_-]+/g, ' '));
   const stop = new Set(['so', 'do', 'li', 'giai', 'ket', 'qua', 'noi', 'dung', 'tu', 'van', 'cho', 'tai', 'lieu', 'bai', 'giang', 'slide', 'chuong', 'for', 'student', 'version', 'the', 'and', 'cac', 'van', 'de', 'lien', 'quan', 'file', 'pdf', 'pptx', 'docx']);
   const tokens = cleanName.split(/\s+/).filter(w => w.length >= 2 && !stop.has(w));
   if (!tokens.length) return { sid: defaultSid || S.subjects[0]?.id || '', tid: filterTid || '', nid: '' };
 
+  if (_matchHayCache.len !== S.notes.length) {
+    _matchHayCache = { len: S.notes.length, map: new Map() };
+  }
   let best = null;
   let bestScore = 0;
 
@@ -28,7 +32,11 @@ function autoMatchLessonForFile(filename, defaultSid = '', filterTid = '') {
     if (typeof isPersonalNote === 'function' && isPersonalNote(n)) continue;
     if (typeof isSessionNote === 'function' && isSessionNote(n)) continue;
     if (filterTid && (n.tid || '') !== filterTid) continue;
-    const hay = normalize(n.name + ' ' + topic(n.tid));
+    let hay = _matchHayCache.map.get(n.id);
+    if (hay === undefined) {
+      hay = normalize(n.name + ' ' + topic(n.tid));
+      _matchHayCache.map.set(n.id, hay);
+    }
     let score = 0;
     for (const tk of tokens) {
       if (hay.includes(tk)) score += (tk.length >= 4 ? 3 : 1.5);

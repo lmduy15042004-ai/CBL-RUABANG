@@ -342,7 +342,28 @@ function resolveLessonIdForFile(f){
   }
   return '';
 }
-function allLessonFilesRaw(nid){return nid?[...sharedFiles.map(f=>({...f,shared:true})),...S.files].filter(f=>resolveLessonIdForFile(f)===nid):[]}
+let _lessonFilesIdxCache = { sig: '', byLesson: new Map(), resolvedByFileId: new Map(), rev: 0 };
+function invalidateLessonFilesIndex(){ _lessonFilesIdxCache.rev++; _lessonFilesIdxCache.sig = ''; }
+function getLessonFilesIndex(){
+  const sfLen = sharedFiles.length, lfLen = S.files.length, nLen = S.notes.length;
+  const sig = sfLen + '|' + lfLen + '|' + nLen + '|' + (sharedFiles[0]?.id||'') + '|' + (sharedFiles[sfLen-1]?.id||'') + '|' + (S.files[lfLen-1]?.id||'') + '|' + (sharedFiles[0]?.updated||'') + '|' + _lessonFilesIdxCache.rev;
+  if (_lessonFilesIdxCache.sig === sig) return _lessonFilesIdxCache;
+  const byLesson = new Map();
+  const resolvedByFileId = new Map();
+  const all = [...sharedFiles.map(f=>({...f,shared:true})), ...S.files];
+  for (const f of all) {
+    const rid = resolveLessonIdForFile(f);
+    resolvedByFileId.set(f.id, rid);
+    if (rid) {
+      let arr = byLesson.get(rid);
+      if (!arr) { arr = []; byLesson.set(rid, arr); }
+      arr.push(f);
+    }
+  }
+  _lessonFilesIdxCache = { sig, byLesson, resolvedByFileId, rev: _lessonFilesIdxCache.rev };
+  return _lessonFilesIdxCache;
+}
+function allLessonFilesRaw(nid){return nid?(getLessonFilesIndex().byLesson.get(nid)||[]):[]}
 function filesForNote(nid){return allLessonFilesRaw(nid).filter(f=>!fileNoteRole(f))}
 function personalFilesForLessonByIcon(lessonId,iconId){return allLessonFilesRaw(lessonId).filter(f=>{const r=fileNoteRole(f);return r&&r.type==='personal'&&r.iconId===iconId})}
 function personalFilesForLesson(lessonId){return PERSONAL_ICONS.flatMap(icon=>personalFilesForLessonByIcon(lessonId,icon.id).map(file=>({icon,file})))}
@@ -1974,8 +1995,9 @@ function renderUnifiedOutlineSection(nq){
   const allCombinedFiles=[...sharedFiles.map(f=>({...f,shared:true})),...S.files];
   const filesByNid=new Map();
   const filesByTid=new Map();
+  const idxCache=getLessonFilesIndex();
   for(const f of allCombinedFiles){
-    const resolvedNid=resolveLessonIdForFile(f);
+    const resolvedNid=idxCache.resolvedByFileId.has(f.id)?idxCache.resolvedByFileId.get(f.id):resolveLessonIdForFile(f);
     if(resolvedNid){
       if(!filesByNid.has(resolvedNid))filesByNid.set(resolvedNid,[]);
       filesByNid.get(resolvedNid).push(f);

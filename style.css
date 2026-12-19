@@ -889,7 +889,7 @@ body.dark .lib-q-link-pill{background:#21345c;color:#a9cbff;border-color:#3a5691
 .event-linked-chips .chip{padding:4px 10px!important;font-size:12px!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tw-wrap{position:relative;margin:4px 0 6px}
 .tw-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.tw-card{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px;padding:12px 14px!important;border-radius:14px!important;background:#f1f3f5!important;border:2px solid transparent!important;color:#1e293b!important;cursor:pointer;min-height:64px;transition:all .15s ease}
+.tw-card{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px;padding:12px 14px!important;border-radius:14px!important;background:#f1f3f5!important;border:2px solid transparent!important;color:#1e293b!important;cursor:pointer;min-height:64px;transition:transform .15s ease,border-color .15s ease,background-color .15s ease,box-shadow .15s ease}
 .tw-card small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b}
 .tw-card strong{font-size:18px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums}
 .tw-card.on{background:#fff8eb!important;border-color:#f59e0b!important;box-shadow:0 4px 14px rgba(245,158,11,.18)}

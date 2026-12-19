@@ -3224,9 +3224,20 @@ function openNotionNoteEditor(n = {}) {
       scheduleAutoSave();
     };
   }
-  const onSelUpdate = () => { updateFloatBar(); updateToolbarActiveState(); };
+  let selUpdateRaf = 0;
+  const onSelUpdate = () => {
+    if (selUpdateRaf) return;
+    selUpdateRaf = requestAnimationFrame(() => {
+      selUpdateRaf = 0;
+      updateFloatBar();
+      updateToolbarActiveState();
+    });
+  };
   document.addEventListener('selectionchange', onSelUpdate);
-  dlg.addEventListener('close', () => document.removeEventListener('selectionchange', onSelUpdate), { once: true });
+  dlg.addEventListener('close', () => {
+    document.removeEventListener('selectionchange', onSelUpdate);
+    if (selUpdateRaf) { cancelAnimationFrame(selUpdateRaf); selUpdateRaf = 0; }
+  }, { once: true });
   canvasWrap.addEventListener('scroll', () => { if (floatBar) floatBar.hidden = true; }, { passive: true });
 
   // Ribbon tab switching & WordCraft view controls
