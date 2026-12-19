@@ -27,6 +27,7 @@ function sanitizeEventPayload(ev) {
 async function pushUserEvent(ev) {
   if (!ev || !ev.id) return false;
   ev._updatedAtMs = Date.now();
+  if (!ev.createdBy && typeof getMemberName === 'function') ev.createdBy = getMemberName();
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return false;
   try {
@@ -34,10 +35,10 @@ async function pushUserEvent(ev) {
     const { data, error } = await client
       .from('user_events')
       .upsert(
-        { id: ev.id, user_id: currentUser.id, payload, is_deleted: false },
+        { id: ev.id, user_id: ev._ownerId || currentUser.id, payload, is_deleted: false },
         { onConflict: 'id' }
       )
-      .select('id,updated_at');
+      .select('id,user_id,updated_at');
     if (error) {
       if (isMissingTableErr(error)) {
         studySyncMissingTables = true;
@@ -47,6 +48,7 @@ async function pushUserEvent(ev) {
       throw error;
     }
     const row = Array.isArray(data) ? data[0] : null;
+    if (row?.user_id) ev._ownerId = row.user_id;
     if (row?.updated_at) ev._updatedAtMs = Date.parse(row.updated_at) || ev._updatedAtMs;
     studySyncOnline = true;
     return true;
@@ -87,8 +89,7 @@ async function syncUserEvents(silent = true) {
   try {
     const { data, error } = await client
       .from('user_events')
-      .select('id,payload,is_deleted,updated_at')
-      .eq('user_id', currentUser.id)
+      .select('id,user_id,payload,is_deleted,updated_at')
       .order('updated_at', { ascending: false });
     if (error) {
       if (isMissingTableErr(error)) {
@@ -122,12 +123,12 @@ async function syncUserEvents(silent = true) {
         const localTs = Number(cur._updatedAtMs || 0);
         if (!localTs || cloudTs >= localTs) {
           const keepAudio = cur.audioData && !p.audioData ? cur.audioData : (p.audioData || '');
-          S.events[idx] = { ...cur, ...p, id: row.id, _updatedAtMs: cloudTs || Date.now() };
+          S.events[idx] = { ...cur, ...p, id: row.id, _ownerId: row.user_id || cur._ownerId || '', _updatedAtMs: cloudTs || Date.now() };
           if (keepAudio) S.events[idx].audioData = keepAudio;
           changed = true;
         }
       } else {
-        S.events.push({ ...p, id: row.id, _updatedAtMs: cloudTs || Date.now() });
+        S.events.push({ ...p, id: row.id, _ownerId: row.user_id || '', _updatedAtMs: cloudTs || Date.now() });
         changed = true;
       }
     }
@@ -335,7 +336,7 @@ function connectStudySyncStreams(force = false) {
       .channel('cobala-user-study-sync')
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'user_events', filter: 'user_id=eq.' + currentUser.id },
+        { event: '*', schema: 'public', table: 'user_events' },
         () => { syncUserEvents(true); }
       )
       .on(

@@ -347,7 +347,7 @@ drop policy if exists "cobala_read_user_events" on public.user_events;
 create policy "cobala_read_user_events"
   on public.user_events for select
   to authenticated
-  using (auth.uid() = user_id);
+  using (true);
 
 drop policy if exists "cobala_insert_user_events" on public.user_events;
 create policy "cobala_insert_user_events"
@@ -359,8 +359,8 @@ drop policy if exists "cobala_update_user_events" on public.user_events;
 create policy "cobala_update_user_events"
   on public.user_events for update
   to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using (true)
+  with check (true);
 
 drop policy if exists "cobala_delete_user_events" on public.user_events;
 create policy "cobala_delete_user_events"
