@@ -1637,11 +1637,46 @@ async function insertEditorImages(editorEl,files){
   }
   if(added)toast('Đã chèn '+added+' hình ảnh vào bài soạn');
 }
+function extractClipboardImages(ev){
+  const cd=ev?.clipboardData;
+  if(!cd)return [];
+  const out=[];
+  const seen=new Set();
+  const pushFile=f=>{
+    if(!f)return;
+    const key=(f.name||'')+':'+(f.size||0)+':'+(f.type||'');
+    if(seen.has(key))return;
+    seen.add(key);
+    out.push(f);
+  };
+  for(const it of [...(cd.items||[])]){
+    if(it.kind==='file'&&it.type&&it.type.startsWith('image/'))pushFile(it.getAsFile());
+  }
+  for(const f of [...(cd.files||[])]){
+    if((f.type&&f.type.startsWith('image/'))||/\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name||''))pushFile(f);
+  }
+  if(!out.length){
+    const html=cd.getData('text/html')||'';
+    const re=/<img[^>]+src=["'](data:image\/[^"']+)["']/gi;
+    let m;
+    while((m=re.exec(html))!==null){
+      try{
+        const parts=m[1].split(',');
+        const mime=(parts[0].match(/data:([^;]+)/)||[])[1]||'image/png';
+        const bin=atob(parts[1]||'');
+        const arr=new Uint8Array(bin.length);
+        for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+        const ext=mime.split('/')[1]?.split('+')[0]||'png';
+        pushFile(new File([arr],'pasted-'+Date.now()+'-'+out.length+'.'+ext,{type:mime}));
+      }catch{}
+    }
+  }
+  return out;
+}
 function bindRichImagePaste(editorEl){
   if(!editorEl)return;
   editorEl.addEventListener('paste',async ev=>{
-    const items=[...(ev.clipboardData?.items||[])];
-    const imgs=items.filter(it=>it.type&&it.type.startsWith('image/')).map(it=>it.getAsFile()).filter(Boolean);
+    const imgs=extractClipboardImages(ev);
     if(!imgs.length)return;
     ev.preventDefault();
     await insertEditorImages(editorEl,imgs);

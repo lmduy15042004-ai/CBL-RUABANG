@@ -4622,9 +4622,12 @@ function openNotionNoteEditor(n = {}) {
     }
   });
 
-  canvasWrap.addEventListener('paste', async ev => {
-    const items = [...(ev.clipboardData?.items || [])];
-    const imgFiles = items.filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
+  dlg.addEventListener('paste', async ev => {
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+    const imgFiles = typeof extractClipboardImages === 'function'
+      ? extractClipboardImages(ev)
+      : [...(ev.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
     if (imgFiles.length) {
       ev.preventDefault();
       const curIdx = state.blocks.findIndex(x => x.id === activeBlockId);
@@ -4636,6 +4639,7 @@ function openNotionNoteEditor(n = {}) {
       await handleImageFiles(imgFiles);
       return;
     }
+    if (!canvasWrap.contains(ev.target)) return;
     const ed = ev.target.closest('[data-nb-edit]');
     if (ed) {
       const plain = ev.clipboardData?.getData('text/plain') || '';
