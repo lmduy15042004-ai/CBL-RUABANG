@@ -2348,9 +2348,9 @@ function openNotionNoteEditor(n = {}) {
     multiSel = null;
     syncMultiSelClasses();
   }
-  function setMultiSel(anchorIdx, focusIdx) {
-    multiSel = { anchor: anchorIdx, focus: focusIdx };
-    syncMultiSelClasses();
+  function setMultiSel() {
+    // Word-style editing: disable Notion blue multi-block selection boxes
+    clearMultiSel();
   }
   function getSelectedBlocksPlainAndHtml() {
     const rng = getMultiSelRange();
@@ -3657,11 +3657,7 @@ function openNotionNoteEditor(n = {}) {
       }
     }
     if (k === 'a' && !isPlainInput) {
-      ev.preventDefault();
-      const sel = window.getSelection();
-      if (sel) sel.removeAllRanges();
-      setMultiSel(0, state.blocks.length - 1);
-      toast('Đã chọn tất cả ' + state.blocks.length + ' khối (Ctrl+C sao chép, Backspace xóa, hoặc bấm H1/H2/B/I/Tab)');
+      clearMultiSel();
       return;
     }
     if (k === 'z' && !ev.shiftKey) {
@@ -3684,35 +3680,11 @@ function openNotionNoteEditor(n = {}) {
     }
   });
 
-  // Mouse drag across multiple blocks & Clipboard copy/cut for multi-selected blocks
+  // Word-style native text selection (no Notion blue multi-block drag boxes)
   blocksEl.addEventListener('mousedown', ev => {
     if (ev.button !== 0 || ev.target.closest('.nb-drag, .nb-btools, .nb-gbtn, button, input, select')) return;
-    const blk = ev.target.closest('.nb-block');
-    if (!blk) return;
-    const idx = Number(blk.dataset.nbIdx);
-    if (ev.shiftKey) {
-      const anchor = Math.max(0, state.blocks.findIndex(b => b.id === activeBlockId));
-      if (idx !== anchor) {
-        ev.preventDefault();
-        window.getSelection()?.removeAllRanges();
-        setMultiSel(anchor, idx);
-        return;
-      }
-    }
     clearMultiSel();
-    dragSelectAnchor = idx;
-  });
-  blocksEl.addEventListener('mousemove', ev => {
-    if (dragSelectAnchor < 0 || (ev.buttons & 1) === 0) return;
-    const blk = ev.target.closest('.nb-block');
-    if (!blk) return;
-    const idx = Number(blk.dataset.nbIdx);
-    if (idx !== dragSelectAnchor) {
-      window.getSelection()?.removeAllRanges();
-      setMultiSel(dragSelectAnchor, idx);
-    } else if (multiSel) {
-      clearMultiSel();
-    }
+    dragSelectAnchor = -1;
   });
   const onDragSelUp = () => { dragSelectAnchor = -1; };
   window.addEventListener('mouseup', onDragSelUp);
@@ -4275,29 +4247,14 @@ function openNotionNoteEditor(n = {}) {
       }
     }
 
-    // 7. Shift+ArrowUp / Shift+ArrowDown across blocks -> multi-block selection; plain ArrowUp/Down -> move focus
-    if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && ev.shiftKey && slashMenu.hidden) {
-      const info = getCaretOffsetInfo(t);
-      if (ev.key === 'ArrowDown' && info.atEnd && idx + 1 < state.blocks.length) {
-        ev.preventDefault();
-        window.getSelection()?.removeAllRanges();
-        setMultiSel(idx, idx + 1);
-        return;
-      }
-      if (ev.key === 'ArrowUp' && info.atStart && idx > 0) {
-        ev.preventDefault();
-        window.getSelection()?.removeAllRanges();
-        setMultiSel(idx, idx - 1);
-        return;
-      }
-    }
-    if (ev.key === 'ArrowUp' && slashMenu.hidden) {
+    // 7. Plain ArrowUp/ArrowDown across blocks -> move focus (let Shift+Arrow keep native text selection)
+    if (ev.key === 'ArrowUp' && !ev.shiftKey && slashMenu.hidden) {
       const info = getCaretOffsetInfo(t);
       if (info.atStart && idx > 0) {
         ev.preventDefault();
         focusBlockAt(idx - 1, 'end');
       }
-    } else if (ev.key === 'ArrowDown' && slashMenu.hidden) {
+    } else if (ev.key === 'ArrowDown' && !ev.shiftKey && slashMenu.hidden) {
       const info = getCaretOffsetInfo(t);
       if (info.atEnd && idx + 1 < state.blocks.length) {
         ev.preventDefault();
