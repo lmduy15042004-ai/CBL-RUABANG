@@ -428,3 +428,45 @@ begin
     alter publication supabase_realtime add table public.user_study_state;
   end if;
 end $$;
+
+-- =====================================================================
+-- 13) TỰ ĐỘNG ĐỒNG BỘ TÊN HIỆN DIỆN (uploaded_by) TRÊN shared_files
+--     Chạy 1 lần trong Supabase SQL Editor để cập nhật các bài cũ
+--     (vd: 2251010421) và tự động đổi tên về sau mỗi khi thành viên sửa hồ sơ.
+-- =====================================================================
+update public.shared_files sf
+set uploaded_by = coalesce(
+  nullif(trim(u.raw_user_meta_data->>'display_name'), ''),
+  nullif(trim(u.raw_user_meta_data->>'full_name'), ''),
+  sf.uploaded_by
+)
+from auth.users u
+where sf.user_id = u.id;
+
+create or replace function public.sync_shared_files_uploader_name()
+returns trigger
+language plpgsql
+security definer
+as $$
+declare
+  new_name text;
+begin
+  new_name := coalesce(
+    nullif(trim(new.raw_user_meta_data->>'display_name'), ''),
+    nullif(trim(new.raw_user_meta_data->>'full_name'), '')
+  );
+  if new_name is not null then
+    update public.shared_files
+    set uploaded_by = new_name
+    where user_id = new.id
+      and uploaded_by is distinct from new_name;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_shared_files_uploader_name on auth.users;
+create trigger trg_sync_shared_files_uploader_name
+  after update of raw_user_meta_data on auth.users
+  for each row execute function public.sync_shared_files_uploader_name();
+
