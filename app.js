@@ -643,6 +643,10 @@ function canDeleteShared(f){
 function mapSbRow(r){
   return {id:r.id,userId:r.user_id||'',name:r.name,storagePath:r.storage_path,publicUrl:r.public_url,coverUrl:r.cover_url||'',docCode:r.doc_code||'',size:r.size,sid:r.sid||'',tid:r.tid||'',nid:r.nid||'',kind:r.kind||'Tham khảo',ext:r.ext,tags:r.tags||'',uploadedBy:r.uploaded_by||'Thành viên',updated:r.updated||today(),uploadedAt:r.uploaded_at,shared:true};
 }
+function formatUploaderName(f){
+  if(currentUser&&f?.userId&&f.userId===currentUser.id)return getMemberName();
+  return f?.uploadedBy||'Thành viên';
+}
 async function sendPasswordResetLink(email){
   const client=getSbClient();
   if(!client)throw new Error('Chưa cấu hình Supabase.');
@@ -800,8 +804,14 @@ async function syncSharedFiles(silent=true){
     const {data,error}=await client.from('shared_files').select('*').order('uploaded_at',{ascending:false});
     if(error)throw error;
     sharedFiles=(data||[]).map(mapSbRow);
-invalidateLessonFilesIndex();
+    invalidateLessonFilesIndex();
     sharedOnline=true;
+    const myName=getMemberName();
+    if(myName&&myName!=='Khách'&&myName!==currentUser.email?.split('@')[0]&&sharedFiles.some(f=>f.userId===currentUser.id&&f.uploadedBy!==myName)){
+      client.from('shared_files').update({uploaded_by:myName}).eq('user_id',currentUser.id).then(({error:uErr})=>{
+        if(!uErr){sharedFiles.forEach(f=>{if(f.userId===currentUser.id)f.uploadedBy=myName});render();}
+      }).catch(()=>{});
+    }
     render();
     if(!silent)toast('Đã đồng bộ '+sharedFiles.length+' tài liệu nhóm.');
   }catch(err){
@@ -917,18 +927,24 @@ function editDisplayNameForm(){
         if(displayName)localStorage.setItem('co_ba_la_display_name',displayName);
         else localStorage.removeItem('co_ba_la_display_name');
       }catch{}
+      const shownName=displayName||fullName;
       if(currentUser){
         const client=getSbClient();
         if(client){
           const {data,error}=await client.auth.updateUser({data:{full_name:fullName,display_name:displayName}});
           if(error)throw error;
           if(data?.user){currentUser.fullName=fullName;currentUser.displayName=displayName;}
+          try{
+            const {error:sfErr}=await client.from('shared_files').update({uploaded_by:shownName}).eq('user_id',currentUser.id);
+            if(!sfErr)sharedFiles.forEach(f=>{if(f.userId===currentUser.id)f.uploadedBy=shownName});
+          }catch{}
         }else{
           currentUser.fullName=fullName;currentUser.displayName=displayName;
         }
       }
+      S.files.forEach(f=>{if(!f.shared||f.userId===currentUser?.id)f.uploadedBy=shownName});
       updateAvatar();dlg.close();render();
-      toast('Đã cập nhật: '+(displayName||fullName));
+      toast('Đã cập nhật: '+shownName);
     },'Lưu thay đổi');
 }
 function sbConfigForm(){const cfg=getSbConfig();form('Kết nối Supabase (Chia sẻ nhóm)','<p>Dán <b>Project URL</b> và <b>Anon Public Key</b> từ Supabase Dashboard. Để áp dụng cho mọi thành viên, hãy lưu 2 giá trị này vào file <code>supabase-config.js</code> trên GitHub.</p>'+field('Project URL','url',cfg.url.includes('YOUR_PROJECT_ID')?'':cfg.url,'url',true)+field('Anon Public Key','anonKey',cfg.anonKey.includes('YOUR_SUPABASE_ANON_KEY')?'':cfg.anonKey,'text',true)+field('Tên Storage Bucket','bucket',cfg.bucket,'text',true),async v=>{try{localStorage.setItem('co_ba_la_sb_cfg',JSON.stringify({url:v.url.trim(),anonKey:v.anonKey.trim(),bucket:v.bucket.trim()||'cobala-files'}))}catch{}sbClient=null;dlg.close();await initAuth();await syncSharedFiles(false);connectSharedStream()})}
@@ -1956,7 +1972,7 @@ function docCard(n){
   const isSysPdf=/^bsnt26-.*-pdf$/.test(String(n.id));
   const canDel=isNote?(!n.syllabusKey||hasWrittenNote(n)):(!isSysPdf&&(!n.shared||canDeleteShared(n)));
   const delAct=isNote?'delNote':(n.shared?'delSharedFile':'delFile');
-  return '<div class="card doc" role="button" tabindex="0" data-a="'+(isNote?'note':'file')+'" data-id="'+esc(n.id)+'"><div class="cover '+(n.ext&&!coverSrc?'paper':'')+(coverSrc?' has-img':'')+'" style="'+coverStyle+'">'+(canDel?'<button type="button" class="doc-del-btn" data-a="'+delAct+'" data-id="'+esc(n.id)+'" title="Xóa '+(isNote?'bài soạn':'tệp')+'">🗑</button>':'')+'<small>'+esc(cm?cm.label:n.kind.toUpperCase())+'</small><b>'+esc(n.name.replace(/\.(pdf|docx|pptx)$/i,''))+'</b><small>'+esc(s.name.toUpperCase())+'</small></div><div class="docbody"><b>'+esc(n.name)+'</b><small>'+esc(topic(n.tid))+(linked?' · ↳ '+esc(linked.name):'')+'</small><div class="doc-badges">'+(code?'<span class="code-pill">#'+esc(code)+'</span>':'')+(cm?'<span class="cat-pill '+cm.cls+'">'+docCatSvg(cm.id)+' '+esc(cm.shortTag)+'</span>':'')+tagsHtml+(n.shared?'<span class="shared-badge">Chia sẻ · '+esc(n.uploadedBy||'Thành viên')+'</span>':'')+'</div><small>'+fmt(n.updated)+'</small></div></div>';
+  return '<div class="card doc" role="button" tabindex="0" data-a="'+(isNote?'note':'file')+'" data-id="'+esc(n.id)+'"><div class="cover '+(n.ext&&!coverSrc?'paper':'')+(coverSrc?' has-img':'')+'" style="'+coverStyle+'">'+(canDel?'<button type="button" class="doc-del-btn" data-a="'+delAct+'" data-id="'+esc(n.id)+'" title="Xóa '+(isNote?'bài soạn':'tệp')+'">🗑</button>':'')+'<small>'+esc(cm?cm.label:n.kind.toUpperCase())+'</small><b>'+esc(n.name.replace(/\.(pdf|docx|pptx)$/i,''))+'</b><small>'+esc(s.name.toUpperCase())+'</small></div><div class="docbody"><b>'+esc(n.name)+'</b><small>'+esc(topic(n.tid))+(linked?' · ↳ '+esc(linked.name):'')+'</small><div class="doc-badges">'+(code?'<span class="code-pill">#'+esc(code)+'</span>':'')+(cm?'<span class="cat-pill '+cm.cls+'">'+docCatSvg(cm.id)+' '+esc(cm.shortTag)+'</span>':'')+tagsHtml+(n.shared?'<span class="shared-badge">Chia sẻ · '+esc(formatUploaderName(n))+'</span>':'')+'</div><small>'+fmt(n.updated)+'</small></div></div>';
 }
 const QUICK_DOC_TAGS=['TBL 2026-2027','ĐHYD','Slide Bộ môn','Đề cương BSNT','CBL','Sơ đồ','Guideline','Case lâm sàng','Trắc nghiệm','Tóm tắt AI'];
 const CAT_NORM_SET=new Set(['tu soan ai','tu soan · ai','khoa truoc','bo mon','tham khao']);
@@ -2371,7 +2387,7 @@ function renderRecentLibraryUpdatesHtml(){
       const ext=(String(f.ext||'').toUpperCase()||(f.kind||'FILE').slice(0,4));
       const dt=formatRecentDateLabel(f);
       const isSharedTag=f.shared?' shared':'';
-      return '<button type="button" class="lib-recent-chip'+isSharedTag+'" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+(f.uploadedBy?' · '+esc(f.uploadedBy):'')+(dt?' · '+dt:'')+'">'+
+      return '<button type="button" class="lib-recent-chip'+isSharedTag+'" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+(f.uploadedBy||f.userId?' · '+esc(formatUploaderName(f)):'')+(dt?' · '+dt:'')+'">'+
         '<span class="lib-recent-ext">'+esc(ext)+'</span>'+
         '<span class="lib-recent-fname">'+esc(f.name)+'</span>'+
         (dt?'<span class="lib-recent-date">'+esc(dt)+'</span>':'')+
