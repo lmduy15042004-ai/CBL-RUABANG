@@ -725,6 +725,7 @@ h4.clip-meta .icon{width:15px;height:15px}
 body.dark .is-quiz-badge{color:#fcd34d!important}
 .is-quiz-chip{border-color:rgba(217,119,6,.35)!important;gap:5px}
 .pi-ico{width:18px;height:18px;flex-shrink:0;display:inline-block;vertical-align:middle}
+.tools .avatar .profile-icon{width:26px;height:26px}
 .pi-chip,.pi-add-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;font-size:12.5px;font-weight:700;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;transition:transform .12s,border-color .15s,background .15s}
 .pi-add-btn{width:30px;height:30px;padding:0;justify-content:center;border-style:dashed;opacity:.85}
 .pi-add-btn:hover,.pi-chip:hover{opacity:1;transform:translateY(-1px)}
