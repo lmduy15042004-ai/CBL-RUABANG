@@ -141,6 +141,7 @@ function mapQuizRow(row) {
     sourceFileName: row.source_file_name || '',
     createdBy: row.created_by || 'Thành viên',
     questions: Array.isArray(p.questions) ? p.questions : [],
+    personalFirst: Boolean(p.personalFirst),
     completed: Boolean(p.completed),
     completedAt: p.completedAt || '',
     completedBy: p.completedBy || '',
@@ -185,7 +186,7 @@ async function syncSharedQuizzes(silent = true) {
     sharedQuizzes = mapped;
     invalidateQuizCache();
     const nextActive = quizState.activeId ? sharedQuizzes.find(x => x?.id === quizState.activeId) : null;
-    const isTypingExpl = document.activeElement?.id === 'quizExplEditor';
+    const isTypingExpl = ['quizExplEditor','pqReason'].includes(document.activeElement?.id);
     const sameActiveEcho = page === 'review' && quizState.mode === 'take' && prevActive && nextActive && prevActive.updatedAt === nextActive.updatedAt;
     if ((page === 'review' && !isTypingExpl && !sameActiveEcho) || (page === 'lib' && activeNote)) render();
   } catch (err) {
@@ -281,6 +282,7 @@ async function saveQuizSet(qz, silentToast = false) {
           nids: linkedIds,
           tids: linkedTopicIds,
           tags: qz.tags || '',
+          personalFirst: Boolean(qz.personalFirst),
           completed: Boolean(qz.completed),
           completedAt: qz.completedAt || '',
           completedBy: qz.completedBy || ''
@@ -1460,7 +1462,8 @@ function openEditQuizLinksModal(quizId) {
     '<p class="muted" style="margin-bottom:8px"><b>' + esc(qz.title) + '</b> — có thể gắn cùng lúc nhiều bài học trong Thư viện.</p>' +
     select('Môn học', 'sid', pairs(S.subjects), curSid) +
     '<label>Liên kết nhiều bài học trong Thư viện<div id="quizEditLinksHost"></div></label>' +
-    field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false),
+    field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false) +
+    select('Chế độ làm đề', 'quizMode', [['group','Giải đề chung trực tiếp'],['personal','Làm đề cá nhân trước']], qz.personalFirst ? 'personal' : 'group'),
     async v => {
       const nids = pickerApi.getSelected();
       const tids = pickerApi.getSelectedTopics();
@@ -1471,6 +1474,10 @@ function openEditQuizLinksModal(quizId) {
       qz.tids = tids;
       qz.tid = tids[0] || firstNote?.tid || '';
       qz.tags = String(v.tags || '').trim();
+      if (v.quizMode && Boolean(qz.personalFirst) !== (v.quizMode === 'personal')) {
+        if (!confirm('Đổi chế độ làm đề? Dữ liệu đã làm sẽ được giữ lại.')) return;
+        qz.personalFirst = v.quizMode === 'personal';
+      }
       await saveQuizSet(qz, false);
       dlg.close();
       render();
@@ -1560,6 +1567,7 @@ function openCreateQuizModal(preset = {}) {
     '</div>' +
     '<label>Liên kết bài học trong Thư viện (chọn 1 hoặc nhiều bài)<div id="quizCreateLinksHost"></div></label>' +
     field('Nhãn / Tags (tùy chọn, cách nhau bằng dấu phẩy)', 'tags', preset.tags || '', 'text', false) +
+    select('Chế độ làm đề', 'quizMode', [['group','Giải đề chung trực tiếp'],['personal','Làm đề cá nhân trước']], preset.personalFirst ? 'personal' : 'group') +
     '<details style="margin:6px 0"><summary><small>Xem / sửa Markdown (.md) hoặc dán nhanh đề trắc nghiệm (tùy chọn)</small></summary><div class="row" style="margin:6px 0"><button type="button" class="chip" id="quizPreviewMdBtn">🔄 Chuyển file thành Markdown để kiểm tra</button></div><textarea name="rawText" id="quizMdPreviewBox" rows="5" placeholder="## Câu 1. Nội dung câu hỏi...\n- A. ...\n- B. ...\n- C. ...\n- D. ...\n**Đáp án tham khảo:** B\n**Nguồn:** ...\n**Giải thích:** ..."></textarea></details>' +
     '<p id="quizParseStatus" class="muted" style="font-weight:600;color:var(--blue)" hidden></p>',
     async (v, f) => {
@@ -1632,6 +1640,7 @@ function openCreateQuizModal(preset = {}) {
         nid: pickedNids[0] || '',
         nids: pickedNids,
         tags: String(v.tags || '').trim(),
+        personalFirst: v.quizMode === 'personal',
         sourceFileName: fileName,
         createdBy: getMemberName(),
         questions,
@@ -1649,7 +1658,7 @@ function openCreateQuizModal(preset = {}) {
       quizState.qIdx = 0;
       quizState.showRef = false;
       dlg.close();
-      go('review');
+      if (newQuiz.personalFirst) await pqOpen(newQuiz); else go('review');
       const imgTotal = questions.reduce((s, q) => s + (q.stemImages?.length || 0), 0);
       toast('Đã tạo bộ đề ' + questions.length + ' câu' + (imgTotal ? (' · ' + imgTotal + ' hình minh họa') : '') + ' & đồng bộ nhóm!');
     },
@@ -2182,6 +2191,7 @@ function renderQuizListScreen() {
         return '<article class="card quiz-set-card">' +
           '<div class="spread"><span class="badge">' + esc(sub(qz.sid).name) + '</span><small>' + fmt(qz.date) + '</small></div>' +
           '<h3 style="margin:8px 0 4px">' + esc(qz.title) + '</h3>' +
+          (qz.personalFirst ? '<span class="badge">Làm đề cá nhân trước</span>' : '') +
           (linkedNotes.length
             ? '<div class="qz-link-chips">' + linkedNotes.map(ln => '<button type="button" class="link quiz-lib-link" data-a="note" data-id="' + esc(ln.id) + '">🔗 ' + esc(ln.name) + '</button>').join('') + '</div>'
             : '<small class="muted">Đề tổng hợp · ' + esc(qz.sourceFileName || 'Tự nhập') + '</small>') +
@@ -2195,10 +2205,9 @@ function renderQuizListScreen() {
           progress(pct) +
           '<div class="spread" style="margin-top:8px"><small class="muted">' + (qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
             '<div class="row">' +
-              btn(qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài'), 'quizOpen', qz.id, 'primary') +
+              btn(qz.personalFirst ? 'Vào bộ đề' : (qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài')), 'quizOpen', qz.id, 'primary') +
               btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
-              btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) +
-              btn('Kết quả', 'quizResult', qz.id) +
+              (qz.personalFirst ? '' : btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) + btn('Kết quả', 'quizResult', qz.id)) +
               (canDeleteQuiz(qz) ? btn('Xóa', 'quizDelete', qz.id, 'link') : '') +
             '</div>' +
           '</div>' +
@@ -2266,6 +2275,7 @@ function renderQuizTakeScreen(qz) {
       '<span class="q-letter">' + letter + '</span>' +
       '<span class="q-opt-text">' + esc(text) + '</span>' +
       (isRef ? '<span class="q-ref-tag">Đáp án tham khảo</span>' : '') +
+      (qz.personalFirst ? pqBubbles(qz, q, letter) : '') +
     '</button>';
   }).join('');
 
@@ -2326,6 +2336,7 @@ function renderQuizTakeScreen(qz) {
           '</div>' +
         '</div>' +
       '</article>' +
+      (qz.personalFirst ? pqDetails(qz, q) : '') +
       '<article class="card quiz-expl-card">' +
         '<div class="spread"><h3>📝 Chú thích &amp; Giải thích</h3>' + btn('Lưu giải thích & Đồng bộ', 'quizSaveExpl', '', 'primary') + '</div>' +
         refBanner +
@@ -2452,6 +2463,8 @@ function renderQuizResultScreen(qz) {
 }
 
 function renderQuizReviewPage() {
+  const personalView = pqRender(quizById(quizState.activeId));
+  if (personalView !== null) return personalView;
   if (quizState.mode === 'take') {
     const qz = quizById(quizState.activeId);
     if (qz) return renderQuizTakeScreen(qz);
@@ -2481,8 +2494,7 @@ function renderNoteQuizzesSection(n) {
             '<span class="q-badge q-disputed">⚡ ' + st.disputed + ' Tranh cãi</span>' +
           '</div>' +
           '<div class="row" style="margin-top:8px">' +
-            btn('Xem kết quả & giải thích', 'quizResult', qz.id, 'primary') +
-            btn('Làm bài', 'quizOpen', qz.id) +
+            (qz.personalFirst ? btn('Vào bộ đề cá nhân','quizOpen',qz.id,'primary') : btn('Xem kết quả & giải thích', 'quizResult', qz.id, 'primary') + btn('Làm bài', 'quizOpen', qz.id)) +
           '</div>' +
         '</article>';
       }).join('') + '</div>'
@@ -2491,6 +2503,7 @@ function renderNoteQuizzesSection(n) {
 
 // --- Action Dispatcher for Quiz Events ---
 async function handleQuizAction(a, id) {
+  if (await pqHandle(a, id)) return true;
   const qz = quizById(quizState.activeId);
   const flushCurrentExpl = () => {
     const ed = $('#quizExplEditor');
