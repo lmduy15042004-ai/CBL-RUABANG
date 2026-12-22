@@ -1278,59 +1278,100 @@ function hasEventStudyContent(html){
   if(/<img\b/i.test(html))return true;
   return String(html).replace(/<[^>]+>/g,' ').replace(/&nbsp;/gi,' ').trim().length>0;
 }
-function saveEventStudyToLibrary(e, rawHtml=''){
-  if(!e)return null;
-  const html=clean(rawHtml||e.studyNote||'');
-  if(!hasEventStudyContent(html))return null;
-  e.studyNote=html;
-  const linkedIds=eventNoteIds(e).filter(nid=>Boolean(note(nid)));
-  const primaryLesson=linkedIds[0]?note(linkedIds[0]):null;
-  const snId=primaryLesson?('snote::'+primaryLesson.id):('snote::event::'+e.id);
-  const existing=S.notes.find(x=>x&&x.id===snId);
-  const headerHtml='<h3>📝 '+esc(e.name||'Buổi học')+' ('+fmt(e.date)+')</h3>';
-  const blockHtml=headerHtml+html;
-  const stamp=Date.now();
-  let savedNote=existing;
-  if(existing){
-    const cur=String(existing.body||'');
-    if(existing.id===('snote::event::'+e.id)){
-      existing.name=(e.name||'Buổi học')+' · Bài soạn tại buổi học ('+fmt(e.date)+')';
-      existing.body=clean(blockHtml);
-    }else if(!cur.includes(html.slice(0,80))){
-      existing.body=clean(cur+(cur?'<hr>':'')+blockHtml);
-    }
-    existing.sid=e.sid||existing.sid;
-    existing.tid=e.tid||primaryLesson?.tid||existing.tid||'';
-    existing.nids=[...new Set([...(Array.isArray(existing.nids)?existing.nids:[]),...linkedIds])];
-    if(!hasTagInList(existing.tags||'','Bài soạn tại buổi học')){
-      existing.tags=[existing.tags,'Bài soạn tại buổi học'].filter(Boolean).join(', ');
-    }
-    existing.updated=today();
-    existing.updatedAtMs=stamp;
-    existing.learned=true;
-    if(typeof pushNoteToCloud==='function')pushNoteToCloud(existing,true);
-  }else{
-    savedNote={
-      id:snId,
-      name:primaryLesson?primaryLesson.name+' · Bài soạn tại buổi học':((e.name||'Buổi học')+' · Bài soạn tại buổi học ('+fmt(e.date)+')'),
-      sid:e.sid||primaryLesson?.sid||S.subjects[0]?.id||'',
-      tid:e.tid||primaryLesson?.tid||'',
-      nids:linkedIds,
-      tags:'Bài soạn tại buổi học',
-      body:clean(blockHtml),
-      created:today(),
-      updated:today(),
-      updatedAtMs:stamp,
-      due:'',
-      step:0,
-      mastery:0,
-      learned:true
+function eventAiHtml(e){
+  let html='';
+  if(e.summaryRows?.length)html+='<h3>Bảng tóm tắt AI</h3><table><tr><th>Chủ đề</th><th>Trọng tâm</th><th>Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic||'')+'</b></td><td>'+esc(r.keyPoints||'')+'</td><td>'+esc(r.action||'')+'</td></tr>').join('')+'</table>';
+  if(String(e.transcript||'').trim())html+='<h3>Script buổi học</h3><p>'+esc(e.transcript).replace(/\n/g,'<br>')+'</p>';
+  return clean(html);
+}
+function eventBlockHash(b){
+  const {id,...content}=b;
+  const str=JSON.stringify(content);
+  let hash=2166136261;
+  for(let i=0;i<str.length;i++)hash=Math.imul(hash^str.charCodeAt(i),16777619);
+  return (hash>>>0).toString(36);
+}
+function eventSourceBlocks(html){
+  if(!hasEventStudyContent(html))return [];
+  // The block editor drops inline images when rendering text. Keep them as image blocks.
+  return htmlToBlocks(html).flatMap(b=>{
+    const images=[];
+    const extract=value=>{
+      const tpl=document.createElement('template');
+      tpl.innerHTML=value||'';
+      tpl.content.querySelectorAll('img').forEach(img=>{
+        if(img.getAttribute('src'))images.push(nbDefaultBlock('image',{src:img.getAttribute('src'),caption:img.getAttribute('alt')||''}));
+        img.remove();
+      });
+      return tpl.innerHTML;
     };
-    S.notes.push(savedNote);
-    if(typeof pushNoteToCloud==='function')pushNoteToCloud(savedNote,true);
+    if(b.html)b.html=extract(b.html);
+    if(Array.isArray(b.rows))b.rows=b.rows.map(row=>row.map(extract));
+    return [b,...images];
+  });
+}
+function updateEventSource(blocks,prefix,html){
+  const next=eventSourceBlocks(html).map((b,i)=>({...b,id:prefix+i+':'+eventBlockHash(b)}));
+  const ids=new Set(next.map(b=>b.id));
+  const first=blocks.findIndex(b=>String(b.id).startsWith(prefix));
+  const result=blocks.filter(b=>!String(b.id).startsWith(prefix)||String(b.id).split(':').pop()!==eventBlockHash(b));
+  // Keep library edits, even if they were made inside a source block.
+  for(const b of result)if(ids.has(b.id))b.id=nbUid();
+  const at=first<0?result.length:Math.min(first,result.length);
+  result.splice(at,0,...next);
+  return result;
+}
+function saveEventStudyToLibrary(e,rawHtml=e?.studyNote||''){
+  if(!e)return null;
+  e.studyNote=clean(rawHtml||'');
+  const ai=eventAiHtml(e);
+  const manual=ai&&e.studyNote.endsWith(ai)?e.studyNote.slice(0,-ai.length):e.studyNote;
+  if(!hasEventStudyContent(manual)&&!hasEventStudyContent(ai))return null;
+  const linkedIds=eventNoteIds(e).filter(nid=>Boolean(note(nid)));
+  const primary=note(linkedIds[0]);
+  const snId='snote::event::'+e.id;
+  const referenced=note(e.savedLibraryNoteId);
+  const existing=(isSessionNote(referenced)?referenced:null)||note(snId);
+  const header='<h3>📝 '+esc(e.name||'Buổi học')+' ('+fmt(e.date)+')</h3>';
+  const source=clean(header+manual);
+  const prefix='cbl-session:'+e.id+':';
+  const oldBody=String(existing?.body||'');
+  let blocks=existing?.blocks?.length?existing.blocks.filter(b=>b&&b.type!=='meta'):eventSourceBlocks(oldBody);
+  const managed=blocks.some(b=>String(b.id).startsWith(prefix+'manual:'));
+  const legacySource=clean(header+e.studyNote);
+  const legacyExact=!managed&&existing&&[source,legacySource].includes(clean(oldBody))&&(!existing.blocks?.length||blocksToHtml(blocks)===blocksToHtml(eventSourceBlocks(oldBody)));
+  if(legacyExact)blocks=[];
+  // Existing legacy notes can contain other sessions. Do not replace their text.
+  if(!managed&&!legacyExact&&existing&&oldBody.includes(source)){
+    e.libraryManualSource=eventBlockHash({html:source});
   }
+  const manualHash=eventBlockHash({html:source});
+  if(!existing||legacyExact||e.libraryManualSource!==manualHash){
+    blocks=updateEventSource(blocks,prefix+'manual:',source);
+    e.libraryManualSource=manualHash;
+  }
+  blocks=updateEventSource(blocks,prefix+'ai:',ai);
+  const savedNote=existing||{id:snId,created:today(),due:'',step:0,mastery:0};
+  Object.assign(savedNote,{
+    name:existing?.name||((e.name||'Buổi học')+' · Bài soạn tại buổi học ('+fmt(e.date)+')'),
+    sid:e.sid||primary?.sid||existing?.sid||'',
+    tid:e.tid||primary?.tid||existing?.tid||'',
+    nids:existing&&existing.id!==snId?[...new Set([...(existing.nids||[]),...linkedIds])]:linkedIds,
+    tags:hasTagInList(existing?.tags||'','Bài soạn tại buổi học')?existing.tags:[existing?.tags,'Bài soạn tại buổi học'].filter(Boolean).join(', '),
+    body:blocksToHtml(blocks),blocks,updated:today(),updatedAtMs:Date.now(),learned:true
+  });
+  delete savedNote._bodySearchLen;
+  if(!existing)S.notes.push(savedNote);
   e.savedLibraryNoteId=savedNote.id;
   return savedNote;
+}
+async function syncEventStudy(e,rawHtml=e.studyNote||''){
+  const sn=saveEventStudyToLibrary(e,rawHtml);
+  await persist();
+  const noteSynced=sn&&typeof pushNoteToCloud==='function'?await pushNoteToCloud(sn,true):false;
+  const eventSynced=typeof pushUserEvent==='function'?await pushUserEvent(e):false;
+  await persist();
+  return {sn,synced:noteSynced&&eventSynced};
 }
 function to12h(hhmm){
   const m=String(hhmm||'19:00').match(/^(\d{1,2}):(\d{2})$/);
@@ -1507,7 +1548,7 @@ async function cleanupSummarizedAudioAt22(){
         const ok=await aiSummarizeEvent(e.id,true);
         if(!ok)continue;
       }
-      if(Array.isArray(e.summaryRows)&&e.summaryRows.length>0){
+      if(Array.isArray(e.summaryRows)&&e.summaryRows.length>0&&String(e.transcript||'').trim()&&!e.transcript.startsWith('Đã lưu file ghi âm.')){
         delete e.audioData;
         delete e.audioMime;
         delete e.audioSegments;
@@ -1566,7 +1607,7 @@ async function toggleEventRec(id){
       e.audioData=dataUrl;
       e.audioMime=mimeType;
       if(live)e.transcript=e.transcript?(e.transcript.trim()+'\n'+live):live;
-      await persist();
+      if(live)await syncEventStudy(e);else await persist();
       toast('Đã lưu tạm đoạn ghi âm '+e.audioSegments.length+' ('+fmtSec(segSec)+') — sẽ tự xóa sau 22:00 khi đã tóm tắt.');
     }catch(err){toast('Không lưu được ghi âm: '+err.message)}
     if(dlg.open&&eventBy(id))eventDetail(id);
@@ -1610,6 +1651,7 @@ function buildLocalSummaryRows(text){
 async function aiSummarizeEvent(id,silent=false){
   const e=eventBy(id);if(!e)return false;
   const key=getGeminiKey();
+  if(!silent&&$('#eventStudyEditor'))e.studyNote=clean($('#eventStudyEditor').innerHTML);
   const btnEl=!silent?$('#aiSummarizeBtn'):null;
   if(btnEl){btnEl.disabled=true;btnEl.textContent='Đang phân tích bằng AI…'}
   try{
@@ -1632,12 +1674,12 @@ async function aiSummarizeEvent(id,silent=false){
       const parsed=JSON.parse(rawText);
       if(parsed.transcript)e.transcript=parsed.transcript;
       if(Array.isArray(parsed.summaryRows)&&parsed.summaryRows.length)e.summaryRows=parsed.summaryRows;
-      await persist();
-      if(!silent){toast('AI đã tạo Script và Bảng tóm tắt!');eventDetail(id);}
+      const {synced}=await syncEventStudy(e);
+      if(!silent){toast(synced?'AI đã tạo Script, tóm tắt & đồng bộ Thư viện!':'AI đã tạo Script và tóm tắt, lưu trên thiết bị.');eventDetail(id);}
       return Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
     }
     const baseText=(!silent?$('#eventTranscriptInput')?.value?.trim():'')||e.transcript||String(e.studyNote||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
-    if(!baseText&&!e.audioData)throw new Error('Hãy ghi âm buổi học hoặc nhập nội dung trước.');
+    if(!baseText)throw new Error(e.audioData?'Cần Gemini API Key để gỡ băng ghi âm.':'Hãy ghi âm buổi học hoặc nhập nội dung trước.');
     if(key&&baseText){
       const prompt='Hãy chuẩn hóa đoạn ghi chép/script buổi học "' + e.name + '" dưới đây thành JSON hợp lệ: {"transcript":"bản script sạch, rõ ý","summaryRows":[{"topic":"Chủ đề","keyPoints":"Ý chính","action":"Cần ôn tập"}]}. Nội dung: ' + baseText;
       const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(key),{
@@ -1651,12 +1693,13 @@ async function aiSummarizeEvent(id,silent=false){
       if(parsed.transcript)e.transcript=parsed.transcript;
       if(Array.isArray(parsed.summaryRows))e.summaryRows=parsed.summaryRows;
     }else{
-      if(!e.transcript)e.transcript=baseText||'Đã lưu file ghi âm. Nhập Gemini API Key trong Cài đặt để AI tự gỡ băng âm thanh.';
+      if(!e.transcript)e.transcript=baseText;
       e.summaryRows=buildLocalSummaryRows(e.transcript);
     }
-    await persist();
+    const {synced}=await syncEventStudy(e);
     if(!silent){
       toast(key?'AI đã tạo Script và Bảng tóm tắt!':'Đã tạo bảng tóm tắt nhanh (thêm Gemini API Key để AI tự nghe ghi âm).');
+      if(!synced)toast('Đã lưu trên thiết bị; chưa đồng bộ nhóm.');
       eventDetail(id);
     }
     return Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
@@ -1812,7 +1855,7 @@ function eventDetail(id){
     audioPlayersHtml+
     (hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Ghi âm chỉ lưu tạm trên máy (không đẩy lên cloud) · <b>22:00</b> tự động chuyển thành bảng tóm tắt rồi xóa ghi âm.</small>':'')+
     (e.audioCleanedAt&&!hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Đã tự động xóa file ghi âm sau khi tạo bảng tóm tắt (giữ lại Script &amp; tóm tắt).</small>':'')+
-    (e.transcript?'<label style="margin-top:10px">Script buổi học<textarea id="eventTranscriptInput" rows="4">'+esc(e.transcript)+'</textarea></label><div class="row">'+btn('Lưu script','saveTranscript',id)+btn('Chèn vào bài soạn','appendAiToNote',id,'link')+'</div>':'')+
+    (e.transcript?'<label style="margin-top:10px">Script buổi học<textarea id="eventTranscriptInput" rows="4">'+esc(e.transcript)+'</textarea></label><div class="row">'+btn('Lưu script','saveTranscript',id)+btn('Đồng bộ vào bài soạn thư viện','appendAiToNote',id,'link')+'</div>':'')+
     rowsHtml+'</div>';
   const linkedChipsHtml=linkedNotes.length?'<div class="event-linked-chips">'+linkedNotes.map(ln=>btn('📘 '+esc(ln.name),'note',ln.id,'chip')).join('')+'</div>':'';
   const savedLibBtn=e.savedLibraryNoteId&&note(e.savedLibraryNoteId)?btn('📂 Mở bài soạn trong Thư viện','note',e.savedLibraryNoteId,'link'):'';
@@ -1966,7 +2009,7 @@ function bindWordEditorShortcuts(el,onSave,onFmtSync){
     }
   });
 }
-function finish(id){let e=eventBy(id);form('Ghi nhận buổi học',field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});const savedSn=saveEventStudyToLibrary(e);const linked=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);linked.forEach(n=>{n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);n._progUpdatedAtMs=Date.now()});if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();await saved(savedSn?'Đã hoàn thành & tự động lưu bài soạn về Thư viện!':'Đã cập nhật tiến độ')})}
+function finish(id){let e=eventBy(id);form('Ghi nhận buổi học',field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});const {sn:savedSn,synced}=await syncEventStudy(e);const linked=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);linked.forEach(n=>{n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);n._progUpdatedAtMs=Date.now()});if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();await saved(savedSn?(synced?'Đã hoàn thành & đồng bộ bài soạn về Thư viện!':'Đã hoàn thành, bài soạn lưu trên thiết bị; chưa đồng bộ nhóm'):'Đã cập nhật tiến độ')})}
 const allDocs=()=>[...sharedFiles.map(f=>({...f,shared:true})),...S.files,...S.notes.map(n=>({...n,kind:'Bài soạn'}))], normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
 function docCard(n){
   let s=sub(n.sid);
@@ -2082,10 +2125,9 @@ function renderLessonBarHtml(n){
   const pWritten=personalNotesForLesson(n.id);
   const pFiles=personalFilesForLesson(n.id);
   const extraLinked=extraNotesForLesson(n.id);
-  const sn=sessionNoteForLesson(n.id);
+  const sessions=sessionNotesForLesson(n.id).filter(hasWrittenNote);
   const sFiles=sessionFilesForLesson(n.id);
-  const hasSession=Boolean((sn&&hasWrittenNote(sn))||sFiles.length);
-  const totalNotesCount=pWritten.length+pFiles.length+extraLinked.length+(sn&&hasWrittenNote(sn)?1:0)+sFiles.length;
+  const totalNotesCount=pWritten.length+pFiles.length+extraLinked.length+sessions.length+sFiles.length;
   const linkedQuizzes=typeof quizzesForNote==='function'?quizzesForNote(n.id):[];
   const qCount=typeof getLessonQuestions==='function'?getLessonQuestions(n.id).length:0;
   const unread=typeof getUnreadQuestionCount==='function'?getUnreadQuestionCount(n.id):0;
@@ -2194,7 +2236,7 @@ function renderUnifiedOutlineSection(nq){
       if(isSessionNote(x)){
         const sm=parseSessionNoteId(x.id);
         const targets=new Set([...(sm?[sm]:[]),...(Array.isArray(x.nids)?x.nids:[])].filter(Boolean));
-        for(const lid of targets){if(!sByLesson.has(lid))sByLesson.set(lid,x)}
+        for(const lid of targets){if(!sByLesson.has(lid))sByLesson.set(lid,[]);sByLesson.get(lid).push(x)}
       }else if(isPersonalNote(x)){
         const pm=parsePersonalNoteId(x.id);
         const ico=pm?pm.iconId:detectAuthorIconFromTags(x.tags);
@@ -2235,14 +2277,20 @@ function renderUnifiedOutlineSection(nq){
     const subTopics=S.topics.filter(t=>t.sid===s.id&&!String(t.id).includes('-topic-lesson-')&&!String(t.id).startsWith('topic-note-'));
     const subNotes=S.notes.filter(n=>n.sid===s.id&&!isPersonalNote(n)&&!isSessionNote(n)&&!(!n.syllabusKey&&Array.isArray(n.nids)&&n.nids.length>0)).sort((a,b)=>(a.order||999)-(b.order||999));
     const pdf=S.files.find(f=>f.id===s.id+'-pdf');
+    const lessonIds=new Set(subNotes.map(n=>n.id));
+    const topicSessions=S.notes.filter(n=>n.sid===s.id&&isSessionNote(n)&&hasWrittenNote(n)&&
+      !lessonIds.has(parseSessionNoteId(n.id))&&!(n.nids||[]).some(id=>lessonIds.has(id))&&
+      (!libTag||extractCleanTagList(n.tags).some(t=>normalize(t)===libTag))&&
+      (!nq||normalize([n.name,topic(n.tid),n.tags,s.name].join(' ')).includes(nq)));
+    const sessionRows=notes=>notes.map(n=>'<div class="lib-chap-files">'+btn('📝 '+esc(n.name),'note',n.id,'link')+'</div>').join('');
 
     const matchesNote=n=>{
       if(!hasSearchOrTag)return true;
-      const sObj=sByLesson.get(n.id)||null;
+      const sessions=sByLesson.get(n.id)||[];
       const pList=pByLesson.get(n.id)||[];
       if(libTag){
         const attachedFiles=filesByNid.get(n.id)||[];
-        const hasTag=[n,sObj,...pList.map(x=>x.note),...attachedFiles].filter(Boolean).some(x=>extractCleanTagList(x.tags).some(t=>normalize(t)===libTag));
+        const hasTag=[n,...sessions,...pList.map(x=>x.note),...attachedFiles].filter(Boolean).some(x=>extractCleanTagList(x.tags).some(t=>normalize(t)===libTag));
         if(!hasTag)return false;
       }
       if(!nq)return true;
@@ -2251,17 +2299,18 @@ function renderUnifiedOutlineSection(nq){
       const exStr=(exByLesson.get(n.id)||[]).map(x=>[x.name,x.updatedBy].join(' ')).join(' ');
       const qList=[...(quizByNid.get(n.id)||[]),...(n.tid?(quizByTid.get(n.tid)||[]):[])];
       const qStr=qList.map(q=>q.title).join(' ');
-      return normalize([n.name,topic(n.tid),s.name,n.tags,attachedStr,pStr,exStr,sObj?.name||'',qStr].join(' ')).includes(nq);
+      return normalize([n.name,topic(n.tid),s.name,n.tags,attachedStr,pStr,exStr,sessions.map(x=>x.name).join(' '),qStr].join(' ')).includes(nq);
     };
 
     const topicBlocks=subTopics.map(t=>{
       const chapNotes=subNotes.filter(n=>n.tid===t.id).filter(matchesNote);
+      const chapSessions=topicSessions.filter(n=>n.tid===t.id);
       const chapFiles=(filesByTid.get(t.id)||[]).filter(f=>{
         if(libTag&&!extractCleanTagList(f.tags).some(tg=>normalize(tg)===libTag))return false;
         return !nq||normalize([f.name,extractCode(f),f.tags,t.name].join(' ')).includes(nq);
       });
       const chapQuizzes=(quizByTid.get(t.id)||[]).filter(q=>!libTag&&(!nq||normalize([q.title,q.tags,t.name].join(' ')).includes(nq)));
-      if((nq||libTag)&&!chapNotes.length&&!chapFiles.length&&!chapQuizzes.length&&(!nq||!normalize(t.name).includes(nq)))return '';
+      if((nq||libTag)&&!chapNotes.length&&!chapFiles.length&&!chapQuizzes.length&&!chapSessions.length&&(!nq||!normalize(t.name).includes(nq)))return '';
       const isChapOpen=Boolean(nq||libTag)||!libCollapsedChaps.has(t.id);
       const chapFilesHtml=chapFiles.length
         ? '<div class="lib-chap-files">'+chapFiles.map(f=>{const canDelF=!/^bsnt26-.*-pdf$/.test(String(f.id))&&(!f.shared||canDeleteShared(f));return '<span class="lib-mini-file-wrap"><button type="button" class="chip lib-chap-file-chip" data-a="file" data-id="'+esc(f.id)+'" title="'+esc(f.name)+'">'+docChipPrefix(f)+'<span>'+esc(f.name)+'</span></button>'+(canDelF?'<button type="button" class="lib-chip-del" data-a="'+(f.shared?'delSharedFile':'delFile')+'" data-id="'+esc(f.id)+'" title="Xóa tệp" aria-label="Xóa tệp">✕</button>':'')+'</span>'}).join('')+'</div>'
@@ -2270,7 +2319,7 @@ function renderUnifiedOutlineSection(nq){
         ? '<div class="lib-chap-files lib-chap-quizzes">'+chapQuizzes.map(qz=>'<button type="button" class="chip lib-chap-quiz-chip" data-a="quizOpen" data-id="'+esc(qz.id)+'" title="Mở bộ đề ôn tập: '+esc(qz.title)+'">'+ic('quiz')+'<span>'+esc(qz.title)+'</span><small class="muted">('+(qz.questions?.length||0)+' câu)</small></button>').join('')+'</div>'
         : '';
       const lessonsHtml=isChapOpen
-        ? (chapNotes.map(n=>renderLessonRow(n,true)).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
+        ? (sessionRows(chapSessions)+chapNotes.map(n=>renderLessonRow(n,true)).join('')||'<small class="muted" style="padding:4px 0;display:block">Chưa có bài học trong chương này.</small>')
         : '';
       const chapMetaHtml=(chapFiles.length?'<span class="clip-meta">'+ic('clip')+' '+chapFiles.length+' tệp</span>':'')+
         (chapFiles.length&&chapQuizzes.length?' · ':'')+
@@ -2290,7 +2339,8 @@ function renderUnifiedOutlineSection(nq){
 
     const validTopicIds=new Set(subTopics.map(t=>t.id));
     const ungrouped=subNotes.filter(n=>!n.tid||!validTopicIds.has(n.tid)).filter(matchesNote);
-    if(nq&&!topicBlocks&&!ungrouped.length&&!normalize(s.name).includes(nq))return '';
+    const otherSessions=topicSessions.filter(n=>!validTopicIds.has(n.tid));
+    if(nq&&!topicBlocks&&!ungrouped.length&&!otherSessions.length&&!normalize(s.name).includes(nq))return '';
 
     const isSubOpen=Boolean(nq||libTag)||!libCollapsedSubs.has(s.id);
     const ungroupedHtml=ungrouped.length
@@ -2310,7 +2360,7 @@ function renderUnifiedOutlineSection(nq){
         '</div>'+
       '</div>'+
       '<small class="muted">'+subNotes.length+' bài theo thứ tự đề cương</small>'+
-      (isSubOpen?(topicBlocks+ungroupedHtml||empty('Chưa có bài soạn trong môn này.')):'')+
+      (isSubOpen?(topicBlocks+ungroupedHtml+sessionRows(otherSessions)||empty('Chưa có bài soạn trong môn này.')):'')+
     '</section>';
   }).filter(Boolean).join('');
 
@@ -3025,10 +3075,19 @@ case 'upload':return upload();case 'uploadForNote':{const nn=note(id);return upl
 case 'geminiConfig':return geminiConfigForm();
 case 'toggleRec':return toggleEventRec(id);
 case 'aiSummarize':return aiSummarizeEvent(id);
-case 'saveEventNote':{let e=eventBy(id);if(!e)return;e.studyNote=clean($('#eventStudyEditor')?.innerHTML||'');const autoSaved=e.status==='Đã hoàn thành'?saveEventStudyToLibrary(e,e.studyNote):null;if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});await persist();toast(autoSaved?'Đã lưu bài soạn & đồng bộ về Thư viện!':'Đã lưu bài soạn buổi học (kèm hình ảnh)');return}
-case 'syncEventNoteToLesson':{let e=eventBy(id);if(!e)return;let html=clean($('#eventStudyEditor')?.innerHTML||'');const savedSn=saveEventStudyToLibrary(e,html);if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});await persist();toast(savedSn?'Đã lưu bài soạn buổi học vào Thư viện!':'Chưa có nội dung bài soạn để lưu.');if(savedSn)eventDetail(id);return}
-case 'saveTranscript':{let e=eventBy(id);if(!e)return;e.transcript=$('#eventTranscriptInput')?.value||'';if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});await persist();toast('Đã lưu script buổi học');return}
-case 'appendAiToNote':{let e=eventBy(id);if(!e)return;let cur=clean($('#eventStudyEditor')?.innerHTML||studyNoteToHtml(e.studyNote||''));let add='';if(e.summaryRows?.length){add+='<h3>Bảng tóm tắt AI</h3><table><tr><th>Chủ đề</th><th>Trọng tâm</th><th>Cần ôn</th></tr>'+e.summaryRows.map(r=>'<tr><td><b>'+esc(r.topic)+'</b></td><td>'+esc(r.keyPoints)+'</td><td>'+esc(r.action)+'</td></tr>').join('')+'</table>'}if(e.transcript){add+='<h3>Script buổi học</h3><p>'+esc(e.transcript).replace(/\n/g,'<br>')+'</p>'}e.studyNote=clean(cur+add);if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});await persist();toast('Đã chèn vào bài soạn');eventDetail(id);return}case 'noteFontDec':setNoteFontSize(getNoteFontSize()-1);return;case 'noteFontInc':setNoteFontSize(getNoteFontSize()+1);return;case 'noteFontReset':setNoteFontSize(17);return;case 'noteFontMenu':toggleNoteFontMenu(document.querySelector('[data-a="noteFontMenu"]'));return;
+case 'saveEventNote':
+case 'syncEventNoteToLesson':
+case 'saveTranscript':
+case 'appendAiToNote':{
+  const e=eventBy(id);if(!e)return;
+  const editor=$('#eventStudyEditor');
+  const script=$('#eventTranscriptInput');
+  if(script)e.transcript=script.value;
+  const {sn,synced}=await syncEventStudy(e,editor?.innerHTML??e.studyNote);
+  toast(sn?(synced?'Đã lưu & đồng bộ bài soạn vào Thư viện!':'Đã lưu trên thiết bị; chưa đồng bộ nhóm.'):'Chưa có nội dung bài soạn.');
+  eventDetail(id);return
+}
+case 'noteFontDec':setNoteFontSize(getNoteFontSize()-1);return;case 'noteFontInc':setNoteFontSize(getNoteFontSize()+1);return;case 'noteFontReset':setNoteFontSize(17);return;case 'noteFontMenu':toggleNoteFontMenu(document.querySelector('[data-a="noteFontMenu"]'));return;
 case 'note':activeNote=id;libTab='notes';dlg.close();return go('lib');case 'allNotes':activeNote='';break;case 'notesMode':notesMode=id;break;case 'notesBook':notesBook=id;break;case 'newNote':return noteForm(notesMode==='syllabus'&&page==='notes'&&S.subjects.some(s=>s.id==='bsnt26-'+notesBook)?{sid:'bsnt26-'+notesBook}:{});case 'addLesson':return addLessonForm();case 'addLessonForSub':return addLessonForm(id);case 'removeLesson':return removeLessonFromLibrary(id);case 'restoreSyllabusLesson':return restoreSyllabusLesson(id);case 'newPersonalNote':{const parts=String(id||'').split('::');const lessonId=parts[0]||'';const iconId=parts[1]||'doraemon';const existingPn=personalNoteFor(lessonId,iconId);if(existingPn)return noteForm(existingPn);const parentLn=note(lessonId);if(!parentLn)return;return noteForm({sid:parentLn.sid,tid:parentLn.tid,tags:personalIconMeta(iconId).label,name:parentLn.name+' · '+personalIconMeta(iconId).label,_personalLessonId:lessonId,_authorIcon:iconId});}
 case 'newPersonalNoteExtra':{const parts=String(id||'').split('::');const lessonId=parts[0]||'';const iconId=parts[1]||'doraemon';const parentLn=note(lessonId);if(!parentLn)return;const extraId='pnote::'+lessonId+'::'+iconId+'::'+Math.random().toString(36).slice(2,7);return noteForm({id:extraId,sid:parentLn.sid,tid:parentLn.tid,nids:[lessonId],tags:personalIconMeta(iconId).label,name:'',_personalLessonId:lessonId,_authorIcon:iconId});}
 case 'togglePersonalAuthorPopdown':{if(typeof togglePersonalAuthorPopdown==='function'){const idx=String(id||'').lastIndexOf('::');if(idx>0)togglePersonalAuthorPopdown(id.slice(0,idx),id.slice(idx+2))}return}case 'openSessionNote':{const existingSn=sessionNoteForLesson(id);if(existingSn)return noteForm(existingSn);const parentLn=note(id);if(!parentLn)return;return noteForm({id:'snote::'+id,sid:parentLn.sid,tid:parentLn.tid,tags:'Bài soạn tại buổi học',name:parentLn.name+' · Bài soạn tại buổi học'});}case 'convertSessionToPersonal':{const parts=String(id||'').split('||');if(parts.length>=3)return convertSessionNoteToPersonal(parts[0],parts[1],parts[2]);return}case 'toggleLessonBar':{if(typeof toggleLessonBar==='function')toggleLessonBar(id);return}case 'toggleLessonDrawer':{const idx=String(id||'').lastIndexOf('::');if(idx>0&&typeof toggleLessonDrawer==='function'){toggleLessonDrawer(id.slice(0,idx),id.slice(idx+2))}return}case 'sendQItem':{const scope=(dlg?.open&&dlg.querySelector('.lib-q-input[data-q-input="'+CSS.escape(id)+'"]'))||document.querySelector('.lib-q-input[data-q-input="'+CSS.escape(id)+'"]');if(scope&&typeof addLessonQuestion==='function'){const val=scope.value;scope.value='';await addLessonQuestion(id,val)}return}case 'toggleQReply':{const [qId,lid]=String(id||'').split('::');if(!qId||!lid)return;if(openQReplyBoxes.has(qId))openQReplyBoxes.delete(qId);else openQReplyBoxes.add(qId);if(typeof updateLessonRowDom==='function')updateLessonRowDom(lid);if(openQReplyBoxes.has(qId)){setTimeout(()=>document.querySelector('.lib-q-reply-input[data-q-reply-input="'+CSS.escape(qId)+'"]')?.focus(),10)}return}case 'pickQReplyAuthor':{const [qId,icoId]=String(id||'').split('::');if(!qId||!icoId)return;qReplyAuthorMap.set(qId,icoId);const box=document.querySelector('[data-q-reply-box="'+CSS.escape(qId)+'"]');if(box){box.querySelectorAll('.lib-q-author-chip').forEach(b=>b.classList.toggle('on',b.dataset.id===id))}return}case 'sendQAnswer':{const [qId,lid]=String(id||'').split('::');const ta=document.querySelector('.lib-q-reply-input[data-q-reply-input="'+CSS.escape(qId)+'"]');const icoId=qReplyAuthorMap.get(qId)||(typeof defaultQReplyAuthorIcon==='function'?defaultQReplyAuthorIcon():'doraemon');if(typeof addLessonQuestionAnswer==='function'){const val=ta?ta.value:(getQReplyDraft(qId).text||'');await addLessonQuestionAnswer(qId,lid,icoId,val)}return}case 'pickQReplyImg':{const [qId]=String(id||'').split('::');document.querySelector('[data-q-reply-file="'+CSS.escape(qId)+'"]')?.click();return}case 'toggleQReplyLink':{const [qId,lid]=String(id||'').split('::');if(!qId||!lid)return;const d=getQReplyDraft(qId);d.linkFormOpen=!d.linkFormOpen;if(typeof updateLessonRowDom==='function')updateLessonRowDom(lid);if(d.linkFormOpen)setTimeout(()=>document.querySelector('[data-q-link-url="'+CSS.escape(qId)+'"]')?.focus(),10);return}case 'addQReplyLink':{const [qId,lid]=String(id||'').split('::');const urlEl=document.querySelector('[data-q-link-url="'+CSS.escape(qId)+'"]');const lblEl=document.querySelector('[data-q-link-label="'+CSS.escape(qId)+'"]');const rawUrl=(urlEl?.value||'').trim();if(!/^https?:\/\//i.test(rawUrl))return toast('Vui lòng dán đúng link bắt đầu bằng https://');const label=(lblEl?.value||'').trim()||rawUrl.replace(/^https?:\/\//i,'').slice(0,45);const d=getQReplyDraft(qId);d.links.push({url:rawUrl,label});d.linkFormOpen=false;if(typeof updateLessonRowDom==='function')updateLessonRowDom(lid);return}case 'delQReplyDraftLink':{const [qId,idxStr,lid]=String(id||'').split('::');const d=getQReplyDraft(qId);d.links.splice(Number(idxStr),1);if(typeof updateLessonRowDom==='function')updateLessonRowDom(lid);return}case 'delQReplyDraftImg':{const [qId,idxStr,lid]=String(id||'').split('::');const d=getQReplyDraft(qId);d.images.splice(Number(idxStr),1);if(typeof updateLessonRowDom==='function')updateLessonRowDom(lid);return}case 'zoomQImg':{const [qId,ansId,idxStr,lid]=String(id||'').split('::');const q=(typeof getLessonQuestions==='function'?getLessonQuestions(lid):[]).find(x=>x.id===qId);const parsed=q&&typeof parseQuestionContent==='function'?parseQuestionContent(q.content):null;const ans=parsed?.answers?.find(a=>a.id===ansId);const src=ans?.images?.[Number(idxStr)];if(src)modal('Ảnh minh họa giải thích','<img src="'+esc(src)+'" style="max-width:100%;height:auto;border-radius:10px;display:block;margin:0 auto">');return}case 'delQAnswer':{const [qId,ansId,lid]=String(id||'').split('::');if(typeof deleteLessonQuestionAnswer==='function')await deleteLessonQuestionAnswer(qId,ansId,lid);return}case 'toggleQResolved':{const parts=String(id||'').split('::');if(typeof toggleLessonQuestionResolved==='function')await toggleLessonQuestionResolved(parts[0],parts[1]);return}case 'delQItem':{const parts=String(id||'').split('::');if(typeof deleteLessonQuestion==='function')await deleteLessonQuestion(parts[0],parts[1]);return}case 'editNote':return noteForm(n);case 'format':return format(id);case 'delNote':return deleteNoteById(id);case 'schedule':return schedule(n);case 'linkCal':return eventForm({},today(),n);case 'learn':n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);n._progUpdatedAtMs=Date.now();if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();return saved();case 'newSubject':return subjectForm();case 'editSubject':return subjectForm(id);case 'delSubject':return removeItem('subjects',id);case 'newTopic':return topicForm(id);case 'editTopic':return topicForm(null,id);case 'delTopic':return removeItem('topics',id);case 'moveTopic':{let i=S.topics.findIndex(t=>t.id===id),j=S.topics.slice(0,i).findLastIndex(t=>t.sid===S.topics[i].sid);if(j<0)return toast('Đây là chủ đề đầu tiên.');[S.topics[j],S.topics[i]]=[S.topics[i],S.topics[j]];return saved()}
