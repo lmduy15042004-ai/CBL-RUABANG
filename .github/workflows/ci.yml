@@ -1,0 +1,35 @@
+name: CBL verification
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and release consistency
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if [[ -n "$BASE_SHA" ]]; then
+            mapfile -d '' changed < <(git diff --name-only -z "$BASE_SHA" HEAD)
+            npm run check -- "${changed[@]}"
+          else
+            npm run check
+          fi
+      - run: npm run test:repeat
+      - run: npm install --no-package-lock --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Browser regression fixture
+        run: |
+          export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
+          npm run test:browser
