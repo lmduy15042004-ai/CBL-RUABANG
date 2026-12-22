@@ -538,11 +538,7 @@ function bindAuthGate(){
           if(data?.session){
             setUserFromSession(data.session);
             toast('Đăng ký thành công! Chào mừng '+currentUser.fullName);
-            await syncSharedFiles(true);connectSharedStream();
-            if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
-            if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
-            if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
-            if(typeof syncUserEvents==='function'){await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);connectStudySyncStreams()}
+            await triggerAutoSyncIfNeeded();
             render();
           }else if(msgEl){
             msgEl.textContent='Đã tạo tài khoản! Hãy kiểm tra email để xác nhận rồi chuyển sang tab Đăng nhập.';
@@ -554,11 +550,7 @@ function bindAuthGate(){
           if(error)throw error;
           setUserFromSession(data.session);
           toast('Xin chào '+currentUser.fullName+'!');
-          await syncSharedFiles(true);connectSharedStream();
-          if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
-          if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
-          if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
-          if(typeof syncUserEvents==='function'){await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);connectStudySyncStreams()}
+          await triggerAutoSyncIfNeeded();
           render();
         }
       }catch(err){
@@ -614,10 +606,7 @@ function bindAuthGate(){
         toast('Đã đặt lại mật khẩu mới thành công!');
         setUserFromSession(sessData.session);
         updateAuthGate(false);
-        await syncSharedFiles(true);connectSharedStream();
-        if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
-        if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);connectNotesStream()}
-        if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
+        await triggerAutoSyncIfNeeded();
         render();
       }catch(err){
         if(recMsg){recMsg.textContent=err?.message||'Không thể đặt lại mật khẩu.';recMsg.classList.remove('ok');recMsg.hidden=false}
@@ -628,6 +617,7 @@ function bindAuthGate(){
   }
 }
 function setUserFromSession(session){
+  const previousId=currentUser?.id;
   const u=session?.user;
   currentUser=u?{
     id:u.id,
@@ -636,6 +626,19 @@ function setUserFromSession(session){
     fullName:(u.user_metadata?.full_name||getLocalFullName()||u.email?.split('@')[0]||'Thành viên').trim(),
     displayName:(u.user_metadata?.display_name||getLocalDisplayName()||'').trim()
   }:null;
+  if(previousId!==currentUser?.id){
+    lastAutoSyncAt=0;lastAutoSyncScope='';autoSyncJob=null;
+    const client=getSbClient();
+    if(client){
+      for(const channel of [sbChannel,quizRealtimeChannel,sbNotesChannel,questionsRealtimeChannel,studySyncChannel]){
+        if(channel)try{client.removeChannel(channel)}catch{}
+      }
+    }
+    sbChannel=quizRealtimeChannel=sbNotesChannel=questionsRealtimeChannel=studySyncChannel=null;
+    sharedFiles=[];sharedQuizzes=[];invalidateQuizCache();
+    remoteDeletedNoteIds.clear();
+    lastQuestionsSyncAt='';questionsMissingTables=false;studySyncMissingTables=false;
+  }
   updateAvatar();
   if(authGateChecked)updateAuthGate(false);
 }
@@ -708,11 +711,7 @@ async function initAuth(){
       }
       if(currentUser?.id!==prevId){
         if(currentUser){
-          syncSharedFiles(true);connectSharedStream();
-          if(typeof syncSharedQuizzes==='function'){syncSharedQuizzes(true);connectQuizStream()}
-          if(typeof syncSharedNotes==='function'){syncSharedNotes(true);connectNotesStream()}
-          if(typeof syncQuestionsInitial==='function'){syncQuestionsInitial();connectQuestionsStream()}
-          if(typeof syncUserEvents==='function'){syncUserEvents(true);syncUserStudyState(true);connectStudySyncStreams()}
+          triggerAutoSyncIfNeeded().catch(()=>{});
           render();
         }else{sharedFiles=[];sharedOnline=false;render()}
       }
@@ -783,27 +782,50 @@ function askSyncAfterSave(summaryText){
     dlg.close();
   };
 }
+let lastAutoSyncScope='', autoSyncJob=null;
+const AUTO_SYNC_MIN_INTERVAL_MS=60000;
 function triggerAutoSyncIfNeeded(force=false){
-  if(!currentUser||!getSbClient())return;
-  if(!force&&Date.now()-lastAutoSyncAt<15000)return;
+  const scope=cloudSyncScope();
+  if(!scope||!getSbClient())return Promise.resolve(false);
+  if(autoSyncJob?.scope===scope)return autoSyncJob.promise;
+  if(!force&&lastAutoSyncScope===scope&&Date.now()-lastAutoSyncAt<AUTO_SYNC_MIN_INTERVAL_MS)return Promise.resolve(false);
+  lastAutoSyncScope=scope;
   lastAutoSyncAt=Date.now();
-  syncSharedFiles(true);
-  connectSharedStream();
-  if(typeof syncSharedQuizzes==='function'){syncSharedQuizzes(true);connectQuizStream()}
-  if(typeof syncSharedNotes==='function'){syncSharedNotes(true);connectNotesStream()}
-  if(typeof syncQuestionsDelta==='function'){syncQuestionsDelta();connectQuestionsStream()}
-  if(typeof syncUserEvents==='function'){syncUserEvents(true);syncUserStudyState(true);connectStudySyncStreams()}
-  if(typeof checkAppVersion==='function')checkAppVersion();
+  const job={scope,promise:null};
+  job.promise=Promise.resolve().then(async()=>{
+    await Promise.all([
+      (async()=>{await syncSharedFiles(true);if(cloudSyncScope()===scope)connectSharedStream()})(),
+      (async()=>{if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);if(cloudSyncScope()===scope)connectQuizStream()}})(),
+      (async()=>{if(typeof syncSharedNotes==='function'){await syncSharedNotes(true);if(cloudSyncScope()===scope)connectNotesStream()}})(),
+      (async()=>{if(typeof syncQuestionsDelta==='function'){await syncQuestionsDelta();if(cloudSyncScope()===scope)connectQuestionsStream()}})()
+    ]);
+    if(cloudSyncScope()!==scope)return false;
+    if(typeof syncUserEvents==='function'){
+      await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);
+      if(cloudSyncScope()===scope)connectStudySyncStreams();
+    }
+    if(typeof checkAppVersion==='function')checkAppVersion();
+    return true;
+  }).finally(()=>{if(autoSyncJob===job)autoSyncJob=null});
+  autoSyncJob=job;
+  return job.promise;
 }
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')triggerAutoSyncIfNeeded()});
-window.addEventListener('focus',()=>triggerAutoSyncIfNeeded());
+function syncOnForeground(){
+  if(document.visibilityState==='visible')triggerAutoSyncIfNeeded().catch(()=>{});
+}
+document.addEventListener('visibilitychange',syncOnForeground);
+window.addEventListener('focus',syncOnForeground);
+window.addEventListener('online',()=>triggerAutoSyncIfNeeded(true).catch(()=>{}));
 
-async function syncSharedFiles(silent=true){
+function syncSharedFiles(silent=true){return runCloudSync('shared_files',()=>syncSharedFilesImpl(silent))}
+async function syncSharedFilesImpl(silent=true){
   const client=getSbClient();
   if(!client){sharedOnline=false;render();if(!silent)toast('Chưa cấu hình Supabase.');return}
   if(!currentUser){sharedFiles=[];sharedOnline=false;render();if(!silent)toast('Hãy đăng nhập để đồng bộ tài liệu nhóm.');return}
+  const scope=cloudSyncScope();
   try{
     const {data,error}=await client.from('shared_files').select('*').order('uploaded_at',{ascending:false});
+    if(cloudSyncScope()!==scope)return;
     if(error)throw error;
     sharedFiles=(data||[]).map(mapSbRow);
     invalidateLessonFilesIndex();
@@ -825,7 +847,7 @@ async function syncSharedFiles(silent=true){
 function connectSharedStream(force=false){
   const client=getSbClient();
   if(!client||!currentUser)return;
-  if(!force&&sbChannel&&sbChannel.state==='joined')return;
+  if(!force&&sbChannel&&['joined','joining'].includes(sbChannel.state))return;
   if(sbChannel){try{client.removeChannel(sbChannel)}catch{}sbChannel=null}
   try{
     sbChannel=client.channel('cobala-shared-files')
@@ -874,8 +896,7 @@ function authModal(tab=authTab){
         if(data?.session){
           setUserFromSession(data.session);
           dlg.close();
-          await syncSharedFiles(true);
-          connectSharedStream();
+          await triggerAutoSyncIfNeeded();
           toast('Đăng ký và đăng nhập thành công!');
         }else{
           dlg.close();
@@ -886,8 +907,7 @@ function authModal(tab=authTab){
         if(error)throw mapAuthErr(error);
         setUserFromSession(data.session);
         dlg.close();
-        await syncSharedFiles(true);
-        connectSharedStream();
+        await triggerAutoSyncIfNeeded();
         toast('Chào mừng '+getMemberName()+'!');
       }
     },isReg?'Đăng ký':'Đăng nhập');
@@ -1180,32 +1200,17 @@ async function init(){
   if(typeof loadLocalLessonReads==='function')loadLocalLessonReads();
   render();
   await initAuth();
-  await Promise.all([
-    (async()=>{
-      await syncSharedFiles(true);connectSharedStream();
-    })(),
-    (async()=>{
-      if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
-    })(),
-    (async()=>{
-      if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
-    })(),
-    (async()=>{
-      if(typeof syncSharedNotes==='function'){
-        await syncSharedNotes(true);
-        const remig=migrateWordPersonalNotesAndTopics(S);
-        const reEnsured=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
-        const reRepaired=repairTaggedAndCblNotes(S);
-        if(remig||reEnsured||reRepaired){await persist();if(!dlg.open)render()}
-        for(const mn of S.notes.filter(x=>x&&x._needsCloudSync)){
-          delete mn._needsCloudSync;
-          if(typeof pushNoteToCloud==='function')await pushNoteToCloud(mn,true);
-        }
-        connectNotesStream();
-      }
-    })()
-  ]);
-  if(typeof syncUserEvents==='function'){await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);connectStudySyncStreams()}
+  await triggerAutoSyncIfNeeded();
+  if(typeof syncSharedNotes==='function'){
+    const remig=migrateWordPersonalNotesAndTopics(S);
+    const reEnsured=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
+    const reRepaired=repairTaggedAndCblNotes(S);
+    if(remig||reEnsured||reRepaired){await persist();if(!dlg.open)render()}
+    for(const mn of S.notes.filter(x=>x&&x._needsCloudSync)){
+      delete mn._needsCloudSync;
+      if(typeof pushNoteToCloud==='function')await pushNoteToCloud(mn,true);
+    }
+  }
   checkAppVersion()
 }
 let pending=Promise.resolve();async function persist(){try{await ensureDb()}catch{}if(!db)return;await offloadHeavyFileBlobs(S);let data=structuredClone(S),revision=S.rev++;data.rev=S.rev;pending=pending.catch(()=>{}).then(async()=>{for(let attempt=0;attempt<2;attempt++){const curDb=await ensureDb(attempt>0);try{await new Promise((ok,no)=>{let tx=curDb.transaction('workspace','readwrite'),st=tx.objectStore('workspace'),r=st.get('data');r.onsuccess=()=>{if(r.result&&r.result.rev!==revision){tx.abort();return}st.put(data,'data')};tx.oncomplete=ok;tx.onabort=tx.onerror=()=>no(tx.error||Error('Không lưu được thay đổi. Hãy tải lại trang để đọc bản đã lưu.'))});return}catch(err){if(attempt===0&&isIdbClosingErr(err)){db=null;continue}throw err}}});return pending}

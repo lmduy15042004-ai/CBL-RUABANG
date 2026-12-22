@@ -1,0 +1,14 @@
+{
+  "name": "co-ba-la",
+  "private": true,
+  "scripts": {
+    "check": "node scripts/check.cjs",
+    "test:unit": "node tests/egress-sync.cjs && node tests/session-model.cjs",
+    "test:repeat": "node scripts/check.cjs --repeat",
+    "test:browser": "node tests/session-study.cjs",
+    "test": "npm run check && npm run test:unit && npm run test:browser"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
