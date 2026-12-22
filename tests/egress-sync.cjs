@@ -12,7 +12,7 @@ const disk = new Map(), requests = [];
 let clock = 100000000, project = 'p1', user = 'u1';
 let failure = '', beforeReply = null;
 const tables = {
-  shared_notes: [{ id: 'a', updated_at: '1', body: 'N'.repeat(2000000), blocks: ['B'.repeat(1000000)] }],
+  shared_notes: [{ id: 'a', updated_at: '1', body: 'N'.repeat(16339) + '🦔Tiếng Việt' + 'N'.repeat(1983649), blocks: ['B'.repeat(1000000)] }],
   shared_quizzes: [{ id: 'q', updated_at: '1', payload: { questions: ['Q'.repeat(630000)] } }],
   user_events: [{ id: 'e', updated_at: '1', payload: { date: '2026-12-19', transcript: 'T'.repeat(297000) }, is_deleted: false }]
 };
@@ -43,13 +43,70 @@ class Query {
   }
 }
 const client = { from: t => new Query(t) };
+// Model the recorded DataError for large individual values. Transaction writes
+// stage until commit; abort rolls back the complete transaction.
+let writeFailure = 0, readFailure = 0, failAfter = 0, remember = true, onWriteFailure = null;
 function fakeDb() {
   return {
     transaction() {
-      const tx = { objectStore: () => ({
-        get(key) { const req={}; queueMicrotask(()=>{req.result=clone(disk.get(key));req.onsuccess?.()}); return req },
-        put(value,key) { disk.set(key,clone(value));queueMicrotask(()=>tx.oncomplete?.()); }
-      }) };
+      const staged = new Map();
+      let pending = 0, aborted = false, puts = 0;
+      const deleted = Symbol('deleted');
+      const tx = {
+        error: null,
+        abort() {
+          if (aborted) return;
+          aborted = true;
+          queueMicrotask(() => tx.onabort?.());
+        },
+        objectStore: () => ({
+          get(key) {
+            const req = {};
+            enqueue(() => {
+              if (readFailure > 0) {
+                readFailure--;
+                tx.error = new Error('Temporary read error');
+                tx.error.name = 'DataError';
+                tx.onerror?.();
+                tx.abort();
+                return;
+              }
+              const value = staged.has(key) ? staged.get(key) : disk.get(key);
+              req.result = value === deleted ? undefined : clone(value);
+              req.onsuccess?.();
+            });
+            return req;
+          },
+          put(value, key) {
+            enqueue(() => {
+              if (bytes(value) > 65536 || writeFailure > 0 || (failAfter && ++puts === failAfter)) {
+                if (writeFailure > 0) writeFailure--;
+                tx.error = new Error('Failed to write blobs (IOError)');
+                tx.error.name = 'DataError';
+                if (onWriteFailure) { const fn=onWriteFailure; onWriteFailure=null; fn(); }
+                tx.onerror?.();
+                tx.abort();
+                return;
+              }
+              staged.set(key, clone(value));
+            });
+          },
+          delete(key) { enqueue(() => staged.set(key, deleted)); }
+        })
+      };
+      function enqueue(fn) {
+        pending++;
+        queueMicrotask(() => {
+          if (aborted) return;
+          fn();
+          if (--pending === 0 && !aborted) {
+            for (const [k,v] of staged) {
+              if (v === deleted) disk.delete(k); else disk.set(k,v);
+            }
+            tx.oncomplete?.();
+          }
+        });
+      }
       return tx;
     }
   };
@@ -58,7 +115,7 @@ function context() {
   const ctx = vm.createContext({ console, Promise, Map, Set, JSON, Array, Error, Infinity,
     structuredClone, Date: class extends Date { static now() { return clock } }, get currentUser() { return user ? { id:user } : null },
     getSbConfig: () => ({url:project}), getSbClient: () => client,
-    cblAuthStorage: { isRemember: () => true }, ensureDb: async () => fakeDb(),
+    cblAuthStorage: { isRemember: () => remember }, ensureDb: async () => fakeDb(),
     document: { visibilityState:'visible', addEventListener(){} }, window:{addEventListener(){}},
     lastAutoSyncAt:0
   });
@@ -84,9 +141,68 @@ async function run() {
   }
   console.log('PASS 20 warm refreshes: metadata only, '+totalBytes()+' bytes per refresh');
   requests.length=0;ctx=context();
-  assert.equal(check(await read(ctx,'shared_notes'))[0].body.length,2000000);
+  assert.equal(check(await read(ctx,'shared_notes'))[0].body,tables.shared_notes[0].body);
   assert.equal(fullRequests().length,0);
   console.log('PASS new document restores account-scoped IndexedDB cache');
+  for (let i=0;i<3;i++) {
+    requests.length=0;ctx=context();
+    const loaded = await Promise.all(Object.keys(tables).map(t=>read(ctx,t)));
+    loaded.forEach((r,j)=>assert.deepEqual(check(r),tables[Object.keys(tables)[j]]));
+    assert.equal(fullRequests().length,0);
+  }
+  console.log('PASS 3 reloads preserve large notes, unicode, quizzes and events without full downloads');
+  const initialUser=user;
+  readFailure=1;requests.length=0;ctx=context();check(await read(ctx,'shared_notes'));
+  assert.equal(fullRequests().length,0);
+  console.log('PASS transient read error retries without full download');
+  const closed={transaction(){const e=new Error('Connection is closing');e.name='InvalidStateError';throw e;}};
+  let connection=closed,reopens=0;
+  ctx=context();ctx.ensureDb=async(force=false)=>{if(force){connection=fakeDb();reopens++;}return connection;};
+  requests.length=0;check(await read(ctx,'shared_notes'));assert.equal(reopens,1);assert.equal(fullRequests().length,0);
+  console.log('PASS closed IndexedDB connection reopens and restores cache');
+  user='switch-during-write';ctx=context();writeFailure=1;
+  onWriteFailure=()=>{remember=false;user='different-account';};
+  assert.ok((await read(ctx,'shared_notes')).error);
+  assert.equal([...disk.keys()].some(k=>k.includes('switch-during-write')),false);
+  remember=true;user=initialUser;
+  console.log('PASS account switch and remember opt-out cancel persistent retry');
+  user='retry';ctx=context();writeFailure=1;
+  check(await read(ctx,'shared_notes'));
+  requests.length=0;ctx=context();check(await read(ctx,'shared_notes'));
+  assert.equal(fullRequests().length,0);
+  console.log('PASS transient DataError retries atomically and persists cache');
+  user='pending';ctx=context();failAfter=3;
+  check(await read(ctx,'shared_notes')); // Both writes fail partway, UI still receives rows.
+  failAfter=0;requests.length=0;check(await read(ctx,'shared_notes'));
+  assert.equal(fullRequests().length,0);
+  requests.length=0;ctx=context();check(await read(ctx,'shared_notes'));
+  assert.equal(fullRequests().length,0);
+  console.log('PASS failed persistent write retried on unchanged refresh, no extra full download');
+  user='atomic';ctx=context();check(await read(ctx,'shared_notes'));
+  const original = clone(tables.shared_notes[0]);
+  tables.shared_notes[0].updated_at='2';tables.shared_notes[0].body='changed';
+  failAfter=3;check(await read(ctx,'shared_notes'));failAfter=0;
+  requests.length=0;ctx=context();
+  assert.equal(check(await read(ctx,'shared_notes'))[0].body,'changed');
+  assert.deepEqual(Array.from(fullRequests()[0].ids),['a']);
+  console.log('PASS aborted partial write preserves prior snapshot; reload fetches only modified row');
+  tables.shared_notes[0]=original;
+  // A legacy small object is read without a full download; incomplete chunks are a cache miss.
+  user='legacy';ctx=context();
+  disk.set('cloud-snapshot-v1:["p1","legacy"]:shared_quizzes',{rows:clone(tables.shared_quizzes),fullAt:clock});
+  requests.length=0;check(await read(ctx,'shared_quizzes'));assert.equal(fullRequests().length,0);
+  console.log('PASS legacy snapshot remains readable without unnecessary full fetch');
+  user='corrupt';ctx=context();check(await read(ctx,'shared_notes'));
+  disk.delete('cloud-snapshot-v1:["p1","corrupt"]:shared_notes:part:1');
+  requests.length=0;ctx=context();assert.deepEqual(check(await read(ctx,'shared_notes')),tables.shared_notes);
+  assert.equal(fullRequests().length,1);
+  console.log('PASS missing cache part refetches complete data, never returns partial rows');
+  user='private';remember=false;ctx=context();check(await read(ctx,'shared_notes'));
+  requests.length=0;check(await read(ctx,'shared_notes'));assert.equal(fullRequests().length,0);
+  requests.length=0;ctx=context();check(await read(ctx,'shared_notes'));assert.equal(fullRequests().length,1);
+  assert.equal([...disk.keys()].some(k=>k.includes('"private"')),false);
+  remember=true;user=initialUser;ctx=context();check(await read(ctx,'shared_notes'));
+  console.log('PASS remember-off keeps memory cache only');
   const mutable=check(await read(ctx,'shared_notes'));
   mutable[0].blocks[0]='local-only edit';
   assert.equal(check(await read(ctx,'shared_notes'))[0].blocks[0].length,1000000);

@@ -4,6 +4,9 @@
 const cloudSnapshots = new Map();
 const cloudSyncJobs = new Map();
 const cloudDirtyRows = new Map();
+const cloudPendingSnapshots = new Set();
+// Keep each value below the large-value blob storage path in IndexedDB.
+const CLOUD_CACHE_CHUNK_CHARS = 16 * 1024;
 let cloudDirtySequence = 0;
 const CLOUD_FULL_REFRESH_MS = 24 * 60 * 60 * 1000;
 
@@ -44,35 +47,144 @@ function markCloudRowDirty(table, id) {
   cloudDirtyRows.get(key).set(id || '*', ++cloudDirtySequence);
 }
 
+function cloudChunkCount(header) {
+  return header?.format === 'chunked-v1' && Number.isSafeInteger(header.count) &&
+    header.count > 0 && header.count <= 100000 ? header.count : 0;
+}
+
+function cloudCachePartKey(key, index) {
+  return key + ':part:' + index;
+}
+
+function readCloudSnapshot(db, key) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('workspace');
+    const store = tx.objectStore('workspace');
+    let value = null;
+    tx.oncomplete = () => resolve(value);
+    let failure;
+    tx.onerror = event => { failure = event?.target?.error || tx.error || failure; };
+    tx.onabort = () => reject(tx.error || failure || new Error('IndexedDB transaction aborted'));
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const header = request.result;
+      if (Array.isArray(header?.rows)) {
+        value = header; // Read legacy snapshots without another full fetch.
+        return;
+      }
+      const count = cloudChunkCount(header);
+      if (!count) return;
+      const parts = new Array(count);
+      let remaining = count;
+      for (let i = 0; i < count; i++) {
+        const part = store.get(cloudCachePartKey(key, i));
+        part.onsuccess = () => {
+          parts[i] = part.result;
+          if (--remaining) return;
+          if (parts.some(p => typeof p !== 'string' || p.length > CLOUD_CACHE_CHUNK_CHARS)) return;
+          try {
+            const serialized = parts.join('');
+            if (serialized.length !== header.length) return;
+            const parsed = JSON.parse(serialized);
+            if (Array.isArray(parsed?.rows) && Number.isFinite(parsed.fullAt)) value = parsed;
+          } catch {
+            // Corrupt or incomplete snapshot: refetch instead of returning incomplete rows.
+          }
+        };
+      }
+    };
+  });
+}
+
+function writeCloudSnapshot(db, key, serialized) {
+  const count = Math.ceil(serialized.length / CLOUD_CACHE_CHUNK_CHARS);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('workspace', 'readwrite');
+    const store = tx.objectStore('workspace');
+    tx.oncomplete = resolve;
+    let failure;
+    tx.onerror = event => { failure = event?.target?.error || tx.error || failure; };
+    tx.onabort = () => reject(tx.error || failure || new Error('IndexedDB transaction aborted'));
+    const previous = store.get(key);
+    previous.onsuccess = () => {
+      try {
+        for (let i = 0; i < count; i++) {
+          const start = i * CLOUD_CACHE_CHUNK_CHARS;
+          store.put(serialized.slice(start, start + CLOUD_CACHE_CHUNK_CHARS), cloudCachePartKey(key, i));
+        }
+        for (let i = count; i < cloudChunkCount(previous.result); i++) store.delete(cloudCachePartKey(key, i));
+        // Header and parts commit together. Failed writes leave the previous snapshot intact.
+        store.put({ format: 'chunked-v1', count, length: serialized.length }, key);
+      } catch (error) {
+        failure = error;
+        try { tx.abort(); } catch { reject(error); }
+      }
+    };
+  });
+}
+
+function warnCloudCache(key, operation, error) {
+  // Only table and error name; never log account IDs or cached content.
+  console.warn('[Cỏ Ba Lá] Cache ' + operation + ': ' + key.slice(key.lastIndexOf(':') + 1),
+    error?.name || 'IndexedDBError');
+}
+
+function canPersistCloudCache(scope) {
+  return !!scope && cloudSyncScope() === scope && cblAuthStorage.isRemember();
+}
+
+async function withCloudCacheDb(scope, task) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!canPersistCloudCache(scope)) return null;
+    let connection;
+    try {
+      connection = await ensureDb();
+      if (!canPersistCloudCache(scope)) return null;
+      return await task(connection);
+    } catch (error) {
+      if (attempt === 1) throw error;
+      if (connection && canPersistCloudCache(scope) &&
+          (error?.name === 'InvalidStateError' || /closing|closed/i.test(error?.message || ''))) {
+        // Reopen only the failed connection, not an already recovered connection.
+        try {
+          if (await ensureDb() === connection && canPersistCloudCache(scope)) await ensureDb(true);
+        } catch {}
+      }
+    }
+  }
+}
+
 async function getCloudSnapshot(key) {
   if (cloudSnapshots.has(key)) return cloudSnapshots.get(key);
+  const scope = cloudSyncScope();
   try {
-    if (!cblAuthStorage.isRemember()) return null;
-    const db = await ensureDb();
-    return await new Promise((resolve, reject) => {
-      const request = db.transaction('workspace').objectStore('workspace').get(key);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
-  } catch {
+    return await withCloudCacheDb(scope, connection => readCloudSnapshot(connection, key));
+  } catch (error) {
+    warnCloudCache(key, 'read failed', error);
     return null;
   }
 }
 
 async function putCloudSnapshot(key, value) {
+  const scope = cloudSyncScope();
+  if (!scope || !key.startsWith('cloud-snapshot-v1:' + scope + ':')) return;
   cloudSnapshots.set(key, value);
-  try {
-    if (!cblAuthStorage.isRemember()) return;
-    const db = await ensureDb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('workspace', 'readwrite');
-      tx.objectStore('workspace').put(value, key);
-      tx.oncomplete = resolve;
-      tx.onerror = tx.onabort = () => reject(tx.error);
-    });
-  } catch {
-    // IndexedDB failure must not prevent cloud synchronization.
+  if (!canPersistCloudCache(scope)) {
+    cloudPendingSnapshots.delete(key);
+    return;
   }
+  cloudPendingSnapshots.add(key);
+  try {
+    const serialized = JSON.stringify(value);
+    const saved = await withCloudCacheDb(scope, async connection => {
+      await writeCloudSnapshot(connection, key, serialized);
+      return true;
+    });
+    if (saved) cloudPendingSnapshots.delete(key);
+  } catch (error) {
+    warnCloudCache(key, 'write failed', error);
+  }
+  // Memory remains usable. The next unchanged refresh retries persistent storage.
 }
 
 async function readCloudPages(client, table, columns, orderColumn, limit) {
@@ -135,7 +247,9 @@ async function fetchVersionedRows(client, table, columns = '*', limit = Infinity
       rows = manifest.map(row => byId.get(row.id)).filter(Boolean);
       if (!needed.length && rows.length === cached.rows.length &&
           rows.every((row, i) => row === cached.rows[i])) {
-        cloudSnapshots.set(key, cached);
+        if (cloudPendingSnapshots.has(key)) await putCloudSnapshot(key, cached);
+        else cloudSnapshots.set(key, cached);
+        checkScope();
         clearDirty();
         return { data: structuredClone(rows), error: null, unchanged: true };
       }
