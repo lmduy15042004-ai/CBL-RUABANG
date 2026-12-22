@@ -1180,21 +1180,31 @@ async function init(){
   if(typeof loadLocalLessonReads==='function')loadLocalLessonReads();
   render();
   await initAuth();
-  await syncSharedFiles(true);connectSharedStream();
-  if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
-  if(typeof syncSharedNotes==='function'){
-    await syncSharedNotes(true);
-    const remig=migrateWordPersonalNotesAndTopics(S);
-    const reEnsured=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
-    const reRepaired=repairTaggedAndCblNotes(S);
-    if(remig||reEnsured||reRepaired){await persist();if(!dlg.open)render()}
-    for(const mn of S.notes.filter(x=>x&&x._needsCloudSync)){
-      delete mn._needsCloudSync;
-      if(typeof pushNoteToCloud==='function')await pushNoteToCloud(mn,true);
-    }
-    connectNotesStream();
-  }
-  if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
+  await Promise.all([
+    (async()=>{
+      await syncSharedFiles(true);connectSharedStream();
+    })(),
+    (async()=>{
+      if(typeof syncSharedQuizzes==='function'){await syncSharedQuizzes(true);connectQuizStream()}
+    })(),
+    (async()=>{
+      if(typeof syncQuestionsInitial==='function'){await syncQuestionsInitial();connectQuestionsStream()}
+    })(),
+    (async()=>{
+      if(typeof syncSharedNotes==='function'){
+        await syncSharedNotes(true);
+        const remig=migrateWordPersonalNotesAndTopics(S);
+        const reEnsured=typeof ensureAllSyllabusLessons==='function'?ensureAllSyllabusLessons(S):false;
+        const reRepaired=repairTaggedAndCblNotes(S);
+        if(remig||reEnsured||reRepaired){await persist();if(!dlg.open)render()}
+        for(const mn of S.notes.filter(x=>x&&x._needsCloudSync)){
+          delete mn._needsCloudSync;
+          if(typeof pushNoteToCloud==='function')await pushNoteToCloud(mn,true);
+        }
+        connectNotesStream();
+      }
+    })()
+  ]);
   if(typeof syncUserEvents==='function'){await Promise.all([syncUserEvents(true),syncUserStudyState(true)]);connectStudySyncStreams()}
   checkAppVersion()
 }
