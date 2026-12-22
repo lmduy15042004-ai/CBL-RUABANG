@@ -158,18 +158,20 @@ function mapQuizRow(row) {
   return qz;
 }
 
-async function syncSharedQuizzes(silent = true) {
+function syncSharedQuizzes(silent = true, trailing = false) {
+  if (!silent) markCloudRowDirty('shared_quizzes', '*');
+  return runCloudSync('shared_quizzes', () => syncSharedQuizzesImpl(silent), trailing);
+}
+async function syncSharedQuizzesImpl(silent = true) {
   const client = getSbClient();
   if (!client || !currentUser) {
     sharedQuizzes = [];
     return;
   }
+  const scope = cloudSyncScope();
   try {
-    const { data, error } = await client
-      .from('shared_quizzes')
-      .select('*')
-      .order('updated_at', { ascending: false })
-      .limit(100);
+    const { data, error } = await fetchVersionedRows(client, 'shared_quizzes', '*', 100);
+    if (cloudSyncScope() !== scope) return false;
     if (error) {
       if ((error.code === '42P01' || error.code === 'PGRST205') && !silent && !quizTableMissingNotified) {
         quizTableMissingNotified = true;
@@ -197,7 +199,7 @@ async function syncSharedQuizzes(silent = true) {
 function connectQuizStream(force = false) {
   const client = getSbClient();
   if (!client || !currentUser) return;
-  if (!force && quizRealtimeChannel && quizRealtimeChannel.state === 'joined') return;
+  if (!force && quizRealtimeChannel && ['joined', 'joining'].includes(quizRealtimeChannel.state)) return;
   if (quizRealtimeChannel) {
     try { client.removeChannel(quizRealtimeChannel); } catch {}
     quizRealtimeChannel = null;
@@ -205,8 +207,9 @@ function connectQuizStream(force = false) {
   try {
     quizRealtimeChannel = client
       .channel('cobala-shared-quizzes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'shared_quizzes' }, () => {
-        syncSharedQuizzes(true);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shared_quizzes' }, payload => {
+        markCloudRowDirty('shared_quizzes', payload.eventType === 'DELETE' ? payload.old?.id : payload.new?.id);
+        syncSharedQuizzes(true, true);
       })
       .subscribe();
   } catch {}

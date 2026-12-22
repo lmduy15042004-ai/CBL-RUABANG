@@ -35,7 +35,7 @@ async function pushUserEvent(ev) {
     const { data, error } = await client
       .from('user_events')
       .upsert(
-        { id: ev.id, user_id: ev._ownerId || currentUser.id, payload, is_deleted: false },
+        { id: ev.id, user_id: ev._ownerId || currentUser.id, payload, is_deleted: false, updated_at: new Date(ev._updatedAtMs).toISOString() },
         { onConflict: 'id' }
       )
       .select('id,user_id,updated_at');
@@ -65,7 +65,7 @@ async function deleteUserEvent(id) {
     const { error } = await client
       .from('user_events')
       .upsert(
-        { id: String(id), user_id: currentUser.id, payload: {}, is_deleted: true },
+        { id: String(id), user_id: currentUser.id, payload: {}, is_deleted: true, updated_at: new Date().toISOString() },
         { onConflict: 'id' }
       );
     if (error) {
@@ -83,14 +83,17 @@ async function deleteUserEvent(id) {
   }
 }
 
-async function syncUserEvents(silent = true) {
+function syncUserEvents(silent = true, trailing = false) {
+  if (!silent) markCloudRowDirty('user_events', '*');
+  return runCloudSync('user_events', () => syncUserEventsImpl(silent), trailing);
+}
+async function syncUserEventsImpl(silent = true) {
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return false;
+  const scope = cloudSyncScope();
   try {
-    const { data, error } = await client
-      .from('user_events')
-      .select('id,user_id,payload,is_deleted,updated_at')
-      .order('updated_at', { ascending: false });
+    const { data, error } = await fetchVersionedRows(client, 'user_events', 'id,user_id,payload,is_deleted,updated_at');
+    if (cloudSyncScope() !== scope) return false;
     if (error) {
       if (isMissingTableErr(error)) {
         studySyncMissingTables = true;
@@ -232,15 +235,20 @@ async function pushUserStudyState() {
   }
 }
 
-async function syncUserStudyState(silent = true) {
+function syncUserStudyState(silent = true, trailing = false) {
+  return runCloudSync('user_study_state', () => syncUserStudyStateImpl(silent), trailing);
+}
+async function syncUserStudyStateImpl(silent = true) {
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return false;
+  const scope = cloudSyncScope();
   try {
     const { data, error } = await client
       .from('user_study_state')
       .select('sessions,reviews,lesson_progress,intervals,updated_at')
       .eq('user_id', currentUser.id)
       .maybeSingle();
+    if (cloudSyncScope() !== scope) return false;
     if (error) {
       if (isMissingTableErr(error)) {
         studySyncMissingTables = true;
@@ -326,7 +334,7 @@ async function syncUserStudyState(silent = true) {
 function connectStudySyncStreams(force = false) {
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return;
-  if (!force && studySyncChannel && studySyncChannel.state === 'joined') return;
+  if (!force && studySyncChannel && ['joined', 'joining'].includes(studySyncChannel.state)) return;
   if (studySyncChannel) {
     try { client.removeChannel(studySyncChannel); } catch {}
     studySyncChannel = null;
@@ -337,12 +345,12 @@ function connectStudySyncStreams(force = false) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_events' },
-        () => { syncUserEvents(true); }
+        payload => { markCloudRowDirty('user_events', payload.eventType === 'DELETE' ? payload.old?.id : payload.new?.id); syncUserEvents(true, true); }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_study_state', filter: 'user_id=eq.' + currentUser.id },
-        () => { syncUserStudyState(true); }
+        () => { syncUserStudyState(true, true); }
       )
       .subscribe(status => {
         if (status === 'SUBSCRIBED') studySyncOnline = true;

@@ -2,6 +2,7 @@
 let sharedNotesOnline = false;
 let sharedNotesMissingTable = false;
 let sbNotesChannel = null;
+const remoteDeletedNoteIds = new Set();
 
 const NB_BLOCK_TYPES = [
   { type: 'p', icon: '¶', label: 'Đoạn văn bản', desc: 'Văn bản thường có định dạng đậm/nghiêng/màu' },
@@ -536,14 +537,20 @@ async function uploadNoteImageFile(file) {
 }
 
 // === Supabase Multi-Account Real-Time Note Sync ===
-async function syncSharedNotes(silent = true) {
+function syncSharedNotes(silent = true, trailing = false) {
+  if (!silent) markCloudRowDirty('shared_notes', '*');
+  return runCloudSync('shared_notes', () => syncSharedNotesImpl(silent), trailing);
+}
+async function syncSharedNotesImpl(silent = true) {
   const client = getSbClient();
   if (!client || !currentUser) {
     sharedNotesOnline = false;
     return;
   }
+  const scope = cloudSyncScope();
   try {
-    const { data, error } = await client.from('shared_notes').select('*').order('updated_at', { ascending: false });
+    const { data, error } = await fetchVersionedRows(client, 'shared_notes');
+    if (cloudSyncScope() !== scope) return false;
     if (error) {
       if (/relation.*shared_notes|does not exist|schema cache/i.test(error.message || '')) {
         sharedNotesMissingTable = true;
@@ -554,6 +561,8 @@ async function syncSharedNotes(silent = true) {
     }
     sharedNotesMissingTable = false;
     sharedNotesOnline = true;
+    const cloudIds = new Set((data || []).map(row => row.id));
+    for (const id of remoteDeletedNoteIds) if (!cloudIds.has(id)) remoteDeletedNoteIds.delete(id);
     let changed = false;
     const REMOVED_LESSONS_SYNC_ID = '__cbl_removed_lessons__';
     if (!Array.isArray(S.removedLessonIds)) S.removedLessonIds = [];
@@ -578,7 +587,7 @@ async function syncSharedNotes(silent = true) {
       if (S.notes.length !== beforeLen) changed = true;
     }
     for (const row of (data || [])) {
-      if (!row || !row.id || row.id === REMOVED_LESSONS_SYNC_ID) continue;
+      if (!row || !row.id || row.id === REMOVED_LESSONS_SYNC_ID || remoteDeletedNoteIds.has(row.id)) continue;
       const sylMatch = String(row.id || '').match(/^bsnt26-([a-z0-9]+)-lesson-(\d+)$/);
       if (sylMatch && removedSet.has(row.id)) continue;
       const existing = S.notes.find(x => x.id === row.id);
@@ -775,23 +784,28 @@ function handleRemoteNoteDelete(deletedId) {
 function connectNotesStream(force = false) {
   const client = getSbClient();
   if (!client || !currentUser) return;
-  if (!force && sbNotesChannel && sbNotesChannel.state === 'joined') return;
+  if (!force && sbNotesChannel && ['joined', 'joining'].includes(sbNotesChannel.state)) return;
   if (sbNotesChannel) {
     try { client.removeChannel(sbNotesChannel); } catch {}
     sbNotesChannel = null;
   }
   try {
     sbNotesChannel = client.channel('cobala-shared-notes')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'shared_notes' }, () => {
-        syncSharedNotes(true);
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'shared_notes' }, payload => {
+        remoteDeletedNoteIds.delete(payload.new?.id);
+        markCloudRowDirty('shared_notes', payload.new?.id);
+        syncSharedNotes(true, true);
       })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'shared_notes' }, () => {
-        syncSharedNotes(true);
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'shared_notes' }, payload => {
+        remoteDeletedNoteIds.delete(payload.new?.id);
+        markCloudRowDirty('shared_notes', payload.new?.id);
+        syncSharedNotes(true, true);
       })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'shared_notes' }, payload => {
         const oldId = payload?.old?.id;
-        if (oldId) handleRemoteNoteDelete(oldId);
-        else syncSharedNotes(true);
+        if (oldId) {remoteDeletedNoteIds.add(oldId);handleRemoteNoteDelete(oldId)}
+        markCloudRowDirty('shared_notes', oldId);
+        syncSharedNotes(true, true);
       })
       .subscribe(status => {
         if (status === 'SUBSCRIBED') sharedNotesOnline = true;

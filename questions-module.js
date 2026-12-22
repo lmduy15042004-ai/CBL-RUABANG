@@ -111,11 +111,13 @@ async function syncQuestionsInitial() {
   loadLocalLessonReads();
   const client = getSbClient();
   if (!client || !currentUser) return;
+  const scope = cloudSyncScope();
   try {
     const [qRes, rRes] = await Promise.all([
       client.from('lesson_questions').select('*').order('created_at', { ascending: true }).limit(2000),
       client.from('user_lesson_reads').select('lesson_id,last_seen_at').eq('user_id', currentUser.id)
     ]);
+    if (cloudSyncScope() !== scope) return;
     if (qRes.error) {
       if (/relation.*lesson_questions|does not exist|schema cache|42P01/i.test(qRes.error.message || '')) {
         questionsMissingTables = true;
@@ -144,12 +146,14 @@ async function syncQuestionsDelta() {
   const client = getSbClient();
   if (!client || !currentUser || questionsMissingTables) return;
   if (!lastQuestionsSyncAt) return syncQuestionsInitial();
+  const scope = cloudSyncScope();
   try {
     const { data, error } = await client
       .from('lesson_questions')
       .select('*')
       .gt('updated_at', lastQuestionsSyncAt)
       .order('updated_at', { ascending: true });
+    if (cloudSyncScope() !== scope) return;
     if (error) {
       if (/column.*updated_at|42703/i.test(error.message || '')) {
         return syncQuestionsInitial();
@@ -174,7 +178,7 @@ async function syncQuestionsDelta() {
 function connectQuestionsStream(force = false) {
   const client = getSbClient();
   if (!client || !currentUser) return;
-  if (!force && questionsRealtimeChannel && questionsRealtimeChannel.state === 'joined') return;
+  if (!force && questionsRealtimeChannel && ['joined', 'joining'].includes(questionsRealtimeChannel.state)) return;
   if (questionsRealtimeChannel) {
     try { client.removeChannel(questionsRealtimeChannel); } catch {}
     questionsRealtimeChannel = null;
