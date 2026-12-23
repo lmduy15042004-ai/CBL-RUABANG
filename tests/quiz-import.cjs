@@ -196,5 +196,39 @@ async function check(name, fn) {
     assert.throws(()=>call('buildQuizSourceRepairPlan',original,[]),/Số câu không khớp/);
   });
 
+  await check('DOCX records preserve numbered table context, answer status and source positions', async () => {
+    const rec=(text,extra={})=>({text,rids:[],...extra});
+    const records=[
+      rec('Đề 1. Test'),rec('Tình huống cho câu 1 đến 2',{kind:'context'}),
+      rec('Thai 34 tuần, AFI 4',{kind:'context',rids:['r1'],location:{table:1,row:1,cell:0,paragraph:1}}),
+      rec('Nhận xét?',{number:1}),rec('A. Một'),rec('B. Hai'),rec('C. Ba'),rec('D. Bốn'),rec('E. Năm'),rec('A*',{kind:'answer'}),
+      rec('Nhận xét?',{number:2}),rec('A. Có'),rec('B. Không'),rec('B',{kind:'answer'}),
+      rec('Độc lập',{number:3}),rec('A. Có'),rec('B. Không'),rec('',{kind:'answer'})
+    ];
+    const qs=await call('parseDocxParagraphQuiz',records,async()=> 'data:image/png;base64,AA','numbered.docx');
+    assert.deepEqual(clone(qs.map(q=>q.sourceNum)),[1,2,3]);
+    assert.deepEqual(clone(qs.map(q=>q.sourceAnswerStatus)),['UNVERIFIED','CONFIRMED','MISSING']);
+    assert.deepEqual(clone(qs.map(q=>q.refAnswer)),['','B','']);
+    assert.equal(qs[0].sourceAnswerRaw,'A*');
+    assert.equal(qs[0].options.E,'Năm');
+    assert.ok(qs[1].stem.includes('Thai 34 tuần'));
+    assert.ok(!qs[2].stem.includes('Thai 34 tuần'));
+    assert.equal(qs[0].sourceImagePositions[0].location.paragraph,1);
+    assert.deepEqual(clone(qs.map(q=>q.stemImages.length)),[1,1,0]);
+  });
+
+  await check('native DOCX handles labeled and inline choices without splitting decimal clinical data', async () => {
+    const qs=await call('parseDocxParagraphQuiz',[
+      {text:'Câu số 1: HbA1c 6.5%, 35 tuần',rids:[]},
+      {text:'A. Một B) Hai C: Ba D - Bốn',rids:[]},
+      {text:'2) Câu tiếp theo',rids:[]},
+      {text:'A. Phương án\nB. Lựa chọn',rids:[]}
+    ],async()=>null,'variant.docx');
+    assert.equal(qs.length,2);
+    assert.deepEqual(clone(qs[0].options),{A:'Một',B:'Hai',C:'Ba',D:'Bốn'});
+    assert.deepEqual(clone(qs[1].options),{A:'Phương án',B:'Lựa chọn'});
+    assert.ok(qs[0].stem.includes('6.5%'));
+  });
+
   if (failures) process.exitCode=1; else console.log('ALL QUIZ IMPORT UNIT CHECKS PASSED');
 })().catch(e=>{console.error(e);process.exitCode=1});
