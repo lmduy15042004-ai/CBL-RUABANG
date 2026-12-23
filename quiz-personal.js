@@ -126,7 +126,7 @@ function pqSnapshot(q) {
 }
 function pqQuestionContentChanged(snapshot,q) {
   if(!snapshot||!q)return false;
-  return (snapshot.stem||'')!==(q.stem||'') || ['A','B','C','D'].some(letter=>(snapshot.options?.[letter]||'')!==(q.options?.[letter]||'')) || JSON.stringify(snapshot.stemImages||[])!==JSON.stringify(q.stemImages||[]);
+  return (snapshot.stem||'')!==(q.stem||'') || quizOptionKeys({options:{...snapshot.options,...q.options}}).some(letter=>(snapshot.options?.[letter]||'')!==(q.options?.[letter]||'')) || JSON.stringify(snapshot.stemImages||[])!==JSON.stringify(q.stemImages||[]);
 }
 function pqDraftNeedsReview(d,q) { return !!d?.selected && pqQuestionContentChanged(d.question,q); }
 // A revision is recorded when a fully explained answer is left, changed, or submitted.
@@ -184,7 +184,7 @@ function pqHub(qz) {
     '<div class="row pq-actions">'+(ownDone?btn('Xem đáp án & lịch sử','pqReview',qz.id,'primary'):'')+
     (ready?btn('Giải đề chung','pqGroup',qz.id,'primary'):'<button type="button" disabled>🔒 Giải đề chung (chờ đủ 3 thành viên)</button>')+
     (ready&&qz.completed?btn('Kết quả chung','pqGroupResult',qz.id):'')+
-    (ownDone?btn('✏️ Quản lý câu hỏi','quizManageQs',qz.id):flagged?btn('⚠ Kiểm tra '+flagged+' câu báo lỗi','quizManageQs',qz.id):'')+'</div></div>';
+    (ownDone?btn('✏️ Quản lý câu hỏi','quizManageQs',qz.id):flagged?btn('⚠ Kiểm tra '+flagged+' câu báo lỗi','quizManageQs',qz.id):'')+(quizHasLegacyFallback(qz)?btn('Khôi phục từ Word gốc','quizRestoreSource',qz.id,'chip'):'')+'</div></div>';
 }
 function pqHistoryRows(qz,q) {
   return (pqRows.get(qz.id)||[]).flatMap(row=>
@@ -217,7 +217,7 @@ function pqPersonal(qz,view=false) {
   const complete=qs.filter(item=>pqValid(pqData(row).drafts?.[item.id],item)&&!pqDraftNeedsReview(pqData(row).drafts?.[item.id],item)).length;
   const grid=qs.map((item,i)=>{const dd=pqData(row).drafts?.[item.id]||{},flag=quizQuestionIssues(item).length||pqDraftNeedsReview(dd,item);return '<button class="q-pill '+(dd.confidence?CONF_META[dd.confidence]?.cls||'':'')+(i===quizState.qIdx?' q-cur':'')+(flag?' q-import-flagged':'')+'" data-a="pqJump" data-id="'+i+'">'+item.num+' · '+(dd.selected||'–')+(flag?' ⚠':'')+'</button>';}).join('');
   const imgs=(q.stemImages||[]).map((src,i)=>'<img src="'+esc(src)+'" alt="Hình câu '+q.num+'" data-a="quizZoomImg" data-id="'+i+'">').join('');
-  const opts=['A','B','C','D'].map(letter=>q.options?.[letter]?'<button type="button" class="q-opt '+(displayAnswer===letter?'on':'')+(view&&refLetters(q.refAnswer).includes(letter)?' is-ref':'')+'" '+(view?'disabled':'data-a="pqOption" data-id="'+letter+'"')+'><span class="q-letter">'+letter+'</span><span class="q-opt-text">'+esc(q.options[letter])+'</span>'+(view&&refLetters(q.refAnswer).includes(letter)?'<span class="q-ref-tag">Đáp án tham khảo</span>':'')+(view?pqBubbles(qz,q,letter):'')+'</button>':'').join('');
+  const opts=quizOptionKeys(q).map(letter=>q.options?.[letter]?'<button type="button" class="q-opt '+(displayAnswer===letter?'on':'')+(view&&refLetters(q.refAnswer).includes(letter)?' is-ref':'')+'" '+(view?'disabled':'data-a="pqOption" data-id="'+letter+'"')+'><span class="q-letter">'+letter+'</span><span class="q-opt-text">'+esc(q.options[letter])+'</span>'+(view&&refLetters(q.refAnswer).includes(letter)?'<span class="q-ref-tag">Đáp án tham khảo</span>':'')+(view?pqBubbles(qz,q,letter):'')+'</button>':'').join('');
   return '<div class="quiz-topbar spread row">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
   (pqError?'<p class="pq-warning">'+esc(pqError)+'</p>':'')+
   '<div class="quiz-layout"><aside class="card quiz-nav-card"><div class="spread"><h3>Bảng câu hỏi</h3><b>'+complete+'/'+qs.length+'</b></div><div class="q-grid">'+grid+'</div><small class="muted">Đã nộp hợp lệ: '+p.count+'/'+p.total+'. Tiến độ tự động lưu theo tài khoản & biểu tượng.</small></aside>'+

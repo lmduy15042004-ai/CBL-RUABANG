@@ -17,9 +17,15 @@ const question=(n, media='')=>row([
   ['A. Một','B. Hai','C. Ba','D. Bốn'].map(p).join(''),
   p('B'),p('Synthetic test'),p('Giải thích mẫu')
 ]);
-async function fixture() {
+async function fixture(plain=false) {
   const zip = new JSZip();
   zip.file('word/document.xml','<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="'+w+'" xmlns:a="'+a+'" xmlns:r="'+r+'"><w:body><w:tbl>'+header+question(15,image)+'</w:tbl><w:p/><w:tbl>'+header+question(16)+'</w:tbl></w:body></w:document>');
+  if(plain) {
+    const opts=['A. Một','B. Hai','C. Ba','D. Bốn'].map(p).join('');
+    zip.file('word/document.xml','<w:document xmlns:w="'+w+'" xmlns:a="'+a+'" xmlns:r="'+r+'"><w:body>'+
+      p('Tình huống cho câu 1 đến 2: Đọc CTG')+image+p('Câu 1: CTG này có gì?')+opts+
+      p('Câu 2: Chọn kết quả')+opts+p('Câu 3: Chọn kết quả')+opts+'</w:body></w:document>');
+  }
   zip.file('word/_rels/document.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="media/chart.png" Type="'+r+'/image"/></Relationships>');
   // A 3 × 3 valid PNG, not a source exam image.
   zip.file('word/media/chart.png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGP8//8/AwMDAwMDEwMMIFgAVCQDAyJaISoAAAAASUVORK5CYII=','base64'));
@@ -87,6 +93,17 @@ async function fixture() {
     await d.locator('[data-qi="cancel"]').click();
     assert.equal(await page.evaluate(()=>window.reviewResult),null);
     console.log('PASS cancel returns null without publishing');
+
+    await fileInput.setInputFiles({name:'paragraphs.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:await fixture(true)});
+    const paragraphResult=await page.evaluate(async()=>{
+      const {questions}=await parseDocxTableQuiz(document.querySelector('#fixture-file').files[0]);
+      return Promise.all(questions.map(async q=>{
+        for(const src of q.stemImages){const img=new Image();img.src=src;await img.decode();}
+        return {images:q.stemImages.length,issues:quizImportIssues(q)};
+      }));
+    });
+    assert.deepEqual(paragraphResult,[{images:1,issues:[]},{images:1,issues:[]},{images:0,issues:[]}]);
+    console.log('PASS plain DOCX shared figure decodes in browser without global flags');
 
     // Private fixture is optional, never bundled in repository or logged as raw content.
     if (process.env.CBL_TEST_DOCX) {
