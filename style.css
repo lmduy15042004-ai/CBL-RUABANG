@@ -1021,3 +1021,16 @@ body.dark .lib-q-link-pill{background:#21345c;color:#a9cbff;border-color:#3a5691
   .nb-img-ctx-bar{position:static;transform:none;margin:6px auto 0;flex-wrap:wrap;justify-content:center}
   .nb-tbl-ctx-bar{opacity:1;pointer-events:auto}
 }
+
+/* Quiz import review — one editable question at a time to keep large drafts responsive. */
+.quiz-import-review{width:min(780px,96vw);max-height:94dvh;overflow:auto}
+.quiz-import-review h2{margin-bottom:8px}
+.quiz-import-review [data-qi="summary"]{margin:10px 0}
+.quiz-import-review [data-qi="editor"]{border-top:1px solid var(--line);margin:12px 0;padding-top:12px}
+.quiz-import-review [data-qi="issues"]{color:#92400e;background:#fff5db;border:1px solid #f3cf83;border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.quiz-import-review [data-qi="error"]{color:var(--red)}
+.quiz-import-review [data-qi="images"]{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}
+.quiz-import-review [data-qi="images"]>div{max-width:100%;display:flex;flex-direction:column;gap:6px}
+.quiz-import-review img{max-width:100%;height:auto;object-fit:contain}
+.quiz-import-review button:disabled{opacity:.5;cursor:not-allowed}
+.quiz-import-review [data-qi="publish"]{margin-left:auto}
