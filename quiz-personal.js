@@ -5,7 +5,14 @@ const PQ_MEMBERS = [
   {id:'seiryu', name:'Chủ nhật CLB X', label:'LMD'},
   {id:'koi', name:'Bác sĩ đẹp gái', label:'Cá'}
 ];
+const pqFetchJobs = new Map();
 const pqRows = new Map(), pqServerRows = new Map(), pqProgressRows = new Map(), pqTimers = new Map(), pqQueues = new Map();
+let pqSessionUser = '';
+function pqEnsureSessionScope(){
+  const owner=currentUser?.id||'';if(pqSessionUser===owner)return;
+  pqSessionUser=owner;pqRows.clear();pqServerRows.clear();pqProgressRows.clear();pqIcon='';pqGroupId='';pqError='';
+  for(const {timer} of pqTimers.values())clearTimeout(timer);pqTimers.clear();
+}
 let pqIcon = '', pqBusy = false, pqError = '', pqLoadingId = '', pqGroupId = '';
 const pqMember = id => PQ_MEMBERS.find(m => m.id === id);
 const pqIconHtml = id => typeof personalIconSvg === 'function' ? personalIconSvg(id) : esc(pqMember(id)?.label || id);
@@ -42,14 +49,33 @@ function pqSetRow(row) {
   const rows = pqRows.get(row.quiz_id)||[];
   pqRows.set(row.quiz_id,[...rows.filter(r=>r.icon_id!==row.icon_id),row]);
 }
-async function pqFetch(qz, renderAfter=false) {
+function pqFetch(qz, renderAfter=false) {
+  pqEnsureSessionScope();
+  const key = (currentUser?.id || '') + ':' + qz.id;
+  if (pqFetchJobs.has(key)) return pqFetchJobs.get(key);
+  const job = pqFetchImpl(qz, renderAfter).finally(()=>{if(pqFetchJobs.get(key)===job)pqFetchJobs.delete(key);});
+  pqFetchJobs.set(key,job);
+  return job;
+}
+async function pqFetchImpl(qz, renderAfter=false) {
+  const owner = currentUser?.id;
+  // Read only the signed-in account's saved row even if the server is unavailable.
+  for (const member of PQ_MEMBERS) {
+    const local = pqReadLocal(qz.id,member.id);
+    if(local && !(pqRows.get(qz.id)||[]).some(r=>r.icon_id===member.id && (r.user_id!==owner || String(r.updated_at)>=String(local.updated_at))))pqSetRow(local);
+  }
+  if(!qz.shared && qz.userId===owner) {
+    pqError='Bộ đề chưa xác nhận đồng bộ nhóm. Bấm Đồng bộ để tải lại bộ đề trước khi đồng bộ bài làm.';
+    return false;
+  }
   if (!currentUser || !getSbClient()) { pqError='Cần đăng nhập và kết nối Supabase.'; return false; }
   const beforeRows=JSON.stringify(pqRows.get(qz.id)||[]),beforeProgress=JSON.stringify(pqProgressRows.get(qz.id)||[]),beforeError=pqError;
   try {
     const [attempts,progressResult]=await Promise.all([
-      getSbClient().from('quiz_personal_attempts').select('*').eq('quiz_id',qz.id),
-      getSbClient().rpc('quiz_personal_progress',{p_quiz_id:qz.id})
+      quizCloudRequest(getSbClient().from('quiz_personal_attempts').select('*').eq('quiz_id',qz.id)),
+      quizCloudRequest(getSbClient().rpc('quiz_personal_progress',{p_quiz_id:qz.id}))
     ]);
+    if(currentUser?.id!==owner)return false;
     if(attempts.error) throw attempts.error;
     if(progressResult.error) throw progressResult.error;
     const rows=attempts.data||[];
@@ -62,7 +88,7 @@ async function pqFetch(qz, renderAfter=false) {
         if(!server || server.user_id===local.user_id) {
           const idx=rows.findIndex(r=>r.icon_id===m.id);
           if(idx>=0) rows[idx]=local; else rows.push(local);
-          pqSave(local);
+          if(!pqQueues.has(pqKey(local.quiz_id,local.icon_id)))pqSave(local);
         }
       }
     }
@@ -71,7 +97,8 @@ async function pqFetch(qz, renderAfter=false) {
     if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal' && (beforeRows!==JSON.stringify(rows)||beforeProgress!==JSON.stringify(pqProgressRows.get(qz.id)||[])||beforeError!==pqError)) render();
     return true;
   } catch(e) {
-    pqError='Chưa thể đồng bộ bài cá nhân. Kiểm tra mạng hoặc chạy migration quiz-personal.sql trên Supabase.';
+    if(currentUser?.id!==owner)return false;
+    pqError='Chưa tải được tiến độ cá nhân. '+quizCloudError(e);
     if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal' && beforeError!==pqError) render();
     return false;
   }
@@ -83,14 +110,16 @@ function pqSave(row) {
   const job=previous.catch(()=>{}).then(async()=>{
     if(!currentUser || currentUser.id!==snapshot.user_id || !getSbClient()) return false;
     try {
-      const {error}=await getSbClient().from('quiz_personal_attempts').upsert(snapshot,{onConflict:'quiz_id,icon_id'});
+      const {error}=await quizCloudRequest(getSbClient().from('quiz_personal_attempts').upsert(snapshot,{onConflict:'quiz_id,icon_id'}));
+      if(currentUser?.id!==snapshot.user_id)return false;
       if(error) throw error;
       const serverRows=pqServerRows.get(snapshot.quiz_id)||[];
       pqServerRows.set(snapshot.quiz_id,[...serverRows.filter(r=>r.icon_id!==snapshot.icon_id),snapshot]);
       pqError='';
       return true;
     } catch(e) {
-      pqError='Chưa đồng bộ bài làm cá nhân. Bài vẫn được lưu trên thiết bị; hãy thử lại khi có mạng.';
+      if(currentUser?.id!==snapshot.user_id)return false;
+      pqError='Chưa đồng bộ bài làm cá nhân. '+quizCloudError(e)+' Bấm Đồng bộ để thử lại.';
       return false;
     }
   });
@@ -157,6 +186,7 @@ function pqLeave(qz,row) {
   pqTouch(row);
 }
 async function pqOpen(qz) {
+  pqEnsureSessionScope();
   pqIcon='';pqGroupId='';pqError='';pqLoadingId=qz.id;
   quizState.activeId=qz.id;quizState.mode='personalHub';quizState.qIdx=0;
   go('review');render();
@@ -179,7 +209,7 @@ function pqHub(qz) {
   return '<div class="quiz-topbar spread row">'+btn('‹ Danh sách bộ đề','quizBack','','link')+'<div class="row">'+btn('↻ Đồng bộ','pqRefresh',qz.id)+btn('🔗 Cài đặt đề','quizEditLinks',qz.id)+'</div></div>'+
     '<div class="head"><h1>'+esc(qz.title)+'</h1><p>Làm đề cá nhân trước · '+qz.questions.length+' câu</p></div>'+
     '<div class="card pq-hub"><h3>Chọn biểu tượng thành viên</h3><div class="pq-choices">'+PQ_MEMBERS.map(m=>'<button type="button" class="pq-choice '+(own?.icon_id===m.id?'on':'')+'" data-a="pqChoose" data-id="'+m.id+'"><span class="pq-ico">'+pqIconHtml(m.id)+'</span><b>'+esc(m.label)+'</b><small>'+esc(m.name)+'</small></button>').join('')+'</div>'+
-    (pqLoadingId===qz.id?'<p class="muted">Đang tải tiến độ…</p>':'')+(pqError?'<p class="pq-warning">'+esc(pqError)+'</p>':'')+
+    (pqLoadingId===qz.id?'<p class="muted">Đang tải tiến độ…</p>':'')+(quizPendingLocal(qz)?'<p class="pq-warning">Bộ đề đang chờ đồng bộ nhóm. Bấm Đồng bộ để thử lại nếu bị gián đoạn.</p>':'')+(pqError?'<p class="pq-warning">'+esc(pqError)+'</p>':'')+
     '<h3>Tiến độ làm đề</h3>'+pqStatus(qz)+
     '<div class="row pq-actions">'+(ownDone?btn('Xem đáp án & lịch sử','pqReview',qz.id,'primary'):'')+
     (ready?btn('Giải đề chung','pqGroup',qz.id,'primary'):'<button type="button" disabled>🔒 Giải đề chung (chờ đủ 3 thành viên)</button>')+
@@ -238,7 +268,13 @@ async function pqHandle(a,id){
   if(!qz?.personalFirst)return true;
   const row=pqOwn(qz)||pqOwnAny(qz),q=qz.questions?.[quizState.qIdx];
   switch(a){
-    case 'pqRefresh': await pqFetch(qz,true);return true;
+    case 'pqRefresh': {
+      if(pqBusy)return true;
+      pqBusy=true;try{
+        if((!qz.shared || quizPendingLocal(qz)) && !await retryQuizUpload(qz)){pqError='Bộ đề chưa đồng bộ nhóm. '+(qz.syncError||'Hãy thử lại.');render();return true;}
+        await pqFetch(quizById(qz.id)||qz,true);render();
+      }finally{pqBusy=false;}return true;
+    }
     case 'pqChoose': {
       const m=pqMember(id); if(!m)return true;
       modal('Xác nhận thành viên','<div class="pq-confirm"><span class="pq-ico">'+pqIconHtml(id)+'</span><p><b>Bạn có phải là '+esc(m.name)+' không?</b></p><div class="row">'+btn('Không','close')+btn('Đúng rồi','pqConfirm',id,'primary')+'</div></div>');return true;
@@ -318,4 +354,4 @@ function pqRender(qz) {
   return null;
 }
 // Refresh member progress without disrupting an in-progress answer editor.
-setInterval(()=>{const qz=quizById(quizState.activeId);if(page==='review'&&qz?.personalFirst&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))pqFetch(qz,true);},12000);
+setInterval(()=>{const qz=quizById(quizState.activeId);if(page==='review'&&qz?.personalFirst&&qz.shared&&navigator.onLine!==false&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))pqFetch(qz,true);},12000);

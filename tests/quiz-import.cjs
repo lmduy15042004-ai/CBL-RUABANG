@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../quiz-module.js'), 'utf8');
-const env = vm.createContext({console, window: {addEventListener(){}}, document: {addEventListener(){}}, setInterval(){}, Blob, File, structuredClone});
+const env = vm.createContext({console, window: {addEventListener(){}}, document: {addEventListener(){}}, setInterval(){}, setTimeout, clearTimeout, AbortController, Blob, File, structuredClone});
 vm.runInContext(source, env);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../quiz-personal.js'), 'utf8'), env);
 const call = (name, ...args) => env[name](...args);
@@ -30,6 +30,41 @@ async function check(name, fn) {
 }
 (async () => {
   let questions;
+  await check('cloud timeout aborts a stalled request and reports backend error codes', async () => {
+    let aborted=false;
+    await assert.rejects(env.quizCloudRequest({abortSignal(signal){signal.addEventListener('abort',()=>aborted=true);return new Promise(()=>{});}},10), {name:'AbortError'});
+    assert.equal(aborted,true);
+    assert.match(env.quizCloudError({code:'23503'}),/23503/);
+    assert.match(env.quizCloudError({code:'42501'}),/quyền/);
+  });
+  await check('new quiz saves locally before remote response and retry reuses same ID', async () => {
+    let response, rows=[], release, localSaved=false;
+    const qz={id:'sync-fixture',userId:'sync-user',title:'Fixture',date:'2026-12-23',questions:[],shared:false};
+    Object.assign(env,{S:{quizzes:[]},currentUser:{id:'sync-user'},persist:async()=>{},toast:()=>{},getMemberName:()=> 'Fixture',
+      getSbClient:()=>({from:()=>({upsert:row=>{rows.push(clone(row));return response;},select:()=>({eq:async()=>({data:[],error:null})})})})});
+    response=new Promise(r=>release=r);
+    const job=env.saveQuizSet(qz,true,()=>localSaved=true);
+    await new Promise(r=>setTimeout(r,0));
+    assert.equal(localSaved,true);assert.equal(rows.length,1);
+    release({error:{code:'413'}});
+    assert.equal(await job,false);
+    assert.equal(env.quizById(qz.id).syncPendingUser,'sync-user');
+    assert.match(env.quizById(qz.id).syncError,/413/);
+    response=Promise.resolve({error:null});
+    assert.equal(await env.retryQuizUpload(env.quizById(qz.id)),true);
+    assert.equal(rows.length,2);assert.equal(rows[0].id,rows[1].id);
+    assert.equal(env.S.quizzes.length,1);assert.equal(env.S.quizzes[0].shared,true);
+    assert.equal(env.S.quizzes[0].syncPendingUser,undefined);
+  });
+  await check('personal sync restores account-local draft on offline or missing quiz, without creating an attempt', async () => {
+    const qz={id:'offline-q',userId:'sync-user',shared:false,questions:[]};
+    const row={quiz_id:qz.id,icon_id:'seiryu',user_id:'sync-user',payload:{drafts:{q1:{selected:'B',reason:'kept'}},histories:{},submittedIds:[]},updated_at:'2026-12-23T00:00:00Z'};
+    env.localStorage={getItem:key=>key===env.pqLocalKey(qz.id,'seiryu','sync-user')?JSON.stringify(row):null};
+    env.getSbClient=()=>{throw Error('must not contact server for local-only quiz')};
+    assert.equal(await env.pqFetch(qz),false);
+    assert.equal(vm.runInContext('pqOwnAny({id:"offline-q"}).payload.drafts.q1.reason',env),'kept');
+    assert.equal(env.pqCanReview(qz),false);
+  });
   await check('plain text keeps valid medical numbers, all A–D, original source numbers', () => {
     questions = call('parseQuestionsLocally', cleanText, 'clean.txt');
     assert.equal(questions.length, 2);
