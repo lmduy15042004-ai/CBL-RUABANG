@@ -56,6 +56,39 @@ async function check(name, fn) {
     assert.equal(env.S.quizzes.length,1);assert.equal(env.S.quizzes[0].shared,true);
     assert.equal(env.S.quizzes[0].syncPendingUser,undefined);
   });
+  await check('large quiz upload fits a 25-second modelled 1Mbps link without altering images or question IDs',async()=>{
+    const figs=Array.from({length:11},(_,i)=>'data:image/png;base64,'+String.fromCharCode(65+i).repeat(136000));
+    const questions=Array.from({length:135},(_,i)=>({id:'q'+i,stem:'Fixture '+i,options:{A:'one',B:'two'},stemImages:i<35?[figs[i%11]]:[],sourceNum:i+1}));
+    questions[1].stemImages.push('https://example.invalid/figure.png');
+    const qz={id:'large-quiz',userId:'sync-user',title:'Large fixture',date:'2026-12-23',questions,shared:false};
+    let remote=null,wireBytes=0,fullCalls=0;
+    const limit=25*1000000/8;
+    const receive=(row,bytes)=>{wireBytes=bytes;if(bytes>limit)return {error:{code:'408'}};remote=clone(row);return {error:null};};
+    const client={from:()=>({upsert:async row=>{fullCalls++;return receive(row,Buffer.byteLength(JSON.stringify(row)));}}),
+      rpc:async(name,args)=>{assert.equal(name,'quiz_upload_compact_v1');if(args.p_row===null)return {error:null};
+        const row=clone(args.p_row);for(const q of row.payload.questions)if(Array.isArray(q.stemImages))q.stemImages=q.stemImages.map(x=>typeof x==='number'?args.p_images[x]:x);
+        return receive(row,Buffer.byteLength(JSON.stringify(args)));}};
+    Object.assign(env,{S:{quizzes:[]},currentUser:{id:'sync-user'},getSbClient:()=>client,persist:async()=>{},toast:()=>{},getMemberName:()=> 'Fixture'});
+    assert.equal(await env.saveQuizSet(qz,true),true,'modelled upload deadline exceeded');
+    assert.equal(fullCalls,0);assert.ok(wireBytes<limit);
+    assert.deepEqual(remote.payload.questions,questions);
+    assert.deepEqual(qz.questions,questions);
+    console.log('  fixture upload bytes:',wireBytes);
+  });
+  await check('old backend falls back to full payload with a size-aware deadline; no fallback on server rejection',async()=>{
+    const img='data:image/png;base64,'+'A'.repeat(80000);
+    const row={payload:{questions:[{stemImages:[img,img,img]}]}};
+    const owner='sync-user';let probe=0,full=0,uploaded=null;
+    const client={rpc:async(name,args)=>{probe++;assert.equal(args.p_row,null);return {error:{code:'PGRST202'}};},
+      from:()=>({upsert:async r=>{full++;uploaded=clone(r);return {error:null};}})};
+    assert.equal((await env.quizUploadRow(client,row,owner)).error,null);
+    assert.equal((await env.quizUploadRow(client,row,owner)).error,null);
+    assert.equal(probe,1);assert.equal(full,2);assert.deepEqual(uploaded,row);
+    assert.ok(env.quizUploadTimeout({str:'A'.repeat(6200000)})>25000);
+    const deny={rpc:async()=>({error:{code:'42501'}}),from:()=>{throw Error('must not fallback on permission error')}};
+    assert.equal((await env.quizUploadRow(deny,row,owner)).error.code,'42501');
+    assert.equal(env.packQuizUpload({payload:{questions:[{stemImages:[img,42]}]}}),null);
+  });
   await check('personal sync restores account-local draft on offline or missing quiz, without creating an attempt', async () => {
     const qz={id:'offline-q',userId:'sync-user',shared:false,questions:[]};
     const row={quiz_id:qz.id,icon_id:'seiryu',user_id:'sync-user',payload:{drafts:{q1:{selected:'B',reason:'kept'}},histories:{},submittedIds:[]},updated_at:'2026-12-23T00:00:00Z'};
