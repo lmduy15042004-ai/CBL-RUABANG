@@ -147,6 +147,10 @@ async function fixture(plain=false) {
     assert.equal(await d.locator('[data-qi="question"] option').count(),2);
     await d.locator('[data-qi="question"]').selectOption('1');
     await capture('03-second-question-same-image.png');
+    // Filtering does not remove unresolved questions from the selected import range.
+    assert.match(await d.locator('[data-qi="summary"]').innerText(),/2 câu có cảnh báo/);
+    assert.equal(await publish.isDisabled(),true);
+    await ack.check();
     await publish.click();
     const persisted=await page.evaluate(async()=>{
       window.S={quizzes:[]};
