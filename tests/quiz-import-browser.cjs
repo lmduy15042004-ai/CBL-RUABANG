@@ -42,7 +42,15 @@ async function testPicker(browser, mobile) {
   const ctx = await browser.newContext(mobile ? {...devices['iPhone 13']} : {});
   try {
     const page=await ctx.newPage();
-    await page.setContent('<dialog id="dialog"></dialog>');
+    // Match index.html's standards mode and mobile viewport. Without the viewport
+    // meta tag WebKit lays out a 980px virtual page on iPhone, so touch hit-testing
+    // on the fixed modal can resolve to the backdrop instead of the button.
+    await page.route('http://quiz-picker.test/**', route=>route.fulfill({
+      contentType:'text/html',
+      body:'<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><dialog id="dialog"></dialog></body></html>'
+    }));
+    await page.goto('http://quiz-picker.test/');
+    if(mobile) assert.equal(await page.evaluate(()=>window.innerWidth),devices['iPhone 13'].viewport.width);
     await page.addStyleTag({path:path.join(root,'style.css')});
     await page.evaluate(()=>{
       window.dlg=document.querySelector('dialog');
