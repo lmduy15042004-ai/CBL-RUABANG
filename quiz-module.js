@@ -44,12 +44,57 @@ async function quizCloudRequest(query, timeoutMs = 25000) {
     ]);
   } finally { clearTimeout(timer); }
 }
+// Wire-only de-duplication: existing database rows and clients still get full original images.
+function packQuizUpload(row) {
+  if ((row.payload.questions || []).some(q=>Array.isArray(q?.stemImages)&&q.stemImages.some(src=>typeof src!=='string')))return null;
+  const images = [], indices = new Map();
+  let repeatedBytes = 0;
+  const questions = (row.payload.questions || []).map(q => {
+    if (!Array.isArray(q?.stemImages)) return q;
+    return { ...q, stemImages: q.stemImages.map(src => {
+      if (typeof src !== 'string' || !/^data:image\/[^;]+;base64,/i.test(src)) return src;
+      if (indices.has(src)) { repeatedBytes += src.length; return indices.get(src); }
+      const idx = images.length; images.push(src); indices.set(src, idx); return idx;
+    }) };
+  });
+  if (repeatedBytes < 65536) return null;
+  return {p_row:{...row,payload:{...row.payload,questions}},p_images:images};
+}
+const quizCompactCapabilities = new WeakMap();
+function quizUploadTimeout(value) {
+  // Allow large uploads on slower cellular uplinks; ordinary queries still use 25s.
+  const bytes = new Blob([JSON.stringify(value)]).size;
+  return Math.min(180000, Math.max(25000, Math.ceil(bytes / 125000 * 1000) + 12000));
+}
+async function quizUploadRow(client,row,owner) {
+  const packed=packQuizUpload(row);
+  if (packed && typeof client.rpc==='function') {
+    let cached=quizCompactCapabilities.get(client);
+    if(!cached || cached.expires<Date.now()){
+      // Probe with no quiz contents, so an older backend never receives the large request twice.
+      const probe=await quizCloudRequest(client.rpc('quiz_upload_compact_v1',{p_row:null,p_images:[]}));
+      if(probe.error && !['PGRST202','42883'].includes(probe.error.code))return probe;
+      cached={available:!probe.error,expires:Date.now()+60000};
+      quizCompactCapabilities.set(client,cached);
+    }
+    if(currentUser?.id!==owner)throw Error('Account changed');
+    if(cached.available){
+      const result=await quizCloudRequest(client.rpc('quiz_upload_compact_v1',packed),quizUploadTimeout(packed));
+      if(!result.error || !['PGRST202','42883'].includes(result.error.code))return result;
+      // A migration may have been removed while the capability was cached.
+      quizCompactCapabilities.delete(client);
+    }
+  }
+  if(currentUser?.id!==owner)throw Error('Account changed');
+  return quizCloudRequest(client.from('shared_quizzes').upsert(row,{onConflict:'id'}),quizUploadTimeout(row));
+}
 function quizCloudError(error) {
   const code = String(error?.code || error?.status || '');
   if (code === '23503') return 'Bộ đề chưa có trên máy chủ (23503).';
   if (code === '23505') return 'Tài khoản hoặc biểu tượng đã có bài làm (23505).';
   if (['42P01','PGRST205','PGRST202'].includes(code)) return 'Thiếu bảng hoặc hàm đồng bộ Supabase (' + code + ').';
   if (['42501','401','403','PGRST301'].includes(code)) return 'Phiên đăng nhập hoặc quyền đồng bộ không hợp lệ (' + code + ').';
+  if (code === '40001') return 'Máy chủ có bản mới hơn; chưa ghi đè (40001).';
   if (code === '413') return 'Yêu cầu vượt giới hạn dung lượng máy chủ (413).';
   return (error?.name === 'AbortError' ? 'Máy chủ chưa phản hồi đúng hạn.' : 'Máy chủ chưa xác nhận đồng bộ.') + (code ? ' (' + code + ')' : '');
 }
@@ -327,7 +372,7 @@ async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
       const prev = quizUploadJobs.get(key) || Promise.resolve();
       const job = prev.catch(()=>{}).then(() => {
         if (currentUser?.id !== owner) throw Error('Account changed');
-        return quizCloudRequest(client.from('shared_quizzes').upsert(row, { onConflict: 'id' }));
+        return quizUploadRow(client,row,owner);
       });
       quizUploadJobs.set(key, job);
       let error;
