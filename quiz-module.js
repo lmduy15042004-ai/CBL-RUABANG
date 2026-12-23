@@ -111,6 +111,8 @@ function quizStats(qz) {
   const qs = qz?.questions || [];
   let answered = 0, sure = 0, unsure = 0, disputed = 0, withRef = 0, correct = 0;
   for (const q of qs) {
+    // A historical group selection remains visible, but is not credited against repaired content until reconfirmed.
+    if (q.groupAnswerNeedsReview) continue;
     if (q.selected) answered++;
     if (q.confidence === 'sure') sure++;
     else if (q.confidence === 'unsure') unsure++;
@@ -622,6 +624,39 @@ function downloadQuizMarkdown(qz) {
   toast('Đã tải xuống file Markdown (.md)');
 }
 
+function quizTextImportIssues(fileName) {
+  if (/\.pdf$/i.test(fileName || '')) return ['PDF được đọc ở chế độ văn bản; cần xác minh bố cục, hình ảnh và nội dung gốc.'];
+  if (/\.docx$/i.test(fileName || '')) return ['Word được đọc ở chế độ văn bản dự phòng; hình ảnh có thể không được giữ lại.'];
+  return [];
+}
+
+// Import checks are intentionally conservative: preserve the source, never repair it by guessing.
+function quizExtractSourceNumber(value) {
+  const m = String(value || '').match(/^(?:#{1,4}\s*)?(?:\*\*)?(?:(?:Câu|Question)\s*(\d+)\s*[\.:)\-]?|(\d+)\s*[\.\)])/i);
+  return m ? Number(m[1] || m[2]) : null;
+}
+
+function quizImportIssues(q) {
+  const issues = [...(Array.isArray(q?.importIssues) ? q.importIssues : [])];
+  if (!String(q?.stem || '').trim()) issues.push('Thiếu nội dung câu hỏi.');
+  const keys = ['A', 'B', 'C', 'D'];
+  const missing = keys.filter(k => !String(q?.options?.[k] || '').trim());
+  if (missing.length) issues.push('Thiếu phương án: ' + missing.join(', ') + '.');
+  const fields = [['Nội dung câu hỏi', q?.stem], ...keys.map(k => ['Phương án ' + k, q?.options?.[k]])];
+  for (const [label, value] of fields) {
+    const text = String(value || '');
+    if (/(?:_?~>\s*error\b|\[\s*(?:lỗi|error|thiếu dữ kiện)\s*\]|\uFFFD|[Iil|]{5,}|(?:\b\d{1,4}\s+){6,}\d{1,4}\b)/iu.test(text)) {
+      issues.push(label + ' có dấu hiệu lỗi OCR hoặc dữ liệu bất thường; kiểm tra tài liệu gốc.');
+    }
+  }
+  const stem = String(q?.stem || '');
+  if (!q?.stemImages?.length &&
+      /(?:dựa\s+vào|dựa\s+trên|quan\s+sát|xem|cho)\s+(?:kết\s+quả\s+)?(?:biểu\s+đồ|đồ\s+thị|hình\s*(?:ảnh|minh\s+họa)?|sơ\s+đồ|ảnh\b|bảng\s*(?:số\s+liệu)?)(?:\s|[.,:?]|$)|(?:biểu\s+đồ|hình\s*(?:ảnh)?|sơ\s+đồ|đồ\s+thị|bảng)\s+(?:trên|dưới|sau|bên|kèm)/iu.test(stem)) {
+    issues.push('Câu hỏi tham chiếu hình/biểu đồ/bảng nhưng chưa có hình minh họa; xác minh tài liệu gốc.');
+  }
+  return [...new Set(issues)];
+}
+
 // --- Direct 4-Column DOCX Table Parser (Câu hỏi | Đáp án tham khảo | Tên file | Giải thích) ---
 // Reads word/document.xml + word/media/* via JSZip so it preserves:
 // 1. All 4 columns cleanly without needing an AI key
@@ -644,7 +679,7 @@ async function parseDocxTableQuiz(file, onProgress) {
     for (const rel of relsDoc.getElementsByTagName('Relationship')) {
       const id = rel.getAttribute('Id');
       const target = rel.getAttribute('Target') || '';
-      if (id && target) ridToTarget[id] = target.startsWith('/') ? target.slice(1) : ('word/' + target.replace(/^\.\//, ''));
+      if (id && target && rel.getAttribute('TargetMode') !== 'External') ridToTarget[id] = target.startsWith('/') ? target.slice(1) : ('word/' + target.replace(/^\.\//, ''));
     }
   }
 
@@ -659,7 +694,8 @@ async function parseDocxTableQuiz(file, onProgress) {
     const entry = zip.file(ridToTarget[rid]);
     if (!entry) return null;
     const ext = ridToTarget[rid].split('.').pop().toLowerCase();
-    const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }[ext] || 'image/png';
+    const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }[ext];
+    if (!mime) return null;
     const b64 = await entry.async('base64');
     const compressed = await compressDataUrl('data:' + mime + ';base64,' + b64, 720, 0.72);
     imgCache.set(rid, compressed);
@@ -713,8 +749,13 @@ async function parseDocxTableQuiz(file, onProgress) {
     }
     for (const blip of p.getElementsByTagNameNS(A_NS, 'blip')) {
       const rid = blip.getAttributeNS(R_NS, 'embed');
-      if (rid) rids.push(rid);
+      rids.push(rid || blip.getAttributeNS(R_NS, 'link') || null);
     }
+    for (const imageData of p.getElementsByTagNameNS('urn:schemas-microsoft-com:vml', 'imagedata')) {
+      rids.push(imageData.getAttributeNS(R_NS, 'id') || null);
+    }
+    const hasDrawing = p.getElementsByTagNameNS(W_NS, 'drawing').length || p.getElementsByTagNameNS(W_NS, 'pict').length || p.getElementsByTagNameNS(W_NS, 'object').length;
+    if (hasDrawing && !rids.length) rids.push(null);
     return {
       text: text.normalize('NFC'),
       mdText: (isList && mdText.trim() ? '- ' + mdText.trim() : mdText).normalize('NFC'),
@@ -739,10 +780,9 @@ async function parseDocxTableQuiz(file, onProgress) {
     }
   }
 
-  // Find a 4-column quiz table
-  const tables = doc.getElementsByTagNameNS(W_NS, 'tbl');
-  let targetTbl = null;
-  let colMap = { q: 0, ref: 1, src: 2, expl: 3 };
+  // Find every quiz table in document order; do not treat nested layout tables as quiz tables.
+  const tables = body ? directChildren(body, 'tbl') : [];
+  const quizRows = [];
   for (const tbl of tables) {
     const rows = directChildren(tbl, 'tr');
     if (rows.length < 2) continue;
@@ -754,47 +794,48 @@ async function parseDocxTableQuiz(file, onProgress) {
     const hasSrc = hdrCells.findIndex(h => h.includes('tên file') || h.includes('nguồn'));
     const hasExpl = hdrCells.findIndex(h => h.includes('giải thích') || h.includes('chú thích'));
     if (hasQ >= 0 && (hasRef >= 0 || hasSrc >= 0 || hasExpl >= 0)) {
-      targetTbl = tbl;
-      colMap = {
-        q: hasQ,
-        ref: hasRef >= 0 ? hasRef : 1,
-        src: hasSrc >= 0 ? hasSrc : 2,
-        expl: hasExpl >= 0 ? hasExpl : 3
-      };
-      break;
+      const colMap = { q: hasQ, ref: hasRef, src: hasSrc, expl: hasExpl };
+      // Ignore duplicate header rows, not data rows.
+      for (const row of rows.slice(1)) {
+        const texts = directChildren(row, 'tc').map(tc => directChildren(tc, 'p').map(p => paraInfo(p).text).join(' ').trim().toLowerCase());
+        if (texts.length === hdrCells.length && texts.every((text, i) => text === hdrCells[i])) continue;
+        quizRows.push({ row, colMap });
+      }
     }
   }
-  if (!targetTbl) return null;
-
-  const rows = directChildren(targetTbl, 'tr').slice(1);
+  if (!quizRows.length) return null;
   const questions = [];
 
-  for (let i = 0; i < rows.length; i++) {
-    if (onProgress && i % 8 === 0) onProgress('Đang đọc câu ' + (i + 1) + '/' + rows.length + ' (kèm hình ảnh & đáp án)…');
-    const cells = directChildren(rows[i], 'tc');
+  for (let i = 0; i < quizRows.length; i++) {
+    if (onProgress && i % 8 === 0) onProgress('Đang đọc câu ' + (i + 1) + '/' + quizRows.length + ' (kèm hình ảnh & đáp án)…');
+    const { row, colMap } = quizRows[i];
+    const cells = directChildren(row, 'tc');
+    const importIssues = [];
     if (!cells.length) continue;
 
     const qCell = cells[colMap.q];
     const refCell = cells[colMap.ref];
     const srcCell = cells[colMap.src];
     const explCell = cells[colMap.expl];
-    if (!qCell) continue;
-
     // 1. Parse Question Cell (stem, options A-D, highlighted options, embedded images)
     const qLines = [];
     const stemImages = [];
     for (const p of cellParagraphs(qCell)) {
       const info = paraInfo(p);
       for (const rid of info.rids) {
-        const durl = await getCompressedImg(rid);
+        let durl = null;
+        try { durl = await getCompressedImg(rid); } catch {}
         if (durl) stemImages.push(durl);
+        else importIssues.push('Không đọc được hình minh họa trong nội dung câu hỏi; kiểm tra file gốc.');
       }
       for (const subLine of info.text.split('\n')) {
         const trimmed = subLine.trim();
         if (trimmed) qLines.push({ text: trimmed, hi: info.hasHighlight });
       }
     }
-    if (!qLines.length && !stemImages.length) continue;
+    // Even a malformed numbered row is kept for review rather than silently dropped.
+    if (!qLines.length && !stemImages.length && !importIssues.length &&
+        !cells.some(c => cellParagraphs(c).some(p => paraInfo(p).text.trim() || paraInfo(p).rids.length))) continue;
 
     const stemParts = [];
     const options = { A: '', B: '', C: '', D: '' };
@@ -806,7 +847,10 @@ async function parseDocxTableQuiz(file, onProgress) {
       const m = ln.text.match(/^([A-D])\s*[\.\)]\s*(.*)$/);
       if (m) {
         currentOpt = m[1].toUpperCase();
-        options[currentOpt] = (m[2] || '').trim();
+        if (options[currentOpt]) {
+          importIssues.push('Trùng nhãn phương án ' + currentOpt + '; kiểm tra cấu trúc câu hỏi.');
+          options[currentOpt] += '\n' + ln.text;
+        } else options[currentOpt] = (m[2] || '').trim();
         if (ln.hi) highlightedOpts.push(currentOpt);
       } else if (!currentOpt) {
         stemParts.push(ln.text);
@@ -821,6 +865,7 @@ async function parseDocxTableQuiz(file, onProgress) {
       }
     }
 
+    const sourceNum = quizExtractSourceNumber(stemParts[0]);
     let stem = stemParts.join('\n').replace(/^Câu\s*\d+\s*[\.:)\-]?\s*/i, '').trim();
     if (!stem && qLines.length) stem = qLines[0].text;
     if (extraAfterOpts.length) {
@@ -855,8 +900,10 @@ async function parseDocxTableQuiz(file, onProgress) {
           if (rendered) explParts.push(rendered);
         }
         for (const rid of info.rids) {
-          const durl = await getCompressedImg(rid);
+          let durl = null;
+          try { durl = await getCompressedImg(rid); } catch {}
           if (durl) explParts.push('<p><img src="' + durl + '"></p>');
+          else importIssues.push('Không đọc được hình minh họa trong giải thích; kiểm tra file gốc.');
         }
       }
     }
@@ -865,6 +912,8 @@ async function parseDocxTableQuiz(file, onProgress) {
     const qObj = {
       id: 'q-' + num + '-' + Math.random().toString(36).slice(2, 6),
       num,
+      sourceNum,
+      importIssues: [...new Set(importIssues)],
       stem,
       stemImages,
       options,
@@ -1005,12 +1054,13 @@ async function convertFileToMarkdown(file) {
     const buf = await file.arrayBuffer();
     const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
     const pages = [];
-    const maxPages = Math.min(pdf.numPages, 60);
+    const maxPages = pdf.numPages;
     for (let i = 1; i <= maxPages; i++) {
       const p = await pdf.getPage(i);
       const tc = await p.getTextContent();
       const pageMd = pdfItemsToMarkdownLines(tc.items);
-      if (pageMd) pages.push(pageMd);
+      if (!pageMd) throw new Error('Trang PDF ' + i + ' không có văn bản trích xuất được; cần OCR hoặc DOCX gốc để không bỏ sót nội dung.');
+      pages.push(pageMd);
     }
     return pages.join('\n\n').normalize('NFC');
   }
@@ -1024,46 +1074,55 @@ async function extractTextFromQuizFile(file) {
 // --- Markdown Table + Structured Quiz Parser (State-Machine, never splits inside explanations!) ---
 function parseMarkdownTableQuiz(mdText, fileName) {
   const lines = String(mdText || '').replace(/\r\n?/g, '\n').split('\n');
-  const tableRows = [];
-  for (const ln of lines) {
+  const groups = [];
+  let current = [];
+  for (const ln of [...lines, '']) {
     const t = ln.trim();
-    if (t.startsWith('|') && t.endsWith('|')) tableRows.push(t);
-    else if (tableRows.length >= 2) break;
+    if (t.startsWith('|') && t.endsWith('|')) current.push(t);
+    else if (current.length) { groups.push(current); current = []; }
   }
-  if (tableRows.length < 3) return [];
-
   const splitCells = row => row.slice(1, -1).split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, '|').trim());
-  const hdr = splitCells(tableRows[0]).map(h => h.replace(/\*\*/g, '').toLowerCase());
-  const hasQ = hdr.findIndex(h => h.includes('câu hỏi') || h.includes('nội dung') || h.includes('question'));
-  if (hasQ < 0) return [];
-  const hasRef = hdr.findIndex(h => h.includes('đáp án') || h.includes('answer'));
-  const hasSrc = hdr.findIndex(h => h.includes('tên file') || h.includes('nguồn') || h.includes('source'));
-  const hasExpl = hdr.findIndex(h => h.includes('giải thích') || h.includes('chú thích') || h.includes('explanation'));
-
+  const mappedRows = [];
+  for (const tableRows of groups) {
+    if (tableRows.length < 3) continue;
+    const hdr = splitCells(tableRows[0]).map(h => h.replace(/\*\*/g, '').toLowerCase());
+    const hasQ = hdr.findIndex(h => h.includes('câu hỏi') || h.includes('nội dung') || h.includes('question'));
+    if (hasQ < 0) continue;
+    const hasRef = hdr.findIndex(h => h.includes('đáp án') || h.includes('answer'));
+    const hasSrc = hdr.findIndex(h => h.includes('tên file') || h.includes('nguồn') || h.includes('source'));
+    const hasExpl = hdr.findIndex(h => h.includes('giải thích') || h.includes('chú thích') || h.includes('explanation'));
+    for (const row of tableRows.slice(1)) {
+      const cells = splitCells(row);
+      if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+      mappedRows.push({ cells, hasQ, hasRef, hasSrc, hasExpl });
+    }
+  }
   const questions = [];
-  for (let i = 1; i < tableRows.length; i++) {
-    const cells = splitCells(tableRows[i]);
-    if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+  for (const { cells, hasQ, hasRef, hasSrc, hasExpl } of mappedRows) {
     const qRaw = (cells[hasQ] || '').replace(/<br\s*\/?>/gi, '\n').trim();
-    if (!qRaw) continue;
+    if (!qRaw && cells.every(c => !c.trim())) continue;
     const qLines = qRaw.split('\n').map(x => x.trim()).filter(Boolean);
     const stemParts = [];
     const options = { A: '', B: '', C: '', D: '' };
+    const importIssues = quizTextImportIssues(fileName);
     let curOpt = '';
     for (const ql of qLines) {
       const cleanLine = ql.replace(/^[-*]\s+/, '');
       const m = cleanLine.match(/^(?:\*\*)?([A-D])(?:\*\*)?\s*[\.\)]\s*(?:\*\*)?(.*)$/);
       if (m) {
         curOpt = m[1].toUpperCase();
-        options[curOpt] = m[2].replace(/\*\*/g, '').trim();
+        if (options[curOpt]) {
+          importIssues.push('Trùng nhãn phương án ' + curOpt + '; kiểm tra cấu trúc câu hỏi.');
+          options[curOpt] += '\n' + cleanLine;
+        } else options[curOpt] = m[2].replace(/\*\*/g, '').trim();
       } else if (!curOpt) {
         stemParts.push(cleanLine.replace(/\*\*/g, ''));
       } else {
         options[curOpt] = (options[curOpt] + ' ' + cleanLine.replace(/\*\*/g, '')).trim();
       }
     }
+    const sourceNum = quizExtractSourceNumber(stemParts[0] || qLines[0]);
     const stem = stemParts.join('\n').replace(/^(?:#+\s*)?(?:Câu|Question)\s*\d+\s*[\.:)\-]?\s*/i, '').trim();
-    if (!stem && !options.A) continue;
     const refAnswer = hasRef >= 0 ? (cells[hasRef] || '').replace(/<br\s*\/?>/gi, ' ').replace(/\*\*/g, '').trim() : '';
     const source = hasSrc >= 0 ? (cells[hasSrc] || '').replace(/<br\s*\/?>/gi, ' · ').replace(/\*\*/g, '').trim() : '';
     const explMd = hasExpl >= 0 ? (cells[hasExpl] || '').replace(/<br\s*\/?>/gi, '\n').trim() : '';
@@ -1072,7 +1131,9 @@ function parseMarkdownTableQuiz(mdText, fileName) {
     const qObj = {
       id: 'q-' + num + '-' + Math.random().toString(36).slice(2, 6),
       num,
-      stem: stem || qLines[0],
+      sourceNum,
+      importIssues,
+      stem: stem || qLines[0] || '',
       stemImages: [],
       options,
       refAnswer,
@@ -1097,7 +1158,16 @@ function parseQuestionsLocally(rawText, fileName) {
   const tblQs = parseMarkdownTableQuiz(cleanText, fileName);
   if (tblQs.length) return tblQs;
 
-  const lines = cleanText.split('\n');
+  // Recognize complete inline A–D sets without letting an incomplete stem bypass review.
+  const lines = cleanText.split('\n').flatMap(line => {
+    const markers = [...line.matchAll(/(?:^|\s)([A-D])\s*[.)]\s+/g)];
+    if (markers.map(m => m[1]).join('') !== 'ABCD') return [line];
+    const parts = [line.slice(0, markers[0].index).trim()];
+    for (let i = 0; i < markers.length; i++) {
+      parts.push(line.slice(markers[i].index, markers[i+1]?.index ?? line.length).trim());
+    }
+    return parts.filter(Boolean);
+  });
   const qStartRe = /^(?:#{1,4}\s*)?(?:\*\*)?(?:(?:Câu|Question)\s*\d+\s*[\.:)\-]?|\d{1,3}\s*[\.\)])\s*(.+)$/i;
   const optStartRe = /^(?:[-*]\s+)?(?:\*\*)?([A-D])(?:\*\*)?\s*[\.\)]\s*(.+)$/i;
   const ansLineRe = /^(?:[-*•>]\s*)?(?:\*\*)?(?:Đáp\s*án(?:\s*tham\s*khảo|\s*đúng)?|Answer|Chọn)(?:\*\*)?\s*[:\-]\s*(.+)$/i;
@@ -1112,11 +1182,13 @@ function parseQuestionsLocally(rawText, fileName) {
   const flushQuestion = () => {
     if (!cur) return;
     const optCount = ['A', 'B', 'C', 'D'].filter(L => cur.options[L].trim()).length;
-    if (cur.stem.trim() && optCount >= 2) {
+    if (cur.explicit || (cur.stem.trim() && optCount >= 2)) {
       const num = questions.length + 1;
       const qObj = {
         id: 'q-' + num + '-' + Math.random().toString(36).slice(2, 6),
         num,
+        sourceNum: cur.sourceNum,
+        importIssues: [...quizTextImportIssues(fileName), ...cur.importIssues],
         stem: cur.stem.replace(/\n{2,}/g, '\n').trim(),
         stemImages: [],
         options: {
@@ -1152,6 +1224,9 @@ function parseQuestionsLocally(rawText, fileName) {
     if (qm && (isExplicitQ || !cur || section !== 'expl')) {
       flushQuestion();
       cur = {
+        sourceNum: quizExtractSourceNumber(line),
+        importIssues: [],
+        explicit: isExplicitQ,
         stem: qm[1].replace(/\*\*/g, '').trim(),
         options: { A: '', B: '', C: '', D: '' },
         refAnswer: '',
@@ -1192,7 +1267,10 @@ function parseQuestionsLocally(rawText, fileName) {
       const om = line.match(optStartRe);
       if (om) {
         curOpt = om[1].toUpperCase();
-        cur.options[curOpt] = om[2].replace(/\*\*/g, '').trim();
+        if (cur.options[curOpt]) {
+          cur.importIssues.push('Trùng nhãn phương án ' + curOpt + '; kiểm tra cấu trúc câu hỏi.');
+          cur.options[curOpt] += '\n' + line;
+        } else cur.options[curOpt] = om[2].replace(/\*\*/g, '').trim();
         section = 'opt';
         continue;
       }
@@ -1239,6 +1317,8 @@ function parseQuestionsLocally(rawText, fileName) {
       const qObj = {
         id: 'q-' + num + '-' + Math.random().toString(36).slice(2, 6),
         num,
+        sourceNum: quizExtractSourceNumber(blk),
+        importIssues: quizTextImportIssues(fileName),
         stem: stemRaw.replace(/\s+/g, ' '),
         stemImages: [],
         options: { A: optA, B: optBText, C: optC, D: optD },
@@ -1266,13 +1346,13 @@ async function parseQuestionsWithAI(rawText, fileName, subjectName, onProgress) 
   for (let i = 0; i < rawText.length; i += chunkSize) {
     chunks.push(rawText.slice(i, i + chunkSize));
   }
-  const maxChunks = Math.min(chunks.length, 4);
+  const maxChunks = chunks.length;
   const allParsed = [];
 
   for (let c = 0; c < maxChunks; c++) {
     if (onProgress) onProgress('AI đang phân tích phần ' + (c + 1) + '/' + maxChunks + '…');
     const prompt = 'Bạn là trợ lý y khoa. Hãy đọc văn bản đề trắc nghiệm môn "' + subjectName + '" từ tệp "' + (fileName || 'tài liệu') + '" dưới đây và trích xuất TẤT CẢ các câu hỏi trắc nghiệm thành JSON hợp lệ (không bọc markdown) có dạng:\n' +
-      '{"questions":[{"stem":"Nội dung câu hỏi đầy đủ","options":{"A":"...","B":"...","C":"...","D":"..."},"refAnswer":"A hoặc B hoặc C hoặc D (để rỗng nếu file không ghi đáp án)","source":"Tên nguồn/sách/đề trích trong file (nếu không có ghi tên file)","explanation":"Phần giải thích/chú thích có trong file (nếu có)"}]}\n\nVăn bản:\n' + chunks[c];
+      '{"questions":[{"sourceNum":"Số câu gốc (hoặc null nếu không có)","stem":"Nội dung câu hỏi đầy đủ","options":{"A":"...","B":"...","C":"...","D":"..."},"refAnswer":"A hoặc B hoặc C hoặc D (để rỗng nếu file không ghi đáp án)","source":"Tên nguồn/sách/đề trích trong file (nếu không có ghi tên file)","explanation":"Phần giải thích/chú thích có trong file (nếu có)"}]}\n\nVăn bản:\n' + chunks[c];
 
     try {
       const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + encodeURIComponent(key), {
@@ -1295,6 +1375,8 @@ async function parseQuestionsWithAI(rawText, fileName, subjectName, onProgress) 
           const qObj = {
             id: 'q-' + num + '-' + Math.random().toString(36).slice(2, 6),
             num,
+            sourceNum: Number.isInteger(Number(item.sourceNum)) && Number(item.sourceNum) > 0 ? Number(item.sourceNum) : null,
+            importIssues: [...quizTextImportIssues(fileName), 'Câu hỏi đã được AI trích xuất; cần đối chiếu với tài liệu gốc.'],
             stem: String(item.stem).trim(),
             stemImages: [],
             options: {
@@ -1316,6 +1398,7 @@ async function parseQuestionsWithAI(rawText, fileName, subjectName, onProgress) 
       }
     } catch (err) {
       console.warn('Gemini quiz parse error on chunk', c, err);
+      throw new Error('Không thể trích xuất đầy đủ phần ' + (c + 1) + '/' + maxChunks + ' của tài liệu.');
     }
   }
 
@@ -1495,6 +1578,119 @@ function openEditQuizLinksModal(quizId) {
   }
 }
 
+// --- Import preview: no quiz is saved until the uploader explicitly reviews it. ---
+function selectQuizImportRange(questions, from, to) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > questions.length || from > to) {
+    throw new Error('Phạm vi câu hỏi không hợp lệ.');
+  }
+  return questions.slice(from - 1, to).map((q, i) => ({...structuredClone(q), num: i + 1}));
+}
+
+function reviewQuizImport(questions, fileName) {
+  const draft = structuredClone(questions);
+  const owner = currentUser?.id || '';
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'quiz-import-review';
+    d.setAttribute('aria-label', 'Kiểm tra đề trước khi xuất bản');
+    d.innerHTML = '<h2>Kiểm tra đề trước khi xuất bản</h2>' +
+      '<p class="muted">' + esc(fileName || 'Nội dung nhập') + ' · ' + draft.length + ' câu. Đối chiếu với đề gốc trước khi tạo bộ đề.</p>' +
+      '<div class="two"><label>Từ vị trí câu<input type="number" min="1" max="' + draft.length + '" value="1" data-qi="from"></label>' +
+      '<label>Đến vị trí câu<input type="number" min="1" max="' + draft.length + '" value="' + draft.length + '" data-qi="to"></label></div>' +
+      '<button type="button" data-qi="range">Áp dụng phạm vi (tạo đề riêng)</button>' +
+      '<p class="muted" data-qi="summary" aria-live="polite"></p>' +
+      '<label>Câu hỏi<select data-qi="question"></select></label>' +
+      '<div class="row"><button type="button" data-qi="prev">Câu trước</button><button type="button" data-qi="next">Câu sau</button><button type="button" data-qi="flag">Đến câu có cảnh báo</button></div>' +
+      '<div data-qi="editor"></div><p role="alert" data-qi="error"></p>' +
+      '<label style="display:flex;align-items:flex-start;gap:8px"><input type="checkbox" data-qi="ack" style="width:auto;margin-top:4px">Tôi đã kiểm tra đề và chấp nhận xuất bản kể cả các câu còn cảnh báo.</label>' +
+      '<div class="row"><button type="button" data-qi="cancel">Hủy</button><button type="button" class="primary" data-qi="publish" disabled>Xuất bản bộ đề</button></div>';
+    const el = n => d.querySelector('[data-qi="' + n + '"]');
+    document.body.append(d);
+    let from=1, to=draft.length, idx=0, busy=false, finished=false;
+    const err = msg => { el('error').textContent = msg; };
+    const invalidateAck = () => { el('ack').checked=false; el('publish').disabled=true; };
+    const label = i => 'Câu ' + (draft[i].sourceNum ?? i + 1) + (quizImportIssues(draft[i]).length ? ' ⚠' : '');
+    const summary = () => {
+      const count = draft.slice(from - 1, to).filter(q => quizImportIssues(q).length).length;
+      el('summary').textContent = (to-from+1) + ' câu được chọn · ' + count + ' câu có cảnh báo. Câu có ⚠ vẫn có thể xuất bản.';
+      for (const opt of el('question').options) opt.textContent = label(Number(opt.value));
+      el('prev').disabled=busy||idx<=from-1; el('next').disabled=busy||idx>=to-1; el('flag').disabled=busy||!count;
+      const issueBox = el('editor').querySelector('[data-qi="issues"]');
+      if (issueBox) issueBox.textContent = quizImportIssues(draft[idx]).join(' · ') || 'Không phát hiện cảnh báo tự động.';
+    };
+    const renderEditor = () => {
+      const q = draft[idx];
+      el('editor').innerHTML = '<p class="quiz-import-flag" data-qi="issues" role="status"></p>' +
+        (q.importIssues?.length ? '<button type="button" data-qi="verified">Đã đối chiếu và xử lý cảnh báo trích xuất</button>' : '') +
+        '<label>Nội dung câu hỏi<textarea data-qfield="stem" rows="5">' + esc(q.stem || '') + '</textarea></label>' +
+        ['A','B','C','D'].map(l => '<label>Phương án ' + l + '<textarea data-qopt="' + l + '" rows="2" style="min-height:48px">' + esc(q.options?.[l] || '') + '</textarea></label>').join('') +
+        '<label>Đáp án tham khảo<input data-qfield="refAnswer" value="' + esc(q.refAnswer || '') + '"></label>' +
+        '<label>Nguồn<input data-qfield="source" value="' + esc(q.source || '') + '"></label>' +
+        '<details><summary>Giải thích tham khảo</summary>' + renderExplHtmlForView(q.explanationHtml || '') + '</details>' +
+        '<div data-qi="images"></div><label>Thêm hình minh họa<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple data-qi="add"></label>';
+      const renderImages = () => {
+        el('images').innerHTML = (q.stemImages || []).map((src,i) => '<div class="q-stem-thumb"><img src="' + esc(src) + '" alt="Hình ' + (i+1) + '"><button type="button" data-rm="' + i + '">Xóa hình</button></div>').join('');
+      };
+      renderImages();
+      if(el('verified')) el('verified').onclick=()=>{ if(!confirm('Bạn đã đối chiếu đề gốc và xử lý các cảnh báo trích xuất của câu này?'))return; q.importIssues=[]; q.importReviewedAt=new Date().toISOString(); invalidateAck(); renderEditor(); };
+      el('editor').oninput = e => {
+        const name=e.target.dataset.qfield, opt=e.target.dataset.qopt;
+        if (name) q[name]=e.target.value;
+        else if(opt) { q.options ||= {}; q.options[opt]=e.target.value; }
+        else return;
+        invalidateAck(); summary();
+      };
+      el('images').onclick = e => {
+        const b=e.target.closest('[data-rm]');
+        if(!b || busy) return;
+        q.stemImages.splice(Number(b.dataset.rm),1); renderImages(); invalidateAck(); summary();
+      };
+      el('add').onchange = async e => {
+        const files=[...e.target.files]; busy=true; invalidateAck(); el('question').disabled=true; el('range').disabled=true; summary(); err('');
+        try {
+          for (const f of files) {
+            if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) throw Error('Định dạng hình không được hỗ trợ.');
+            const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f);});
+            (q.stemImages ||= []).push(await compressDataUrl(url, 1440, 0.85));
+          }
+        } catch(e) { err(e.message || 'Không đọc được hình.'); }
+        finally { busy=false; el('question').disabled=false; el('range').disabled=false; renderImages(); summary(); }
+      };
+      summary();
+    };
+    const renderRange = () => {
+      el('question').innerHTML = Array.from({length:to-from+1},(_,i)=>'<option value="'+(from-1+i)+'">'+esc(label(from-1+i))+'</option>').join('');
+      idx=from-1; el('question').value=String(idx); renderEditor(); invalidateAck();
+    };
+    const applyRange = () => {
+      try {
+        const a=Number(el('from').value), b=Number(el('to').value);
+        selectQuizImportRange(draft,a,b); from=a; to=b; err(''); renderRange();
+      } catch(e) { err(e.message); invalidateAck(); }
+    };
+    el('range').onclick = applyRange;
+    for(const name of ['from','to']) el(name).oninput = invalidateAck;
+    const jump = i => { if(busy || i < from-1 || i >= to) return; idx=i; el('question').value=String(i); renderEditor(); };
+    el('question').onchange = () => jump(Number(el('question').value));
+    el('prev').onclick = () => jump(idx-1);
+    el('next').onclick = () => jump(idx+1);
+    el('flag').onclick = () => { for(let n=1;n<=to-from+1;n++){const i=from-1+(idx-from+1+n)%(to-from+1);if(quizImportIssues(draft[i]).length){jump(i);break;}} };
+    el('ack').onchange = () => { el('publish').disabled=!el('ack').checked || busy; };
+    const finish = result => { if(finished) return; finished=true; d.close(); d.remove(); resolve(result); };
+    el('cancel').onclick = () => finish(null);
+    d.oncancel=e=>{e.preventDefault();finish(null);};
+    d.onclose=()=>finish(null);
+    el('publish').onclick = () => {
+      if(busy || !el('ack').checked) return;
+      if((currentUser?.id || '') !== owner) {err('Tài khoản đã thay đổi. Hãy nhập lại đề.');return;}
+      if(Number(el('from').value)!==from || Number(el('to').value)!==to) {err('Hãy áp dụng phạm vi mới và kiểm tra lại đề.');invalidateAck();return;}
+      const result=selectQuizImportRange(draft,from,to);
+      finish(result);
+    };
+    renderRange(); d.showModal();
+  });
+}
+
 async function autoConvertDocxToQuiz(file, opts = {}) {
   const fileName = (file?.name || 'de-on-tap.docx').normalize('NFC');
   let questions = [];
@@ -1524,11 +1720,15 @@ async function autoConvertDocxToQuiz(file, opts = {}) {
   }
 
   if (!questions.length) return null;
+  const originalCount = questions.length;
+  questions = await reviewQuizImport(questions, fileName);
+  if (!questions) return null;
 
   const finalSid = opts.sid || S.subjects[0]?.id || '';
   const finalTid = opts.tid || '';
   const finalNid = opts.nid || '';
-  const finalTitle = (opts.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '');
+  const baseTitle = (opts.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '');
+  const finalTitle = baseTitle + (questions.length !== originalCount ? ' — ' + questions.length + ' câu (chọn lọc)' : '');
   const newQuiz = {
     id: 'qz-' + uid(),
     userId: currentUser?.id || '',
@@ -1561,7 +1761,7 @@ function openCreateQuizModal(preset = {}) {
 
   form(
     '+ Tạo bộ đề ôn tập mới',
-    '<p class="muted" style="margin-bottom:8px">Tải lên <b>Markdown (.md)</b> (chuẩn <i>MarkItDown</i>), <b>Word (.docx) bảng 4 cột</b> hoặc <b>PDF (.pdf)</b> — hệ thống tự chuyển đổi sang Markdown sạch để không lỗi chú thích/giải thích, giữ nguyên hình CT/sơ đồ và đồng bộ nhóm.</p>' +
+    '<p class="muted" style="margin-bottom:8px">Tải lên <b>Markdown (.md)</b> (chuẩn <i>MarkItDown</i>), <b>Word (.docx) bảng 4 cột</b> hoặc <b>PDF (.pdf)</b> — hệ thống phân tích câu hỏi và cảnh báo dữ liệu nghi lỗi để bạn kiểm tra trước khi đồng bộ nhóm.</p>' +
     '<label>1. Tải file Word (.docx), PDF (.pdf) hoặc Markdown (.md)<input type="file" name="quizFile" accept=".docx,.pdf,.md,.txt"></label>' +
     field('2. Tên bộ đề ôn tập (tự điền từ file nếu để trống)', 'title', preset.title || '', 'text', false) +
     '<div class="two">' +
@@ -1626,7 +1826,11 @@ function openCreateQuizModal(preset = {}) {
         throw new Error('Không tìm thấy câu hỏi trắc nghiệm (A, B, C, D) trong file. Hãy kiểm tra lại định dạng hoặc bấm “Chuyển file thành Markdown để kiểm tra”.');
       }
 
-      const finalTitle = (v.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '') || ('Ôn tập ' + sub(v.sid).name);
+      const originalCount = questions.length;
+      questions = await reviewQuizImport(questions, fileName);
+      if (!questions) { setSt('Đã hủy xuất bản. Chưa lưu bộ đề.'); return; }
+      const baseTitle = (v.title || '').trim() || autoTitle || fileName.replace(/\.(docx|pdf|md|txt)$/i, '') || ('Ôn tập ' + sub(v.sid).name);
+      const finalTitle = baseTitle + (questions.length !== originalCount ? ' — ' + questions.length + ' câu (chọn lọc)' : '');
       const finalDate = v.date || autoDate || today();
       const pickedNids = createPickerApi.getSelected();
       const pickedTids = createPickerApi.getSelectedTopics();
@@ -1665,7 +1869,7 @@ function openCreateQuizModal(preset = {}) {
       const imgTotal = questions.reduce((s, q) => s + (q.stemImages?.length || 0), 0);
       toast('Đã tạo bộ đề ' + questions.length + ' câu' + (imgTotal ? (' · ' + imgTotal + ' hình minh họa') : '') + ' & đồng bộ nhóm!');
     },
-    '✨ Chuyển thành bộ đề trắc nghiệm nhóm'
+    'Kiểm tra đề trước khi xuất bản'
   );
 
   // Sync multi-lesson picker when subject changes + auto-fill title/date on file pick
@@ -1718,12 +1922,50 @@ function renumberQuizQuestions(qz) {
 }
 
 // --- Modal: Full Question Editor (Stem, Images, A/B/C/D, Ref Answer, Source, Explanation, Delete) ---
+function quizQuestionIssues(q) {
+  return typeof quizImportIssues === 'function' ? quizImportIssues(q) : [];
+}
+
+function quizQuestionIssueNotice(q, idx, editable = false) {
+  const issues = quizQuestionIssues(q);
+  if (!issues.length) return '';
+  return '<div class="q-import-warning" role="status"><b>⚠ Câu hỏi cần kiểm tra theo đề gốc</b>' +
+    '<ul>' + issues.map(issue => '<li>' + esc(issue) + '</li>').join('') + '</ul>' +
+    (editable ? btn('Sửa nội dung / hình minh họa', 'quizEditQMeta', idx, 'chip') : '') + '</div>';
+}
+
+function quizSourceNumber(q) {
+  return q.sourceNum != null && q.sourceNum !== q.num ? ' · Câu gốc ' + esc(q.sourceNum) : '';
+}
+
+function applyQuizQuestionContentRepair(q, {stem, options, stemImages, reviewed = false}) {
+  const stemText = String(stem || '').trim();
+  if (!stemText) throw new Error('Vui lòng nhập nội dung câu hỏi.');
+  const nextOptions = Object.fromEntries(['A','B','C','D'].map(letter => [letter, String(options?.[letter] || '').trim()]));
+  const nextImages = Array.isArray(stemImages) ? [...stemImages] : [];
+  if (q.selected && !q.groupAnswerNeedsReview && ((q.stem || '') !== stemText || ['A','B','C','D'].some(letter => (q.options?.[letter] || '') !== nextOptions[letter]) || JSON.stringify(q.stemImages || []) !== JSON.stringify(nextImages))) {
+    q.groupAnswerNeedsReview = true;
+    q.groupAnswerBeforeRepair = {selected:q.selected, optionText:q.options?.[q.selected] || '', confidence:q.confidence || ''};
+  }
+  q.stem = stemText;
+  q.options = nextOptions;
+  q.stemImages = nextImages;
+  if (reviewed) {
+    q.importIssues = [];
+    q.importReviewedAt = new Date().toISOString();
+  }
+  return q;
+}
+
 function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
   const qz = quizById(quizId);
   if (!qz) return;
   if (!Array.isArray(qz.questions)) qz.questions = [];
   const isNew = !!opts.isNew;
   const returnToManager = !!opts.returnToManager;
+  // Before personal completion, allow only flagged content repairs; do not expose the reference answer or explanation.
+  const repairOnly = qz.personalFirst && !pqCanReview(qz);
+  if (repairOnly && isNew) return toast('Chỉ được sửa câu hỏi báo lỗi trước khi hoàn thành bộ đề cá nhân.');
   const q = isNew
     ? {
         id: 'q_' + uid(),
@@ -1740,6 +1982,8 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
       }
     : qz.questions[qIdx];
   if (!q) return;
+  const issues = quizQuestionIssues(q);
+  if (repairOnly && !issues.length) return toast('Câu này chưa được đánh dấu lỗi. Hãy hoàn thành bộ đề cá nhân trước khi chỉnh sửa toàn bộ.');
 
   let stemImgs = Array.isArray(q.stemImages) ? [...q.stemImages] : [];
   const titleText = isNew
@@ -1752,6 +1996,7 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
 
   form(
     titleText,
+    (issues.length ? quizQuestionIssueNotice(q, qIdx) + '<p class="muted">Đối chiếu file gốc; giữ nguyên thứ tự A–D và câu hỏi này để không làm mất lịch sử bài làm.</p>' : '') +
     '<label>Nội dung câu hỏi *</label>' +
     '<textarea name="stem" id="modalQuizStem" rows="3" required placeholder="Nhập nội dung câu hỏi…">' + esc(q.stem || '') + '</textarea>' +
     '<div class="q-stem-img-mgr">' +
@@ -1765,7 +2010,7 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
         '<div><label>Đáp án ' + L + '</label><input name="opt' + L + '" value="' + esc(q.options?.[L] || '') + '" placeholder="Nhập phương án ' + L + '…"></div>'
       ).join('') +
     '</div>' +
-    '<div class="two">' +
+    (repairOnly ? '' : '<div class="two">' +
       '<div>' +
         '<label>Đáp án tham khảo (chọn nhanh hoặc gõ vd: B hoặc B/C)</label>' +
         '<div class="q-ref-pick-row">' +
@@ -1781,24 +2026,23 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
         .map(([k, l]) => '<button type="button" class="' + (k === 'image' ? 'img-add-btn lib-q-tool-btn' : '') + '" data-qfmt="' + k + '">' + l + '</button>').join('') +
     '</div>' +
     '<div id="modalQuizExpl" class="study-editor" contenteditable="true" data-placeholder="Nhập giải thích, dán ảnh (Ctrl+V) hoặc bấm Thêm ảnh…">' + renderExplHtmlForView(q.explanationHtml || '') + '</div>' +
-    '<input hidden style="display:none" type="file" id="modalQuizImg" accept="image/*" multiple>' +
-    (!isNew && qz.questions.length > 1
+    '<input hidden style="display:none" type="file" id="modalQuizImg" accept="image/*" multiple>') +
+    (issues.length ? '<label class="q-import-review-checkbox"><input type="checkbox" name="importReviewed" value="yes"> Tôi đã đối chiếu đề gốc, sửa nội dung và kiểm tra đủ hình minh họa. Xóa các cảnh báo trích xuất đã xử lý (cảnh báo chưa đạt vẫn hiển thị).</label>' : '') +
+    (!repairOnly && !isNew && qz.questions.length > 1
       ? '<div class="q-edit-danger-row"><button type="button" class="link q-del-btn" id="modalDelQuestionBtn">🗑 Xóa câu hỏi này khỏi bộ đề</button></div>'
       : ''),
     async v => {
-      const stemText = (v.stem || '').trim();
-      if (!stemText) throw new Error('Vui lòng nhập nội dung câu hỏi.');
-      q.stem = stemText;
-      q.options = {
+      applyQuizQuestionContentRepair(q, {stem:v.stem, options:{
         A: (v.optA || '').trim(),
         B: (v.optB || '').trim(),
         C: (v.optC || '').trim(),
         D: (v.optD || '').trim()
-      };
-      q.stemImages = stemImgs;
-      q.source = (v.source || '').trim();
-      q.refAnswer = (v.refAnswer || '').trim().toUpperCase();
-      q.explanationHtml = clean($('#modalQuizExpl')?.innerHTML || '');
+      }, stemImages:stemImgs, reviewed:issues.length > 0 && v.importReviewed === 'yes'});
+      if (!repairOnly) {
+        q.source = (v.source || '').trim();
+        q.refAnswer = (v.refAnswer || '').trim().toUpperCase();
+        q.explanationHtml = clean($('#modalQuizExpl')?.innerHTML || '');
+      }
       q.updatedBy = getMemberName();
       if (isNew) {
         qz.questions.push(q);
@@ -1920,7 +2164,7 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
       ev.target.value = '';
     };
   }
-  bindRichImagePaste(ed);
+  if (ed) bindRichImagePaste(ed);
 }
 
 // --- Patch existing quiz explanations/sources/refAnswers from .md / .docx / .pdf without losing group selections ---
@@ -1976,6 +2220,16 @@ function openManageQuizQuestionsModal(quizId, searchQuery = '') {
   if (!qz) return;
   if (!Array.isArray(qz.questions)) qz.questions = [];
 
+  // Restricted manager: never display references, explanations, exports, or destructive controls before completion.
+  if (qz.personalFirst && !pqCanReview(qz)) {
+    const problems = qz.questions.map((q, idx) => ({q, idx})).filter(({q}) => quizQuestionIssues(q).length);
+    modal('Kiểm tra câu hỏi báo lỗi', '<p class="muted">Có ' + problems.length + ' câu cần đối chiếu đề gốc. Việc sửa giữ nguyên định danh và lịch sử bài làm cá nhân.</p>' +
+      '<div class="q-mgr-list">' + problems.map(({q, idx}) => '<div class="q-mgr-item"><div class="q-mgr-item-main"><b>Câu ' + q.num + quizSourceNumber(q) + '</b><div class="q-mgr-stem">' + esc((q.stem || '').slice(0,160)) + '</div>' + quizQuestionIssueNotice(q,idx) + '</div><button type="button" class="chip" data-qrepair-edit="' + idx + '">Sửa</button></div>').join('') + '</div>' +
+      btn('Xong', 'close', '', 'primary'));
+    dlg.querySelectorAll('[data-qrepair-edit]').forEach(b => b.onclick = () => openEditQuizQuestionModal(qz.id,Number(b.dataset.qrepairEdit),{returnToManager:true}));
+    return;
+  }
+
   modal(
     'Chỉnh sửa bộ câu hỏi · ' + qz.questions.length + ' câu',
     '<div class="q-mgr-top">' +
@@ -2022,11 +2276,11 @@ function openManageQuizQuestionsModal(quizId, searchQuery = '') {
       return '<div class="q-mgr-item">' +
         '<div class="q-mgr-item-main">' +
           '<div class="q-mgr-meta">' +
-            '<span class="badge">Câu ' + q.num + '</span>' +
+            '<span class="badge">Câu ' + q.num + quizSourceNumber(q) + '</span>' +
             (q.refAnswer ? '<span class="q-badge q-sure">ĐA: ' + esc(q.refAnswer) + '</span>' : '<span class="q-badge">Chưa có ĐA</span>') +
             '<small class="muted">' + optCount + ' phương án' + (imgCount ? ' · ' + imgCount + ' ảnh' : '') + '</small>' +
           '</div>' +
-          '<div class="q-mgr-stem">' + esc((q.stem || '').slice(0, 160)) + ((q.stem || '').length > 160 ? '…' : '') + '</div>' +
+          '<div class="q-mgr-stem">' + esc((q.stem || '').slice(0, 160)) + ((q.stem || '').length > 160 ? '…' : '') + '</div>' + quizQuestionIssueNotice(q, idx) +
         '</div>' +
         '<div class="q-mgr-acts">' +
           '<button type="button" class="chip" data-qm-edit="' + idx + '" title="Chỉnh sửa câu này">✏️ Sửa</button>' +
@@ -2260,9 +2514,10 @@ function renderQuizTakeScreen(qz) {
     const cls = [
       'q-pill',
       item.confidence ? (CONF_META[item.confidence]?.cls || '') : (item.selected ? 'q-picked' : ''),
-      idx === quizState.qIdx ? 'q-cur' : ''
+      idx === quizState.qIdx ? 'q-cur' : '',
+      quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? 'q-import-flagged' : ''
     ].filter(Boolean).join(' ');
-    return '<button type="button" class="' + cls + '" data-a="quizJump" data-id="' + idx + '">' + item.num + ' · ' + (item.selected || '–') + '</button>';
+    return '<button type="button" class="' + cls + '" data-a="quizJump" data-id="' + idx + '">' + item.num + ' · ' + (item.selected || '–') + (quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? ' ⚠' : '') + '</button>';
   }).join('');
 
   const stemImgsHtml = (q.stemImages && q.stemImages.length)
@@ -2272,7 +2527,7 @@ function renderQuizTakeScreen(qz) {
   const optsHtml = ['A', 'B', 'C', 'D'].map(letter => {
     const text = q.options?.[letter] || '';
     if (!text) return '';
-    const isSel = q.selected === letter;
+    const isSel = !q.groupAnswerNeedsReview && q.selected === letter;
     const isRef = quizState.showRef && refs.includes(letter);
     return '<button type="button" class="q-opt ' + (isSel ? 'on' : '') + (isRef ? ' is-ref' : '') + '" data-a="quizSelectOpt" data-id="' + letter + '">' +
       '<span class="q-letter">' + letter + '</span>' +
@@ -2326,8 +2581,9 @@ function renderQuizTakeScreen(qz) {
     '</aside>' +
     '<div class="quiz-main-col">' +
       '<article class="card quiz-question-card">' +
-        '<div class="spread row"><span class="q-eyebrow">Câu ' + q.num + '/' + st.total + ' · ' + esc(sub(qz.sid).name) + '</span><div class="row">' + (q.updatedBy ? '<small class="muted">Cập nhật: ' + esc(q.updatedBy) + '</small>' : '') + btn('✏️ Sửa câu hỏi', 'quizEditQMeta', quizState.qIdx, 'chip') + '</div></div>' +
-        '<h3 class="q-stem">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' +
+        '<div class="spread row"><span class="q-eyebrow">Câu ' + q.num + '/' + st.total + quizSourceNumber(q) + ' · ' + esc(sub(qz.sid).name) + '</span><div class="row">' + (q.updatedBy ? '<small class="muted">Cập nhật: ' + esc(q.updatedBy) + '</small>' : '') + btn('✏️ Sửa câu hỏi', 'quizEditQMeta', quizState.qIdx, 'chip') + '</div></div>' +
+        '<h3 class="q-stem">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' + quizQuestionIssueNotice(q,quizState.qIdx,true) +
+        (q.groupAnswerNeedsReview ? '<div class="q-import-warning"><b>Nhóm đã trả lời phiên bản cũ.</b><p>Đáp án cũ: '+esc(q.groupAnswerBeforeRepair?.selected || q.selected)+' · '+esc(q.groupAnswerBeforeRepair?.optionText || '')+'. Chọn lại đáp án cho phiên bản mới để tính kết quả.</p></div>' : '') +
         stemImgsHtml +
         '<div class="q-opts">' + optsHtml + '</div>' +
         '<div class="q-conf-row"><small class="muted">Mức độ tự tin:</small>' + confHtml + '</div>' +
@@ -2404,26 +2660,27 @@ function renderQuizResultScreen(qz) {
   const itemsHtml = filtered.length
     ? filtered.map(({ q, idx }) => {
         const cm = q.confidence ? CONF_META[q.confidence] : null;
-        const selText = q.selected ? (q.selected + '. ' + (q.options?.[q.selected] || '')) : 'Chưa chọn';
+        const selText = q.groupAnswerNeedsReview ? ((q.groupAnswerBeforeRepair?.selected || q.selected) + '. ' + (q.groupAnswerBeforeRepair?.optionText || '') + ' · Phiên bản cũ, chưa xác nhận lại') : q.selected ? (q.selected + '. ' + (q.options?.[q.selected] || '')) : 'Chưa chọn';
         const refs = refLetters(q.refAnswer);
         const refText = q.refAnswer
           ? (refs.length === 1 && q.options?.[refs[0]] ? (q.refAnswer + ' · ' + q.options[refs[0]]) : q.refAnswer)
           : 'Chưa có trong file';
-        const isRight = refs.length && isAnswerMatch(q.selected, q.refAnswer);
-        const isWrong = refs.length && q.selected && !isRight;
+        const isRight = !q.groupAnswerNeedsReview && refs.length && isAnswerMatch(q.selected, q.refAnswer);
+        const isWrong = !q.groupAnswerNeedsReview && refs.length && q.selected && !isRight;
         const imgsHtml = (q.stemImages && q.stemImages.length)
           ? '<div class="q-stem-imgs">' + q.stemImages.map(src => '<img src="' + esc(src) + '" alt="Hình câu ' + q.num + '">').join('') + '</div>'
           : '';
         return '<article class="card quiz-res-card ' + (cm ? cm.cls + '-border' : '') + '">' +
           '<div class="spread row">' +
             '<div class="row">' +
-              '<span class="badge">Câu ' + q.num + '</span>' +
+              '<span class="badge">Câu ' + q.num + quizSourceNumber(q) + '</span>' +
               (cm ? '<span class="q-badge ' + cm.cls + '">' + cm.icon + ' ' + cm.label + '</span>' : '<span class="q-badge">Chưa gắn mức độ</span>') +
               '<span class="q-src-pill">📄 ' + esc(q.source || qz.sourceFileName || 'Tài liệu ôn tập') + '</span>' +
             '</div>' +
             btn('✏️ Sửa câu hỏi', 'quizEditQMeta', idx) +
           '</div>' +
-          '<h3 style="margin:10px 0">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' +
+          '<h3 style="margin:10px 0">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' + quizQuestionIssueNotice(q,idx,true) +
+          (q.groupAnswerNeedsReview ? '<p class="q-import-warning">Câu đã sửa nội dung sau khi nhóm chọn đáp án. Chưa tính vào kết quả cho đến khi nhóm xác nhận lại.</p>' : '') +
           imgsHtml +
           '<div class="q-compare-box ' + (isRight ? 'is-right' : (isWrong ? 'is-wrong' : '')) + '">' +
             '<div><small>Nhóm chọn</small><p><b>' + esc(selText) + '</b></p></div>' +
@@ -2626,6 +2883,7 @@ async function handleQuizAction(a, id) {
       const curQ = qz.questions[quizState.qIdx];
       if (curQ) {
         curQ.selected = id;
+        curQ.groupAnswerNeedsReview = false;
         curQ.updatedBy = getMemberName();
         if (!curQ.confidence) curQ.confidence = 'sure';
       }

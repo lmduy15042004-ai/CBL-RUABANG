@@ -15,10 +15,18 @@
 .pq-confirm{text-align:center;display:grid;justify-items:center;gap:12px;padding:14px}
 .pq-confirm .pq-ico{width:64px;height:64px}
 .pq-warning{color:#b45309;font-weight:600;line-height:1.5}
+.q-import-warning{border:1px solid #d79537;border-radius:9px;padding:10px 12px;margin:10px 0;background:#fff7e6;color:#824b06;line-height:1.5;font-size:13px;overflow-wrap:anywhere}
+.q-import-warning ul{margin:4px 0 8px;padding-left:20px}
+.q-import-warning p{margin:5px 0 0}
+.q-import-flagged{outline:1px solid #d79537;outline-offset:-2px}
+.q-import-review-checkbox{display:flex;align-items:flex-start;gap:8px;margin:10px 0;line-height:1.5}
+.q-import-review-checkbox input{width:auto;margin:4px 0 0;flex-shrink:0}
+body.dark .q-import-warning{background:#392a18;color:#ffe0ab}
 .pq-bubbles{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;margin-left:auto;max-width:48%;flex-shrink:1}
 .pq-bubble{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 7px;line-height:1.25;border:1px solid var(--line,#d2d8e2);background:var(--card,#fff);color:inherit;font-size:12px;font-weight:700;white-space:nowrap}
 .pq-bubble svg,.pq-bubble img{width:19px;height:19px;object-fit:contain;flex-shrink:0}
 .pq-bubble.pq-latest{outline:1px solid var(--blue,#3159a6)}
+.pq-bubble.pq-old{border-style:dashed;opacity:.75}
 .pq-count{font-size:11px;opacity:.8}
 .pq-details>summary{font-weight:700;cursor:pointer;padding:4px;list-style-position:inside}
 .pq-table-wrap{overflow-x:auto;margin-top:12px}

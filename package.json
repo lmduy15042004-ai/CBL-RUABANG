@@ -3,12 +3,13 @@
   "private": true,
   "scripts": {
     "check": "node scripts/check.cjs",
-    "test:unit": "node tests/egress-sync.cjs && node tests/session-model.cjs",
+    "test:unit": "node tests/egress-sync.cjs && node tests/session-model.cjs && node tests/quiz-import.cjs",
     "test:repeat": "node scripts/check.cjs --repeat",
-    "test:browser": "node tests/session-study.cjs",
+    "test:browser": "node tests/session-study.cjs && node tests/quiz-import-browser.cjs",
     "test": "npm run check && npm run test:unit && npm run test:browser"
   },
   "devDependencies": {
-    "playwright": "1.62.1"
+    "playwright": "1.62.1",
+    "jszip": "3.10.1"
   }
 }

@@ -20,7 +20,7 @@ try {
     if (!Number.isInteger(count) || count < 1 || count > 20) throw Error('Rounds must be 1–20');
     for(let i=0;i<count;i++) {
       console.log('Round',i+1,'/',count);
-      run('tests/egress-sync.cjs'); run('tests/session-model.cjs');
+      run('tests/egress-sync.cjs'); run('tests/session-model.cjs'); run('tests/quiz-import.cjs');
     }
   } else {
     for(const file of files(root)) run(file, '--check');

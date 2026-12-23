@@ -1,0 +1,165 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '../quiz-module.js'), 'utf8');
+const env = vm.createContext({console, window: {addEventListener(){}}, document: {addEventListener(){}}, setInterval(){}, Blob, File, structuredClone});
+vm.runInContext(source, env);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../quiz-personal.js'), 'utf8'), env);
+const call = (name, ...args) => env[name](...args);
+const clone = x => JSON.parse(JSON.stringify(x));
+const cleanText = [
+  'Câu 15: Chọn kết quả phù hợp', 'A. AFI 4 cm', 'B. 3.500 g',
+  'C. 34 tuần', 'D. HbA1c 6,5%', 'Đáp án: B',
+  'Câu 16: Chọn xét nghiệm tiếp theo', 'A. Doppler', 'B. MRI', 'C. CT', 'D. X-quang'
+].join('\n');
+const makeItem = (str, x, y) => ({str, transform: [10,0,0,10,x,y], height: 10});
+const contaminatedItems = [
+  makeItem('Câu 15: Dựa vào biểu đồ trên, kết luận nào đúng?', 20, 700),
+  makeItem('~> Error', 460, 700),
+  makeItem('A. Kết quả 1', 20, 680), makeItem('IIIIIIIHM/IÍI| . . M z 3500 / á', 460, 680),
+  makeItem('B. Kết quả 2', 20, 660), makeItem('II 3000 77 4', 460, 660),
+  makeItem('C. Kết quả 3', 20, 640), makeItem('mm II "II', 460, 640),
+  makeItem('D. Kết quả 4', 20, 620), makeItem('2000 / „1 //.ịi JJJ1//!', 460, 620),
+  makeItem('18 18 20 22 24 26 28 30 32 34 36 38 40 42', 460, 600)
+];
+let failures = 0;
+async function check(name, fn) {
+  try { await fn(); console.log('PASS ' + name); }
+  catch (e) { failures++; console.error('FAIL ' + name + ': ' + e.message); }
+}
+(async () => {
+  let questions;
+  await check('plain text keeps valid medical numbers, all A–D, original source numbers', () => {
+    questions = call('parseQuestionsLocally', cleanText, 'clean.txt');
+    assert.equal(questions.length, 2);
+    assert.deepEqual(clone(questions.map(q => q.sourceNum)), [15,16]);
+    assert.deepEqual(clone(questions.map(q => q.num)), [1,2]);
+    assert.deepEqual(clone(questions[0].options), {A:'AFI 4 cm',B:'3.500 g',C:'34 tuần',D:'HbA1c 6,5%'});
+    assert.equal(questions[0].refAnswer, 'B');
+    assert.equal(call('quizImportIssues', questions[0]).length, 0);
+  });
+
+  await check('chart noise in adjacent PDF column is not silently accepted as a clean question', () => {
+    const md = call('pdfItemsToMarkdownLines', contaminatedItems);
+    const parsed = call('parseQuestionsLocally', md, 'chart.pdf');
+    assert.equal(parsed.length, 1);
+    const q = parsed[0], issues = call('quizImportIssues', q);
+    assert.ok(issues.length > 0, 'graph corruption or missing illustration must be visible to review');
+    // Retaining questionable text for inspection is safer than arbitrarily deleting medical data.
+    assert.ok(q.stem.includes('biểu đồ'));
+  });
+
+  await check('missing referenced figure is flagged independently of OCR noise', () => {
+    const q = {stem:'Dựa vào biểu đồ trên, chọn đáp án đúng', options:{A:'Một',B:'Hai',C:'Ba',D:'Bốn'},stemImages:[]};
+    assert.ok(call('quizImportIssues', q).length > 0);
+  });
+
+  await check('partial choices are kept for review and flagged, not silently treated as valid', () => {
+    const qs = call('parseQuestionsLocally', 'Câu 20: Câu thiếu lựa chọn\nA. Một\nB. Hai', 'partial.txt');
+    assert.equal(qs.length, 1);
+    assert.equal(qs[0].sourceNum, 20);
+    assert.ok(call('quizImportIssues', qs[0]).length > 0);
+  });
+
+  await check('repeated option marker is flagged without silently accepting last occurrence', () => {
+    const qs = call('parseQuestionsLocally', 'Câu 21: Câu trùng lựa chọn\nA. Một\nA. Khác\nB. Hai\nC. Ba\nD. Bốn', 'duplicate.txt');
+    assert.equal(qs.length, 1);
+    assert.ok(call('quizImportIssues', qs[0]).length > 0);
+  });
+
+  await check('PDF extracts page 61 (no hidden 60-page cutoff)', async () => {
+    let actual = [];
+    env.window.pdfjsLib = {
+      GlobalWorkerOptions: {},
+      getDocument: () => ({promise: Promise.resolve({
+        numPages: 61,
+        getPage: async i => { actual.push(i); return {getTextContent: async () => ({items:[makeItem('Page ' + i,10,100)]})}; }
+      })})
+    };
+    const md = await call('convertFileToMarkdown',{name:'long.pdf',arrayBuffer:async()=>new ArrayBuffer(0)});
+    assert.equal(actual.length,61);
+    assert.ok(md.includes('Page 61'));
+  });
+
+  await check('range selection preserves source labels and question identity without mutating input', () => {
+    const input = [
+      {id:'a',num:1,sourceNum:14,stem:'Một',options:{A:'a'}},
+      {id:'b',num:2,sourceNum:15,stem:'Hai',options:{A:'b'}},
+      {id:'c',num:3,sourceNum:16,stem:'Ba',options:{A:'c'}}
+    ];
+    const result = call('selectQuizImportRange', input, 2, 3);
+    assert.deepEqual(clone(result.map(q=>[q.id,q.num,q.sourceNum])), [['b',1,15],['c',2,16]]);
+    assert.deepEqual(input.map(q=>q.num),[1,2,3]);
+    assert.notEqual(result[0],input[1]);
+  });
+
+  await check('auto import cancellation does not create or sync any quiz', async () => {
+    const orig = {review:env.reviewQuizImport,save:env.saveQuizSet,parser:env.parseDocxTableQuiz};
+    let calls=0, reviewed=0;
+    try {
+      env.parseDocxTableQuiz = async()=>null;
+      env.reviewQuizImport = async()=>{reviewed++;return null};
+      env.saveQuizSet = async()=>{calls++};
+      const result = await call('autoConvertDocxToQuiz',{name:'clean.txt',text:async()=>cleanText},{});
+      assert.equal(reviewed,1);
+      assert.equal(calls,0);
+      assert.equal(result,null);
+    } finally {env.reviewQuizImport=orig.review;env.saveQuizSet=orig.save;env.parseDocxTableQuiz=orig.parser;}
+  });
+
+  await check('auto import saves only reviewed range, in order, after review', async () => {
+    const orig={review:env.reviewQuizImport,save:env.saveQuizSet,parser:env.parseDocxTableQuiz};
+    const calls=[];
+    Object.assign(env,{S:{subjects:[{id:'san'}]},currentUser:{id:'test'},getSbClient:()=>null,uid:()=> 'test-id',today:()=> '2026-12-23',getMemberName:()=> 'Test'});
+    try {
+      env.parseDocxTableQuiz=async()=>null;
+      env.reviewQuizImport=async qs=>{calls.push('review');return call('selectQuizImportRange',qs,2,2)};
+      env.saveQuizSet=async qz=>{calls.push('save');assert.equal(qz.questions.length,1);assert.equal(qz.questions[0].sourceNum,16);assert.equal(qz.questions[0].num,1)};
+      const result=await call('autoConvertDocxToQuiz',{name:'clean.txt',text:async()=>cleanText},{sid:'san'});
+      assert.deepEqual(calls,['review','save']);
+      assert.equal(result.questions.length,1);
+    } finally {env.reviewQuizImport=orig.review;env.saveQuizSet=orig.save;env.parseDocxTableQuiz=orig.parser;}
+  });
+
+  await check('content repair preserves question ID, answer key, source number and previous fields', () => {
+    const q={id:'qz-q15',num:5,sourceNum:15,stem:'Dựa vào biểu đồ trên ~> Error',options:{A:'Một IIIIII',B:'Hai',C:'Ba',D:'Bốn'},
+      stemImages:[],refAnswer:'B',explanationHtml:'<p>Existing reference</p>',selected:'B',confidence:'sure',source:'original.docx',importIssues:['OCR']};
+    const previous=clone(q);
+    call('applyQuizQuestionContentRepair',q,{stem:'Dựa vào biểu đồ trên, chọn đáp án',options:{A:'Một',B:'Hai',C:'Ba',D:'Bốn'},stemImages:['data:image/png;base64,AA'],reviewed:true});
+    for (const key of ['id','num','sourceNum','refAnswer','explanationHtml','selected','confidence','source']) assert.equal(q[key],previous[key],key);
+    assert.equal(q.importIssues.length,0);
+    assert.equal(call('quizQuestionIssues',q).length,0);
+    assert.ok(q.importReviewedAt);
+    assert.equal(q.groupAnswerNeedsReview,true);
+    assert.equal(q.groupAnswerBeforeRepair.selected,'B');
+    assert.equal(q.groupAnswerBeforeRepair.optionText,'Hai');
+    assert.equal(call('quizStats',{questions:[q]}).answered,0);
+    assert.equal(call('quizStats',{questions:[q]}).correct,0);
+    assert.throws(()=>call('applyQuizQuestionContentRepair',q,{stem:'  ',options:{},stemImages:[]}),/nội dung/i);
+  });
+
+  await check('a repaired question requires draft reselection and preserves old attempt snapshot', () => {
+    const original={id:'stable-q',num:5,sourceNum:15,stem:'Nội dung cũ',options:{A:'Một',B:'Hai',C:'Ba',D:'Bốn'},stemImages:[],source:'file.docx'};
+    const edited=clone(original);
+    const snapshot=call('pqSnapshot',original);
+    const row={payload:{drafts:{'stable-q':{selected:'B',confidence:'sure',reason:'Giải thích cũ',question:snapshot}},histories:{},submittedIds:['stable-q']}};
+    assert.equal(call('pqRecord',row,original),true);
+    const before=clone(row.payload.histories['stable-q']);
+    assert.equal(call('pqDraftNeedsReview',row.payload.drafts['stable-q'],original),false);
+    call('applyQuizQuestionContentRepair',edited,{stem:edited.stem,options:{...edited.options,B:'Hai đã sửa'},stemImages:[],reviewed:true});
+    assert.equal(call('pqDraftNeedsReview',row.payload.drafts['stable-q'],edited),true);
+    assert.equal(call('pqRecord',row,edited),false,'unchanged stale draft must not be recorded as revised content');
+    assert.deepEqual(clone(row.payload.histories['stable-q']),before);
+    assert.deepEqual(row.payload.submittedIds,['stable-q']);
+    const reselection=row.payload.drafts['stable-q'];
+    reselection.question=call('pqSnapshot',edited);
+    reselection.reason='Giải thích sau sửa';
+    assert.equal(call('pqDraftNeedsReview',reselection,edited),false);
+    assert.equal(call('pqRecord',row,edited),true);
+    assert.deepEqual(clone(row.payload.histories['stable-q'][0]),before[0]);
+    assert.equal(row.payload.histories['stable-q'][1].question.options.B,'Hai đã sửa');
+  });
+
+  if (failures) process.exitCode=1; else console.log('ALL QUIZ IMPORT UNIT CHECKS PASSED');
+})().catch(e=>{console.error(e);process.exitCode=1});
