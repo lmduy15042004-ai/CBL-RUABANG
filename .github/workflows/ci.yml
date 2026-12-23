@@ -30,6 +30,16 @@ jobs:
       - run: npm install --no-package-lock --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - name: Browser regression fixture
+        env:
+          CBL_TEST_SCREENSHOTS: artifacts/quiz-import-synthetic
         run: |
           export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
           npm run test:browser
+      - name: Synthetic quiz preview evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quiz-import-synthetic-evidence
+          path: artifacts/quiz-import-synthetic/
+          if-no-files-found: ignore
+          retention-days: 7

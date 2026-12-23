@@ -2,6 +2,7 @@
 const {chromium} = require('playwright');
 const JSZip = require('jszip');
 const path = require('node:path');
+const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const root = path.join(__dirname,'..');
 const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -20,7 +21,13 @@ const question=(n, media='')=>row([
 async function fixture(plain=false) {
   const zip = new JSZip();
   zip.file('word/document.xml','<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="'+w+'" xmlns:a="'+a+'" xmlns:r="'+r+'"><w:body><w:tbl>'+header+question(15,image)+'</w:tbl><w:p/><w:tbl>'+header+question(16)+'</w:tbl></w:body></w:document>');
-  if(plain) {
+  if(plain==='numbered-table') {
+    const opts=['A. Một','B. Hai','C. Ba','D. Bốn','E. Năm'].map(p).join('');
+    const hdr=row(['STT','Câu hỏi','Đáp án','Giải thích'].map(p));
+    const q=(n,ans)=>row([p(String(n)),p('CTG này có gì?')+opts,p(ans),p('Ghi chú')]);
+    const merged='<w:tr><w:tc><w:tcPr><w:gridSpan w:val="4"/></w:tcPr>'+p('Tình huống cho câu 1 đến 2')+p('Bệnh cảnh 34 tuần')+image+'</w:tc></w:tr>';
+    zip.file('word/document.xml','<w:document xmlns:w="'+w+'" xmlns:a="'+a+'" xmlns:r="'+r+'"><w:body>'+p('A*: lựa chọn chưa chấm, cần kiểm tra')+p('Đề 1. Test')+'<w:tbl>'+hdr+merged+q(1,'A*')+q(2,'B')+q(3,'')+'</w:tbl>'+p('Đề 2. Test')+'<w:tbl>'+hdr+q(1,'C')+'</w:tbl></w:body></w:document>');
+  } else if(plain) {
     const opts=['A. Một','B. Hai','C. Ba','D. Bốn'].map(p).join('');
     zip.file('word/document.xml','<w:document xmlns:w="'+w+'" xmlns:a="'+a+'" xmlns:r="'+r+'"><w:body>'+
       p('Tình huống cho câu 1 đến 2: Đọc CTG')+image+p('Câu 1: CTG này có gì?')+opts+
@@ -35,7 +42,11 @@ async function fixture(plain=false) {
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
   try {
     const page=await browser.newPage();
-    await page.setContent('<input type="file" id="fixture-file">');
+    await page.route('http://quiz-fixture.test/**', route=>route.fulfill({contentType:'text/html',body:'<input type="file" id="fixture-file">'}));
+    await page.goto('http://quiz-fixture.test/');
+    const screenshotDir=process.env.CBL_TEST_SCREENSHOTS;
+    const capture=async name=>{if(screenshotDir){fs.mkdirSync(screenshotDir,{recursive:true});await page.screenshot({path:path.join(screenshotDir,name)});}};
+    await page.addStyleTag({path:path.join(root,'style.css')});
     await page.evaluate(()=>{window.currentUser={id:'fixture-user'};window.esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));});
     await page.addScriptTag({path:require.resolve('jszip/dist/jszip.min.js')});
     await page.addScriptTag({path:path.join(root,'quiz-module.js')});
@@ -60,28 +71,29 @@ async function fixture(plain=false) {
     const d=page.locator('dialog.quiz-import-review');
     assert.equal(await d.isVisible(),true);
     const publish=d.locator('[data-qi="publish"]'), ack=d.locator('[data-qi="ack"]');
-    assert.equal(await publish.isDisabled(),true);
-    await ack.check(); assert.equal(await publish.isDisabled(),false);
+    assert.equal(await publish.isDisabled(),false);
     await d.locator('[data-qopt="A"]').fill('Một đã chỉnh');
-    assert.equal(await publish.isDisabled(),true);
+    assert.equal(await publish.isDisabled(),false);
     await d.locator('[data-qi="question"]').selectOption('1');
     await d.locator('[data-qi="question"]').selectOption('0');
     assert.equal(await d.locator('[data-qopt="A"]').inputValue(),'Một đã chỉnh');
     await d.locator('[data-qi="from"]').fill('2');
     await d.locator('[data-qi="to"]').fill('2');
     await d.locator('[data-qi="range"]').click();
-    assert.equal(await publish.isDisabled(),true);
-    await ack.check();
+    assert.equal(await publish.isDisabled(),false);
     await publish.click();
     const result=await page.evaluate(()=>window.reviewResult);
     assert.equal(result.length,1);
     assert.equal(result[0].num,1);
     assert.equal(result[0].sourceNum,16);
     assert.equal(await page.evaluate(()=>fixtureQuestions[0].options.A),'Một');
-    console.log('PASS review edits are isolated, acknowledgement resets on changes, selected range retains original number');
+    console.log('PASS review edits are isolated, clean import needs no acknowledgement, range retains original number');
 
     await page.evaluate(()=>{window.reviewResult=reviewQuizImport([{...fixtureQuestions[0],stemImages:[]}],'missing-image.docx')});
     assert.match(await d.locator('[data-qi="summary"]').innerText(),/1 câu có cảnh báo/);
+    assert.equal(await publish.isDisabled(),true);
+    await ack.check();
+    await d.locator('[data-qopt="A"]').fill('Một chỉnh lại');
     assert.equal(await publish.isDisabled(),true);
     await ack.check(); await publish.click();
     const allowed=await page.evaluate(()=>window.reviewResult);
@@ -104,6 +116,67 @@ async function fixture(plain=false) {
     });
     assert.deepEqual(paragraphResult,[{images:1,issues:[]},{images:1,issues:[]},{images:0,issues:[]}]);
     console.log('PASS plain DOCX shared figure decodes in browser without global flags');
+
+    await fileInput.setInputFiles({name:'numbered.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:await fixture('numbered-table')});
+    const numbered=await page.evaluate(async()=>{
+      const {questions}=await parseDocxTableQuiz(document.querySelector('#fixture-file').files[0]);
+      window.numberedFixture=questions;
+      const restored=JSON.parse(JSON.stringify(questions));
+      return Promise.all(restored.map(async q=>{
+        for(const src of q.stemImages){const img=new Image();img.src=src;await img.decode();}
+        return {number:q.sourceNum,section:q.sourceSection,images:q.stemImages.length,stem:q.stem,optionE:q.options.E,answer:q.refAnswer,raw:q.sourceAnswerRaw,status:q.sourceAnswerStatus};
+      }));
+    });
+    assert.deepEqual(numbered.map(q=>q.number),[1,2,3,1]);
+    assert.deepEqual(numbered.map(q=>q.images),[1,1,0,0]);
+    assert.deepEqual(numbered.map(q=>q.section),['Đề 1. Test','Đề 1. Test','Đề 1. Test','Đề 2. Test']);
+    assert.ok(numbered[0].stem.includes('Bệnh cảnh 34 tuần'));
+    assert.ok(!numbered[2].stem.includes('Bệnh cảnh 34 tuần'));
+    assert.deepEqual(numbered.map(q=>q.optionE),['Năm','Năm','Năm','Năm']);
+    assert.deepEqual(numbered.map(q=>q.answer),['','B','','C']);
+    assert.deepEqual(numbered.map(q=>q.raw),['A*','B','','C']);
+    assert.deepEqual(numbered.map(q=>q.status),['UNVERIFIED','CONFIRMED','MISSING','CONFIRMED']);
+    console.log('PASS numbered merged-table context, answer confidence, and serialized image reload');
+    await page.evaluate(()=>{window.reviewResult=reviewQuizImport(numberedFixture,'numbered-fixture.docx')});
+    await capture('01-preview-shared-context.png');
+    await d.locator('[data-qi="filter"]').selectOption('unverified');
+    assert.equal(await d.locator('[data-qi="question"] option').count(),1);
+    assert.match(await d.locator('[data-qi="editor"]').innerText(),/A\*/);
+    await capture('02-unverified-answer.png');
+    await d.locator('[data-qi="filter"]').selectOption('image');
+    assert.equal(await d.locator('[data-qi="question"] option').count(),2);
+    await d.locator('[data-qi="question"]').selectOption('1');
+    await capture('03-second-question-same-image.png');
+    // Filtering does not remove unresolved questions from the selected import range.
+    assert.match(await d.locator('[data-qi="summary"]').innerText(),/2 câu có cảnh báo/);
+    assert.equal(await publish.isDisabled(),true);
+    await ack.check();
+    await publish.click();
+    const persisted=await page.evaluate(async()=>{
+      window.S={quizzes:[]};
+      window.getSbClient=()=>({from:()=>({upsert:async row=>{localStorage.setItem('fixture-remote',JSON.stringify(row));return {error:null};}})});
+      window.persist=async()=>localStorage.setItem('fixture-local',JSON.stringify(S));
+      const qz={id:'fixture-quiz',title:'Synthetic',date:'2026-12-23',userId:currentUser.id,createdBy:'Fixture',questions:await window.reviewResult,shared:false};
+      await saveQuizSet(qz,true);
+      return {shared:qz.shared,local:JSON.parse(localStorage.getItem('fixture-local')).quizzes[0].questions.length,remote:JSON.parse(localStorage.getItem('fixture-remote')).payload.questions.length};
+    });
+    assert.deepEqual(persisted,{shared:true,local:4,remote:4});
+    await page.reload();
+    await page.addStyleTag({path:path.join(root,'style.css')});
+    await page.evaluate(()=>{window.currentUser={id:'fixture-user'};window.esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));window.S=JSON.parse(localStorage.getItem('fixture-local'));});
+    await page.addScriptTag({path:require.resolve('jszip/dist/jszip.min.js')});
+    await page.addScriptTag({path:path.join(root,'quiz-module.js')});
+    const recovered=await page.evaluate(async()=>{
+      const q=quizById('fixture-quiz').questions;
+      for(const i of [0,1]){const img=new Image();img.src=q[i].stemImages[0];await img.decode();}
+      window.reviewResult=reviewQuizImport(q,'Restored synthetic fixture');
+      return {count:q.length,first:q[0].stemImages[0]===q[1].stemImages[0],raw:q[0].sourceAnswerRaw};
+    });
+    assert.deepEqual(recovered,{count:4,first:true,raw:'A*'});
+    await capture('04-restored-after-reload.png');
+    await d.locator('[data-qi="cancel"]').click();
+    console.log('PASS saveQuizSet writes original data URLs and answer metadata to local and mock remote payload, then reloads');
+
 
     // Private fixture is optional, never bundled in repository or logged as raw content.
     if (process.env.CBL_TEST_DOCX) {

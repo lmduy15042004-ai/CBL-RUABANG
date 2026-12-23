@@ -667,16 +667,72 @@ function quizImportIssues(q) {
   return [...new Set(issues)];
 }
 
+// Import-only answer metadata. Keep unverified source keys out of scoring's existing refAnswer field.
+function quizSourceAnswer(raw) {
+  const sourceAnswerRaw=String(raw||'').trim();
+  if(!sourceAnswerRaw)return {sourceAnswerRaw,sourceAnswerStatus:'MISSING',refAnswer:''};
+  if(sourceAnswerRaw.includes('*'))return {sourceAnswerRaw,sourceAnswerStatus:'UNVERIFIED',refAnswer:''};
+  if(/^[A-F](?:\s*[,;/+&]\s*[A-F])*$/i.test(sourceAnswerRaw))
+    return {sourceAnswerRaw,sourceAnswerStatus:'CONFIRMED',refAnswer:sourceAnswerRaw.toUpperCase()};
+  return {sourceAnswerRaw,sourceAnswerStatus:'CONFLICT',refAnswer:''};
+}
+
+function quizDocxContext(text) {
+  const t=String(text||'').trim();
+  const explicit=t.match(/^(?:Tình huống\s+cho\s+câu|(?:Dùng dữ kiện sau|Dựa vào bệnh cảnh sau|Sử dụng hình sau)\s+(?:trả lời\s+)?(?:cho\s+)?câu)\s*(\d+(?:(?:\s*(?:,|và|đến|tới|[-–])\s*)\d+)*)/iu);
+  if(explicit){
+    const parts=explicit[1].match(/\d+|đến|tới|[-–]|,|và/giu)||[], nums=[];
+    for(let i=0;i<parts.length;i++){
+      if(!/^\d+$/.test(parts[i]))continue;
+      const n=Number(parts[i]);nums.push(n);
+      if(/^(?:đến|tới|[-–])$/iu.test(parts[i+1]||'')&&/^\d+$/.test(parts[i+2]||'')){
+        const end=Number(parts[i+2]);if(end>=n&&end-n<=10000){for(let k=n+1;k<=end;k++)nums.push(k);i+=2;}
+      }
+    }
+    return {range:[...new Set(nums)]};
+  }
+  if(/^(?:Vấn đề|Tình huống|Case)\s+\d+\b|^(?:Dựa vào bệnh cảnh sau|Bệnh án sau đây dùng chung)/iu.test(t))return {range:null};
+  return null;
+}
+
+// Split at actual line breaks and a consecutive A/B/... option sequence, not arbitrary medical numbers.
+function expandQuizDocxRecords(records) {
+  const expanded=[];
+  for(const record of records){
+    if(record.kind){expanded.push(record);continue;}
+    const lines=String(record.text||'').split(/\r?\n/);
+    const chunks=[];
+    for(const line of lines){
+      const markers=[...line.matchAll(/(?:^|[ \t]+)(?:\()?([A-F])\s*[.):\-]\s*/gi)];
+      const start=markers.findIndex((m,i)=>m[1].toUpperCase()==='A'&&markers[i+1]?.[1].toUpperCase()==='B');
+      if(start<0){chunks.push(line);continue;}
+      const seq=[markers[start]];
+      for(let i=start+1;i<markers.length;i++){
+        if(markers[i][1].toUpperCase().charCodeAt(0)===65+seq.length)seq.push(markers[i]);
+        else break;
+      }
+      const prefix=line.slice(0,seq[0].index).trim();if(prefix)chunks.push(prefix);
+      for(let i=0;i<seq.length;i++)chunks.push(line.slice(seq[i].index,seq[i+1]?.index??line.length).trim());
+    }
+    for(let i=0;i<chunks.length;i++)expanded.push({...record,text:chunks[i],number:i===0?record.number:undefined,rids:i===0?record.rids:[],ambiguousInlineImage:i===0&&chunks.length>1&&record.rids?.length>0});
+  }
+  return expanded;
+}
+
 // Read numbered questions in DOCX paragraphs, including shared cases and their figures.
 async function parseDocxParagraphQuiz(paragraphs, readImage, fileName, onProgress) {
+  paragraphs=expandQuizDocxRecords(paragraphs);
   const questions=[];
   let section='', context=null, current=null, phase='stem', option='';
-  const marker=/^(?:Câu|Question)\s*(\d+)\s*[.:)\-]?\s*(.*)$/iu;
-  const opt=/^([A-F])\s*[.)]\s*(.*)$/i;
+  const marker=/^(?:Câu(?:\s+số|\s+hỏi)?|Question|Q)\s*(\d+)\s*[.:)\/\-]?\s*([\s\S]*)$/iu;
+  const opt=/^\(?([A-F])\s*[.):\-]\s*([\s\S]*)$/i;
   const append=(arr,t)=>{if(t.trim())arr.push(t.trim());};
-  const makeContext=(text,range=null)=>({lines:text?[text]:[],images:[],issues:[],range});
-  const addImages=async (target,rids)=>{
-    for(const rid of rids||[]){
+  const makeContext=(text,range=null)=>({lines:text?[text]:[],images:[],issues:[],range,refs:[],positions:[],blocks:[]});
+  const sourceBlock=p=>({location:p.location||null,text:p.text||'',runs:p.runs||[],imageReferences:p.rids||[]});
+  const addImages=async (target,rids,location)=>{
+    for(const [index,rid] of (rids||[]).entries()){
+      (target.refs ||= []).push(rid);
+      (target.positions ||= []).push({rid,location,index});
       let image=null;
       try{image=await readImage(rid);}catch{}
       if(image){if(!target.images.includes(image))target.images.push(image);}
@@ -688,43 +744,56 @@ async function parseDocxParagraphQuiz(paragraphs, readImage, fileName, onProgres
     const n=questions.length+1, keys=Object.keys(current.options), max=Math.max(1,...keys.map(k=>k.charCodeAt(0)-65));
     const sourceStem=current.lines.join('\n').trim();
     const q={id:'q-'+n+'-'+Math.random().toString(36).slice(2,6),num:n,sourceNum:current.sourceNum,
-      sourceSection:section,sourceStem,expectedOptionCount:max+1,
+      sourceSection:section,sourceStem,sourceLocation:current.location||null,sourceContext:current.contextLines.join('\n'),sourceBlocks:[...current.contextBlocks,...current.blocks],sourceSelectionMode:/chọn\s+(?:một\s+hay\s+nhiều|nhiều)\s+(?:câu|đáp án)/iu.test(sourceStem)?'multiple':'unspecified',sourceImageRefs:[...current.contextRefs,...(current.refs||[])],sourceImagePositions:[...current.contextPositions,...(current.positions||[])],expectedOptionCount:max+1,
       stem:[...current.contextLines,sourceStem].filter(Boolean).join('\n\n'),
       stemImages:[...new Set([...current.contextImages,...current.images])],
-      options:current.options,importIssues:[...new Set(current.issues)],refAnswer:current.ref||'',
+      options:current.options,importIssues:[...new Set(current.issues)],...quizSourceAnswer(current.ref),
       source:current.source||fileName,explanationHtml:markdownToCleanHtml(current.expl.join('\n')),selected:'',confidence:'',updatedBy:''};
+    if(q.sourceAnswerStatus==='CONFLICT')q.importIssues.push('Đáp án nguồn không xác định rõ; giữ nguyên để đối chiếu.');
     normalizeQuizQuestionExplanation(q,fileName);
     questions.push(q);current=null;option='';phase='stem';
   };
   for(let i=0;i<paragraphs.length;i++){
     const p=paragraphs[i], t=String(p.text||'').trim();
+    if(p.kind==='answer'&&current){current.ref=t;current.blocks.push({...sourceBlock(p),role:'answer'});continue;}
+    if(p.kind==='source'&&current){current.source=t;current.blocks.push({...sourceBlock(p),role:'source'});continue;}
+    if(p.kind==='explanation'&&current){
+      current.blocks.push({...sourceBlock(p),role:'explanation'});append(current.expl,p.mdText||t);
+      for(const rid of p.rids||[]){let image=null;try{image=await readImage(rid);}catch{}if(image)current.expl.push('![]('+image+')');else current.issues.push('Không đọc được hình trong giải thích.');}
+      continue;
+    }
+    if(p.kind==='context'&&!quizDocxContext(t)){
+      if(current&&!t&&p.rids?.length){current.issues.push('Hàng ảnh không có số câu; kiểm tra vị trí nguồn.');current.blocks.push(sourceBlock(p));await addImages(current,p.rids,p.location||{paragraph:i});continue;}
+      const wasQuestion=!!current;finish();
+      if(!context||wasQuestion){context=makeContext('');if(wasQuestion)context.issues.push('Câu dẫn trong ô gộp không ghi phạm vi; cần đối chiếu.');}
+      append(context.lines,t);context.blocks.push(sourceBlock(p));await addImages(context,p.rids,p.location||{paragraph:i});continue;
+    }
     if(onProgress && i%80===0)onProgress('Đang đọc văn bản Word và hình ảnh '+i+'/'+paragraphs.length+'…');
     if(/^Đề\s+\d+\s*[.:)/\-]/iu.test(t)){
       finish();section=t;context=null;continue;
     }
-    if(/^(?:Vấn đề\s+\d+|Tình huống\s+cho\s+câu)\b/iu.test(t)){
-      finish();
-      let range=null;
-      if(/^Tình huống/iu.test(t)){
-        const numbers=(t.match(/\d+/g)||[]).map(Number);
-        if(numbers.length)range=/(?:đến|tới)|\d\s*[-–]\s*\d/iu.test(t)?Array.from({length:Math.max(0,numbers.at(-1)-numbers[0]+1)},(_,j)=>numbers[0]+j):numbers;
-      }
-      context=makeContext(t,range);await addImages(context,p.rids);continue;
+    const ctxHeader=quizDocxContext(t);
+    if(ctxHeader){
+      finish();context=makeContext(t,ctxHeader.range);context.blocks.push(sourceBlock(p));await addImages(context,p.rids,p.location||{paragraph:i});continue;
     }
-    const qm=t.match(marker);
+    const numeric=t.match(/^(?:\[(\d+)\]|(\d+)\s*[.)/\-])\s+([^\d].*)$/u);
+    const nextIsOptionA=/^\(?A\s*[.):\-]/i.test(String(paragraphs[i+1]?.text||'').trim());
+    const qm=p.number!=null?[t,p.number,t.replace(marker,'$2')]:t.match(marker)||(numeric&&nextIsOptionA?[t,numeric[1]||numeric[2],numeric[3]]:null);
     if(qm){
       finish();const sourceNum=Number(qm[1]);
       const ctx=context&&(!context.range||context.range.includes(sourceNum))?context:null;
       if(context?.range&&!ctx)context=null;
       current={sourceNum,lines:[qm[2].trim()],contextLines:ctx?[...ctx.lines]:[],contextImages:ctx?[...ctx.images]:[],
-        images:[],issues:ctx?[...ctx.issues]:[],options:{},ref:'',source:'',expl:[]};
-      await addImages(current,p.rids);continue;
+        images:[],refs:[],blocks:[sourceBlock(p)],contextBlocks:ctx?[...ctx.blocks]:[],contextRefs:ctx?[...ctx.refs]:[],contextPositions:ctx?[...ctx.positions]:[],location:p.location||null,issues:ctx?[...ctx.issues]:[],options:{},ref:'',source:'',expl:[]};
+      if(p.ambiguousInlineImage)current.issues.push('Hình cùng đoạn chứa nhiều thành phần; kiểm tra vị trí nguồn.');
+      await addImages(current,p.rids,p.location||{paragraph:i});continue;
     }
     if(!current){
-      if(context){append(context.lines,t);await addImages(context,p.rids);}
-      else if(p.rids?.length){context=makeContext('');await addImages(context,p.rids);}
+      if(context){append(context.lines,t);context.blocks.push(sourceBlock(p));await addImages(context,p.rids,p.location||{paragraph:i});}
+      else if(p.rids?.length){context=makeContext('');context.blocks.push(sourceBlock(p));await addImages(context,p.rids,p.location||{paragraph:i});}
       continue;
     }
+    current.blocks.push(sourceBlock(p));
     const am=t.match(/^(?:Đáp án(?: tham khảo| đúng)?|Answer)\s*[:\-]\s*(.+)$/iu);
     const sm=t.match(/^(?:Nguồn|Source)\s*[:\-]\s*(.+)$/iu);
     const em=t.match(/^(?:Giải thích|Chú thích|Note)\s*[:\-]\s*(.*)$/iu);
@@ -743,7 +812,7 @@ async function parseDocxParagraphQuiz(paragraphs, readImage, fileName, onProgres
     }
     if(phase==='expl'){
       for(const rid of p.rids||[]){let image=null;try{image=await readImage(rid);}catch{}if(image)current.expl.push('![]('+image+')');else current.issues.push('Không đọc được hình trong giải thích.');}
-    }else await addImages(current,p.rids);
+    }else {if(p.ambiguousInlineImage)current.issues.push('Hình cùng đoạn chứa nhiều thành phần; kiểm tra vị trí nguồn.');await addImages(current,p.rids,p.location||{paragraph:i});}
   }
   finish();return questions;
 }
@@ -752,8 +821,9 @@ async function parseDocxParagraphQuiz(paragraphs, readImage, fileName, onProgres
 // Reads word/document.xml + word/media/* via JSZip so it preserves:
 // 1. All 4 columns cleanly without needing an AI key
 // 2. Embedded CT/diagram images in BOTH Câu hỏi & Giải thích
-// 3. Highlighted option colors (yellow/green) as fallback reference answers when Col 2 is empty
+// 3. Preserve source answer hints without grading unverified or ambiguous choices
 async function parseDocxTableQuiz(file, onProgress) {
+  if(file.size>50*1024*1024)throw Error('Tệp Word vượt quá giới hạn 50 MB.');
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', () => typeof window.JSZip !== 'undefined');
   const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
   const docXml = await zip.file('word/document.xml')?.async('string');
@@ -762,6 +832,7 @@ async function parseDocxTableQuiz(file, onProgress) {
   const relsXml = await zip.file('word/_rels/document.xml.rels')?.async('string') || '';
   const parser = new DOMParser();
   const doc = parser.parseFromString(docXml, 'application/xml');
+  if(doc.getElementsByTagName('parsererror').length)throw Error('XML Word không hợp lệ.');
   const relsDoc = relsXml ? parser.parseFromString(relsXml, 'application/xml') : null;
 
   // Map rId -> media path inside zip
@@ -779,18 +850,19 @@ async function parseDocxTableQuiz(file, onProgress) {
   const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
   const imgCache = new Map();
-  async function getCompressedImg(rid) {
+  async function readDocxImage(rid) {
     if (!rid || !ridToTarget[rid]) return null;
-    if (imgCache.has(rid)) return imgCache.get(rid);
-    const entry = zip.file(ridToTarget[rid]);
+    const mediaPath=ridToTarget[rid];
+    if (imgCache.has(mediaPath)) return imgCache.get(mediaPath);
+    const entry = zip.file(mediaPath);
     if (!entry) return null;
     const ext = ridToTarget[rid].split('.').pop().toLowerCase();
     const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }[ext];
     if (!mime) return null;
     const b64 = await entry.async('base64');
-    const compressed = await compressDataUrl('data:' + mime + ';base64,' + b64, 720, 0.72);
-    imgCache.set(rid, compressed);
-    return compressed;
+    const dataUrl = 'data:' + mime + ';base64,' + b64;
+    imgCache.set(mediaPath, dataUrl);
+    return dataUrl;
   }
 
   function directChildren(el, localName) {
@@ -809,6 +881,7 @@ async function parseDocxTableQuiz(file, onProgress) {
     let mdText = '';
     let hasHighlight = false;
     const rids = [];
+    const runs = [];
     const pPr = directChildren(p, 'pPr')[0];
     const isList = Boolean(pPr && pPr.getElementsByTagNameNS(W_NS, 'numPr').length);
 
@@ -831,6 +904,16 @@ async function parseDocxTableQuiz(file, onProgress) {
         else if (ch.localName === 'br' || ch.localName === 'cr') rText += '\n';
         else if (ch.localName === 'tab') rText += ' ';
       }
+      const getVal=tag=>rPr?.getElementsByTagNameNS(W_NS,tag)[0]?.getAttributeNS(W_NS,'val')||'';
+      const vertical=getVal('vertAlign');
+      const format={bold:isBold,italic:isItalic,underline:getVal('u'),highlight:getVal('highlight'),color:getVal('color'),verticalAlign:vertical};
+      if(rText)runs.push({text:rText,format});
+      // The existing exam UI renders plain text: preserve medically significant indexes as Unicode.
+      const normal='0123456789+-=()', subscript='₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎', superscript='⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾';
+      if(vertical==='subscript'||vertical==='superscript'){
+        const map=vertical==='subscript'?subscript:superscript;
+        rText=[...rText].map(c=>normal.includes(c)?map[normal.indexOf(c)]:c).join('');
+      }
       text += rText;
       if (rText) {
         if (isBold && rText.trim()) mdText += '**' + rText.trim() + '**' + (/\s$/.test(rText) ? ' ' : '');
@@ -851,6 +934,7 @@ async function parseDocxTableQuiz(file, onProgress) {
       text: text.normalize('NFC'),
       mdText: (isList && mdText.trim() ? '- ' + mdText.trim() : mdText).normalize('NFC'),
       hasHighlight,
+      runs,
       rids
     };
   }
@@ -869,6 +953,62 @@ async function parseDocxTableQuiz(file, onProgress) {
         detectedDate = dm[3] + '-' + pad(Number(dm[2])) + '-' + pad(Number(dm[1]));
       }
     }
+  }
+
+  // Numbered answer tables: source STT is authoritative; merged rows are context, never questions.
+  // Feed source-ordered paragraph records to the same case/option engine used for plain Word.
+  const headerMap = row => {
+    const headings=directChildren(row,'tc').map(c=>cellParagraphs(c).map(p=>paraInfo(p).text).join(' ').trim().toLowerCase());
+    const find=re=>headings.findIndex(h=>re.test(h));
+    return {number:find(/^(?:stt|số câu|câu|no\.?|#)$/iu),q:find(/câu hỏi|nội dung|question/iu),ref:find(/đáp án|answer|^key$/iu),src:find(/tên file|nguồn|source/iu),expl:find(/giải thích|chú thích|ghi chú|explanation/iu)};
+  };
+  const bodyNodes=body?[...body.childNodes].filter(n=>n.nodeType===1):[];
+  const numberedTables=bodyNodes.filter(n=>n.localName==='tbl'&&directChildren(n,'tr').length).filter(n=>{
+    const m=headerMap(directChildren(n,'tr')[0]);return m.number>=0&&m.q>=0;
+  });
+  if(numberedTables.length){
+    const records=[];
+    let tableIndex=0;
+    for(let k=0;k<bodyNodes.length;k++){
+      const node=bodyNodes[k];
+      if(node.localName==='p'){records.push({...paraInfo(node),location:{paragraph:k}});continue;}
+      if(node.localName!=='tbl')continue;
+      tableIndex++;
+      const rows=directChildren(node,'tr');if(!rows.length)continue;
+      const map=headerMap(rows[0]);
+      if(map.q<0){ // A non-question table remains structured context rather than being silently dropped.
+        for(let ri=0;ri<rows.length;ri++){
+          const infos=directChildren(rows[ri],'tc').flatMap(c=>cellParagraphs(c).map(paraInfo));
+          for(const info of infos)records.push({...info,kind:'context',location:{table:tableIndex,row:ri}});
+        }
+        continue;
+      }
+      for(let ri=1;ri<rows.length;ri++){
+        const cells=directChildren(rows[ri],'tc');
+        const get=i=>i<0?[]:cellParagraphs(cells[i]).map((p,pi)=>({...paraInfo(p),location:{table:tableIndex,row:ri,cell:i,paragraph:pi}}));
+        const numberText=get(map.number).map(p=>p.text).join(' ').trim();
+        const qInfos=get(map.q), loc={table:tableIndex,row:ri};
+        const n=/^\d+$/.test(numberText)?Number(numberText):quizExtractSourceNumber(qInfos[0]?.text);
+        if(n==null){
+          // Headers/merged context cells may span all physical columns.
+          const infos=cells.flatMap((c,ci)=>cellParagraphs(c).map((p,pi)=>({...paraInfo(p),location:{table:tableIndex,row:ri,cell:ci,paragraph:pi}})));
+          if(cells.length>1&&qInfos.some(p=>p.text.trim()||p.rids.length)){
+            for(const info of qInfos)records.push(info);
+            const answer=get(map.ref).map(p=>p.text).join(' ').trim();if(answer)records.push({kind:'answer',text:answer});
+            for(const info of get(map.expl))records.push({...info,kind:'explanation'});
+          }else if(infos.some(p=>p.text.trim()||p.rids.length))for(const info of infos)records.push({...info,kind:'context'});
+          continue;
+        }
+        if(!qInfos.length)qInfos.push({text:'',rids:[]});
+        records.push({...qInfos[0],number:n,location:qInfos[0].location||loc});
+        for(const info of qInfos.slice(1))records.push(info);
+        records.push({kind:'answer',text:get(map.ref).map(p=>p.text).join(' '),rids:[]});
+        const source=get(map.src).map(p=>p.text).join(' ').trim();if(source)records.push({kind:'source',text:source,rids:[]});
+        for(const info of get(map.expl))records.push({...info,kind:'explanation'});
+      }
+    }
+    const questions=await parseDocxParagraphQuiz(records,readDocxImage,file.name.normalize('NFC'),onProgress);
+    return questions.length?{questions,detectedTitle,detectedDate}:null;
   }
 
   // Find every quiz table in document order; do not treat nested layout tables as quiz tables.
@@ -895,7 +1035,7 @@ async function parseDocxTableQuiz(file, onProgress) {
     }
   }
   if (!quizRows.length) {
-    const questions = await parseDocxParagraphQuiz(body ? directChildren(body,'p').map(paraInfo) : [], getCompressedImg, file.name.normalize('NFC'), onProgress);
+    const questions = await parseDocxParagraphQuiz(body ? directChildren(body,'p').map((p,i)=>({...paraInfo(p),location:{paragraph:i}})) : [], readDocxImage, file.name.normalize('NFC'), onProgress);
     return questions.length ? {questions, detectedTitle, detectedDate} : null;
   }
   const questions = [];
@@ -918,7 +1058,7 @@ async function parseDocxTableQuiz(file, onProgress) {
       const info = paraInfo(p);
       for (const rid of info.rids) {
         let durl = null;
-        try { durl = await getCompressedImg(rid); } catch {}
+        try { durl = await readDocxImage(rid); } catch {}
         if (durl) stemImages.push(durl);
         else importIssues.push('Không đọc được hình minh họa trong nội dung câu hỏi; kiểm tra file gốc.');
       }
@@ -932,13 +1072,13 @@ async function parseDocxTableQuiz(file, onProgress) {
         !cells.some(c => cellParagraphs(c).some(p => paraInfo(p).text.trim() || paraInfo(p).rids.length))) continue;
 
     const stemParts = [];
-    const options = { A: '', B: '', C: '', D: '' };
+    const options = {};
     const extraAfterOpts = [];
     const highlightedOpts = [];
     let currentOpt = '';
 
     for (const ln of qLines) {
-      const m = ln.text.match(/^([A-D])\s*[\.\)]\s*(.*)$/);
+      const m = ln.text.match(/^\(?([A-F])\s*[.):\-]\s*(.*)$/i);
       if (m) {
         currentOpt = m[1].toUpperCase();
         if (options[currentOpt]) {
@@ -970,13 +1110,9 @@ async function parseDocxTableQuiz(file, onProgress) {
     const refRaw = refCell
       ? cellParagraphs(refCell).map(p => paraInfo(p).text.trim()).filter(Boolean).join(' ').trim()
       : '';
-    let refAnswer = refRaw;
-    let refNote = '';
-    if (!refAnswer && highlightedOpts.length) {
-      const uniqHi = [...new Set(highlightedOpts)];
-      refAnswer = uniqHi.join('/');
-      refNote = ' (tô màu trong đề)';
-    }
+    const answer = quizSourceAnswer(refRaw);
+    if(!refRaw && highlightedOpts.length){answer.sourceAnswerRaw=[...new Set(highlightedOpts)].join('/')+' (tô màu trong đề)';answer.sourceAnswerStatus='UNVERIFIED';}
+    if(answer.sourceAnswerStatus==='CONFLICT')importIssues.push('Đáp án nguồn không xác định rõ; giữ nguyên để đối chiếu.');
 
     // 3. Source (Col 3: Tên file)
     const source = srcCell
@@ -995,7 +1131,7 @@ async function parseDocxTableQuiz(file, onProgress) {
         }
         for (const rid of info.rids) {
           let durl = null;
-          try { durl = await getCompressedImg(rid); } catch {}
+          try { durl = await readDocxImage(rid); } catch {}
           if (durl) explParts.push('<p><img src="' + durl + '"></p>');
           else importIssues.push('Không đọc được hình minh họa trong giải thích; kiểm tra file gốc.');
         }
@@ -1007,11 +1143,12 @@ async function parseDocxTableQuiz(file, onProgress) {
       id: 'q-' + num + '-' + Math.random().toString(36).slice(2, 6),
       num,
       sourceNum,
+      expectedOptionCount:Math.max(4,...Object.keys(options).map(k=>k.charCodeAt(0)-64)),
       importIssues: [...new Set(importIssues)],
       stem,
       stemImages,
       options,
-      refAnswer: refAnswer ? (refAnswer + refNote) : '',
+      ...answer,
       source: source || file.name.normalize('NFC'),
       selected: '',
       confidence: '',
@@ -1694,6 +1831,7 @@ function reviewQuizImport(questions, fileName) {
       '<label>Đến vị trí câu<input type="number" min="1" max="' + draft.length + '" value="' + draft.length + '" data-qi="to"></label></div>' +
       '<button type="button" data-qi="range">Áp dụng phạm vi (tạo đề riêng)</button>' +
       '<p class="muted" data-qi="summary" aria-live="polite"></p>' +
+      '<label>Lọc câu xem trước<select data-qi="filter"><option value="all">Tất cả</option><option value="flag">Cần kiểm tra</option><option value="image">Có hình ảnh</option><option value="context">Có tình huống chung</option><option value="unverified">Đáp án chưa xác nhận</option></select></label>' +
       '<label>Câu hỏi<select data-qi="question"></select></label>' +
       '<div class="row"><button type="button" data-qi="prev">Câu trước</button><button type="button" data-qi="next">Câu sau</button><button type="button" data-qi="flag">Đến câu có cảnh báo</button></div>' +
       '<div data-qi="editor"></div><p role="alert" data-qi="error"></p>' +
@@ -1701,15 +1839,18 @@ function reviewQuizImport(questions, fileName) {
       '<div class="row"><button type="button" data-qi="cancel">Hủy</button><button type="button" class="primary" data-qi="publish" disabled>Xuất bản bộ đề</button></div>';
     const el = n => d.querySelector('[data-qi="' + n + '"]');
     document.body.append(d);
-    let from=1, to=draft.length, idx=0, busy=false, finished=false;
+    let from=1, to=draft.length, idx=0, busy=false, finished=false, visible=[];
     const err = msg => { el('error').textContent = msg; };
-    const invalidateAck = () => { el('ack').checked=false; el('publish').disabled=true; };
-    const label = i => 'Câu ' + (draft[i].sourceNum ?? i + 1) + (quizImportIssues(draft[i]).length ? ' ⚠' : '');
+    const warningCount=()=>draft.slice(from-1,to).filter(q=>quizImportIssues(q).length).length;
+    const refreshPublish=()=>{const count=warningCount();el('ack').parentElement.style.display=count?'flex':'none';el('publish').disabled=busy||Boolean(count&&!el('ack').checked)||Number(el('from').value)!==from||Number(el('to').value)!==to;};
+    const invalidateAck = () => { el('ack').checked=false; refreshPublish(); };
+    const label = i => (draft[i].sourceSection?draft[i].sourceSection.split(/[.:]/)[0]+' – ':'') + 'Câu ' + (draft[i].sourceNum ?? i + 1) + (quizImportIssues(draft[i]).length ? ' ⚠' : '');
     const summary = () => {
-      const count = draft.slice(from - 1, to).filter(q => quizImportIssues(q).length).length;
-      el('summary').textContent = (to-from+1) + ' câu được chọn · ' + count + ' câu có cảnh báo. Câu có ⚠ vẫn có thể xuất bản.';
+      const count = warningCount();
+      const picked=draft.slice(from-1,to), sections=new Set(picked.map(q=>q.sourceSection).filter(Boolean)), images=new Set(picked.flatMap(q=>q.stemImages||[])), confirmed=picked.filter(q=>q.refAnswer).length, unverified=picked.filter(q=>!q.refAnswer&&q.sourceAnswerStatus==='UNVERIFIED').length;
+      el('summary').textContent = (to-from+1) + ' câu được chọn · '+(sections.size?sections.size+' đề thành phần · ':'')+images.size+' hình riêng biệt · '+confirmed+' đáp án xác nhận · '+unverified+' chưa xác nhận · '+(picked.length-confirmed-unverified)+' còn lại chưa có đáp án xác nhận · ' + count + ' câu có cảnh báo. Câu có ⚠ vẫn có thể xuất bản.';
       for (const opt of el('question').options) opt.textContent = label(Number(opt.value));
-      el('prev').disabled=busy||idx<=from-1; el('next').disabled=busy||idx>=to-1; el('flag').disabled=busy||!count;
+      el('prev').disabled=busy||visible.indexOf(idx)<=0; el('next').disabled=busy||visible.indexOf(idx)>=visible.length-1; el('flag').disabled=busy||!count; refreshPublish();
       const issueBox = el('editor').querySelector('[data-qi="issues"]');
       if (issueBox) {const issues=quizImportIssues(draft[idx]);issueBox.hidden=!issues.length;issueBox.textContent=issues.join(' · ');}
     };
@@ -1720,6 +1861,8 @@ function reviewQuizImport(questions, fileName) {
         '<label>Nội dung câu hỏi<textarea data-qfield="stem" rows="5">' + esc(q.stem || '') + '</textarea></label>' +
         quizOptionKeys(q).map(l => '<label>Phương án ' + l + '<textarea data-qopt="' + l + '" rows="2" style="min-height:48px">' + esc(q.options?.[l] || '') + '</textarea></label>').join('') +
         '<label>Đáp án tham khảo<input data-qfield="refAnswer" value="' + esc(q.refAnswer || '') + '"></label>' +
+        (q.sourceAnswerRaw && q.sourceAnswerStatus!=='CONFIRMED'?'<p class="muted">Đáp án nguồn: '+esc(q.sourceAnswerRaw)+' (chưa xác nhận, không dùng để chấm điểm)</p>':'') +
+        (q.sourceSelectionMode==='multiple'?'<p class="muted">Đề gốc có thể yêu cầu chọn nhiều đáp án; giao diện làm bài hiện vẫn chọn một đáp án.</p>':'') +
         '<label>Nguồn<input data-qfield="source" value="' + esc(q.source || '') + '"></label>' +
         '<details><summary>Giải thích tham khảo</summary>' + renderExplHtmlForView(q.explanationHtml || '') + '</details>' +
         '<div data-qi="images"></div><label>Thêm hình minh họa<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple data-qi="add"></label>';
@@ -1730,7 +1873,7 @@ function reviewQuizImport(questions, fileName) {
       if(el('verified')) el('verified').onclick=()=>{ if(!confirm('Bạn đã đối chiếu đề gốc và xử lý các cảnh báo trích xuất của câu này?'))return; q.importIssues=[]; q.importReviewedAt=new Date().toISOString(); invalidateAck(); renderEditor(); };
       el('editor').oninput = e => {
         const name=e.target.dataset.qfield, opt=e.target.dataset.qopt;
-        if (name) q[name]=e.target.value;
+        if (name) {q[name]=e.target.value;if(name==='refAnswer'&&q.sourceAnswerStatus)q.reviewedRefAnswer=e.target.value;}
         else if(opt) { q.options ||= {}; q.options[opt]=e.target.value; }
         else return;
         invalidateAck(); summary();
@@ -1746,7 +1889,7 @@ function reviewQuizImport(questions, fileName) {
           for (const f of files) {
             if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) throw Error('Định dạng hình không được hỗ trợ.');
             const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f);});
-            (q.stemImages ||= []).push(await compressDataUrl(url, 1440, 0.85));
+            (q.stemImages ||= []).push(url);
           }
         } catch(e) { err(e.message || 'Không đọc được hình.'); }
         finally { busy=false; el('question').disabled=false; el('range').disabled=false; renderImages(); summary(); }
@@ -1754,9 +1897,17 @@ function reviewQuizImport(questions, fileName) {
       summary();
     };
     const renderRange = () => {
-      el('question').innerHTML = Array.from({length:to-from+1},(_,i)=>'<option value="'+(from-1+i)+'">'+esc(label(from-1+i))+'</option>').join('');
-      idx=from-1; el('question').value=String(idx); renderEditor(); invalidateAck();
+      const filter=el('filter').value;
+      const indexes=Array.from({length:to-from+1},(_,i)=>from-1+i);
+      visible=indexes.filter(i=>{
+        const q=draft[i];
+        return filter==='all'||(filter==='flag'&&quizImportIssues(q).length)||(filter==='image'&&q.stemImages?.length)||(filter==='context'&&q.sourceContext)||(filter==='unverified'&&q.sourceAnswerStatus==='UNVERIFIED'&&!q.refAnswer);
+      });
+      if(!visible.length){visible=indexes;el('filter').value='all';err('Không có câu khớp bộ lọc trong phạm vi đã chọn.');}
+      el('question').innerHTML=visible.map(i=>'<option value="'+i+'">'+esc(label(i))+'</option>').join('');
+      idx=visible[0];el('question').value=String(idx);renderEditor();invalidateAck();
     };
+    el('filter').onchange=()=>{err('');renderRange();};
     const applyRange = () => {
       try {
         const a=Number(el('from').value), b=Number(el('to').value);
@@ -1765,18 +1916,18 @@ function reviewQuizImport(questions, fileName) {
     };
     el('range').onclick = applyRange;
     for(const name of ['from','to']) el(name).oninput = invalidateAck;
-    const jump = i => { if(busy || i < from-1 || i >= to) return; idx=i; el('question').value=String(i); renderEditor(); };
+    const jump = i => { if(busy || !Number.isInteger(i) || i < from-1 || i >= to) return; idx=i; el('question').value=String(i); renderEditor(); };
     el('question').onchange = () => jump(Number(el('question').value));
-    el('prev').onclick = () => jump(idx-1);
-    el('next').onclick = () => jump(idx+1);
-    el('flag').onclick = () => { for(let n=1;n<=to-from+1;n++){const i=from-1+(idx-from+1+n)%(to-from+1);if(quizImportIssues(draft[i]).length){jump(i);break;}} };
-    el('ack').onchange = () => { el('publish').disabled=!el('ack').checked || busy; };
+    el('prev').onclick = () => jump(visible[visible.indexOf(idx)-1]);
+    el('next').onclick = () => jump(visible[visible.indexOf(idx)+1]);
+    el('flag').onclick = () => { for(let n=1;n<=to-from+1;n++){const i=from-1+(idx-from+1+n)%(to-from+1);if(quizImportIssues(draft[i]).length){if(!visible.includes(i)){el('filter').value='all';renderRange();}jump(i);break;}} };
+    el('ack').onchange = refreshPublish;
     const finish = result => { if(finished) return; finished=true; d.close(); d.remove(); resolve(result); };
     el('cancel').onclick = () => finish(null);
     d.oncancel=e=>{e.preventDefault();finish(null);};
     d.onclose=()=>finish(null);
     el('publish').onclick = () => {
-      if(busy || !el('ack').checked) return;
+      if(busy || (warningCount()&&!el('ack').checked)) return;
       if((currentUser?.id || '') !== owner) {err('Tài khoản đã thay đổi. Hãy nhập lại đề.');return;}
       if(Number(el('from').value)!==from || Number(el('to').value)!==to) {err('Hãy áp dụng phạm vi mới và kiểm tra lại đề.');invalidateAck();return;}
       const result=selectQuizImportRange(draft,from,to);
@@ -1801,7 +1952,7 @@ async function autoConvertDocxToQuiz(file, opts = {}) {
         autoTitle = tableRes.detectedTitle || '';
         autoDate = tableRes.detectedDate || '';
       }
-    } catch {}
+    } catch(e) {if(/\.docx$/i.test(fileName))throw Error('Không đọc được cấu trúc Word: '+(e.message||'tệp không hợp lệ'));}
   }
 
   // Priority 2: MarkItDown DOCX -> rich Markdown -> structured quiz parser
@@ -1809,9 +1960,7 @@ async function autoConvertDocxToQuiz(file, opts = {}) {
   if (!questions.length) {
     mdText = await convertFileToMarkdown(file);
     questions = parseQuestionsLocally(mdText, fileName);
-    if (!questions.length && typeof getGeminiKey === 'function' && getGeminiKey()) {
-      questions = await parseQuestionsWithAI(mdText, fileName, sub(opts.sid || S.subjects[0]?.id)?.name || '', () => {});
-    }
+
   }
 
   if (!questions.length) return null;
@@ -1842,7 +1991,7 @@ async function autoConvertDocxToQuiz(file, opts = {}) {
     completedAt: '',
     completedBy: '',
     updatedAt: new Date().toISOString(),
-    shared: Boolean(currentUser && getSbClient())
+    shared: false
   };
   await saveQuizSet(newQuiz, true);
   return newQuiz;
@@ -1878,7 +2027,8 @@ function openCreateQuizModal(preset = {}) {
       let autoTitle = '';
       let autoDate = '';
       const rawMd = (v.rawText || '').trim();
-      const editedMd = rawMd === f.querySelector('#quizMdPreviewBox')?.dataset.originalPreview ? '' : rawMd;
+      const isDocx=!!file&&/\.docx$/i.test(fileName);
+      const editedMd = isDocx||rawMd === f.querySelector('#quizMdPreviewBox')?.dataset.originalPreview ? '' : rawMd;
 
       // Priority 1: If user uploaded .md or edited the Markdown box directly
       if (file && /\.(md|txt)$/i.test(fileName) && !editedMd) {
@@ -1898,7 +2048,7 @@ function openCreateQuizModal(preset = {}) {
             autoDate = tableRes.detectedDate || '';
           }
         } catch (err) {
-          console.warn('DOCX table parser fallback:', err);
+          throw Error('Không đọc được cấu trúc Word: '+(err.message||'tệp không hợp lệ'));
         }
       }
 
@@ -1912,10 +2062,7 @@ function openCreateQuizModal(preset = {}) {
         if (!rawText) throw new Error('Hãy tải lên file Word/PDF/Markdown hoặc dán nội dung câu hỏi.');
         setSt('Đang tách câu hỏi & chuẩn hóa chú thích từ Markdown…');
         questions = parseQuestionsLocally(rawText, fileName);
-        if (!questions.length && getGeminiKey()) {
-          setSt('✨ Gemini AI đang tách câu hỏi, nguồn và giải thích…');
-          questions = await parseQuestionsWithAI(rawText, fileName, sub(v.sid).name, setSt);
-        }
+
       }
 
       if (!questions.length) {
@@ -1951,7 +2098,7 @@ function openCreateQuizModal(preset = {}) {
         completedAt: '',
         completedBy: '',
         updatedAt: new Date().toISOString(),
-        shared: Boolean(currentUser && getSbClient())
+        shared: false
       };
 
       setSt('Đang lưu & đồng bộ ' + questions.length + ' câu hỏi lên nhóm…');
@@ -1963,7 +2110,7 @@ function openCreateQuizModal(preset = {}) {
       dlg.close();
       if (newQuiz.personalFirst) await pqOpen(newQuiz); else go('review');
       const imgTotal = questions.reduce((s, q) => s + (q.stemImages?.length || 0), 0);
-      toast('Đã tạo bộ đề ' + questions.length + ' câu' + (imgTotal ? (' · ' + imgTotal + ' hình minh họa') : '') + ' & đồng bộ nhóm!');
+      toast('Đã tạo bộ đề ' + questions.length + ' câu' + (imgTotal ? (' · ' + imgTotal + ' hình minh họa') : '') + (newQuiz.shared?' & đồng bộ nhóm!':' · Đã lưu trên máy; đồng bộ nhóm chưa xác nhận.'));
     },
     'Kiểm tra đề trước khi xuất bản'
   );
@@ -2004,7 +2151,7 @@ function openCreateQuizModal(preset = {}) {
         const md = await convertFileToMarkdown(f);
         mdPreviewBox.value = md;
         mdPreviewBox.dataset.originalPreview = md.trim();
-        if (statusEl) statusEl.textContent = 'Đã chuyển xong sang Markdown (' + md.length + ' ký tự). Bạn có thể kiểm tra/sửa trước khi bấm Tạo.';
+        if (statusEl) statusEl.textContent = 'Đã chuyển xong sang Markdown (' + md.length + ' ký tự). Word vẫn được nhập từ cấu trúc gốc để giữ ảnh; sửa câu trong màn hình xem trước.';
       } catch (err) {
         toast(err?.message || 'Không chuyển được sang Markdown');
       }
