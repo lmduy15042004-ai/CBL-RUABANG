@@ -161,5 +161,40 @@ async function check(name, fn) {
     assert.equal(row.payload.histories['stable-q'][1].question.options.B,'Hai đã sửa');
   });
 
+  await check('native DOCX paragraphs preserve shared images, section numbering and variable choices', async () => {
+    const p=(text,rids=[])=>({text,rids});
+    const choices=[p('A. Một'),p('B. Hai'),p('C. Ba'),p('D. Bốn')];
+    const qs=await call('parseDocxParagraphQuiz',[
+      p('Đề 1: Test'),p('Vấn đề 1: Đọc CTG', ['r1']),
+      p('Câu 1: CTG này có gì?'),...choices,p('Câu 2: Chọn kết quả'),...choices,
+      p('Tình huống cho câu 3 đến 4: Xem biểu đồ'),p('', ['r2']),p('Câu 3: Nhận xét'),...choices,
+      p('Câu 4: Chọn đáp án'),...choices,p('E. Năm'),p('F. Sáu'),
+      p('Câu 5: Chọn kết quả'),p('A. Có'),p('B. Không'),
+      p('Đề 2: Test'),p('Câu 1: CTG này có gì?'),...choices
+    ],async rid=>'data:image/png;base64,'+rid,'source.docx');
+    assert.equal(qs.length,6);
+    assert.deepEqual(clone(qs.map(q=>q.sourceNum)),[1,2,3,4,5,1]);
+    assert.deepEqual(clone(qs.map(q=>q.stemImages)),[
+      ['data:image/png;base64,r1'],['data:image/png;base64,r1'],
+      ['data:image/png;base64,r2'],['data:image/png;base64,r2'],[],[]
+    ]);
+    assert.equal(qs[3].options.F,'Sáu');
+    assert.equal(qs[4].expectedOptionCount,2);
+    assert.deepEqual(clone(qs.map(q=>call('quizImportIssues',q).length>0)),[false,false,false,false,false,true]);
+  });
+
+  await check('restore source refuses mismatches and preserves IDs and existing answers', () => {
+    const original={id:'deck',questions:[{id:'stable',num:1,sourceNum:1,stem:'Câu hỏi',options:{A:'A',B:'B',C:'C',D:'D'},stemImages:[],refAnswer:'B',importIssues:['Word được đọc ở chế độ văn bản dự phòng; hình ảnh có thể không được giữ lại.']}]};
+    const parsed=[{sourceNum:1,sourceStem:'Câu hỏi',stem:'Tình huống\n\nCâu hỏi',options:original.questions[0].options,stemImages:['data:image/png;base64,AA'],expectedOptionCount:4,importIssues:[]}];
+    const result=call('buildQuizSourceRepairPlan',original,parsed);
+    assert.equal(result.quiz.questions[0].id,'stable');
+    assert.equal(result.quiz.questions[0].refAnswer,'B');
+    assert.equal(result.imageCount,1);
+    assert.equal(result.flagged,0);
+    assert.equal(original.questions[0].stemImages.length,0);
+    assert.throws(()=>call('buildQuizSourceRepairPlan',original,[{...parsed[0],sourceStem:'Khác'}]),/Không khớp/);
+    assert.throws(()=>call('buildQuizSourceRepairPlan',original,[]),/Số câu không khớp/);
+  });
+
   if (failures) process.exitCode=1; else console.log('ALL QUIZ IMPORT UNIT CHECKS PASSED');
 })().catch(e=>{console.error(e);process.exitCode=1});
