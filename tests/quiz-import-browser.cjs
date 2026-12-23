@@ -1,5 +1,5 @@
 // Integration fixtures: real browser XML/ZIP/canvas + import review UI; no live Supabase.
-const {chromium} = require('playwright');
+const {chromium,webkit,devices} = require('playwright');
 const JSZip = require('jszip');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -38,9 +38,50 @@ async function fixture(plain=false) {
   zip.file('word/media/chart.png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAF0lEQVR4nGP8//8/AwMDAwMDEwMMIFgAVCQDAyJaISoAAAAASUVORK5CYII=','base64'));
   return zip.generateAsync({type:'nodebuffer'});
 }
+async function testPicker(browser, mobile) {
+  const ctx = await browser.newContext(mobile ? {...devices['iPhone 13']} : {});
+  try {
+    const page=await ctx.newPage();
+    await page.setContent('<dialog id="dialog"></dialog>');
+    await page.addStyleTag({path:path.join(root,'style.css')});
+    await page.evaluate(()=>{
+      window.dlg=document.querySelector('dialog');
+      window.S={subjects:[{id:'s',name:'Sản'},{id:'n',name:'Ngoại'}],topics:[{id:'t1',sid:'s',name:'Chủ đề một'},{id:'t2',sid:'s',name:'Chủ đề hai'},{id:'t3',sid:'n',name:'Chủ đề ba'}],notes:Array.from({length:30},(_,i)=>({id:'note'+i,sid:'s',tid:i<10?'t1':'t2',order:i+1,name:'Bài '+i})).concat({id:'other',sid:'n',tid:'t3',name:'Bài ngoại'})};
+      window.esc=x=>String(x??'');window.normalize=x=>String(x).toLowerCase();
+      window.topic=id=>S.topics.find(t=>t.id===id)?.name||'';window.note=id=>S.notes.find(n=>n.id===id);window.sub=id=>S.subjects.find(s=>s.id===id)||{};
+      window.needSub=()=>true;window.today=()=> '2026-12-23';window.pairs=xs=>xs.map(x=>[x.id,x.name]);
+      window.field=(l,n,v,t)=>'<label>'+l+'<input name="'+n+'" type="'+t+'" value="'+v+'"></label>';
+      window.select=(l,n,opts,v)=>'<label>'+l+'<select name="'+n+'">'+opts.map(([id,title])=>'<option value="'+id+'" '+(id===v?'selected':'')+'>'+title+'</option>').join('')+'</select></label>';
+      window.form=(title,body)=>{dlg.innerHTML='<form>'+body+'</form>';dlg.showModal();};
+    });
+    await page.addScriptTag({path:path.join(root,'quiz-module.js')});
+    await page.evaluate(()=>openCreateQuizModal());
+    const host=page.locator('#quizCreateLinksHost');
+    assert.equal(await host.locator('label label').count(),0);
+    assert.equal(await host.evaluate(e=>Boolean(e.closest('label'))),false);
+    const touch=async loc=>mobile?loc.tap():loc.click();
+    await touch(host.locator('[data-qz-pick-topic="t1"]'));
+    assert.equal(await host.locator('[data-qz-pick="note0"]').isChecked(),true);
+    await touch(host.locator('[data-qz-unpick-topic="t1"]'));
+    await touch(host.locator('.qz-pick-item').nth(2).locator('span'));
+    assert.equal(await host.locator('[data-qz-pick="note2"]').isChecked(),true);
+    await touch(host.locator('[data-qz-pick="note2"]'));
+    assert.equal(await host.locator('[data-qz-pick="note2"]').isChecked(),false);
+    await host.locator('.qz-pick-list').evaluate(e=>e.scrollTop=400);
+    await touch(host.locator('.qz-pick-item').nth(10).locator('span'));
+    assert.ok(await host.locator('.qz-pick-list').evaluate(e=>e.scrollTop)>0);
+    await page.locator('select[name="sid"]').selectOption('n');
+    assert.equal(await host.locator('[data-qz-pick="other"]').count(),1);
+    await touch(host.locator('[data-qz-pick="other"]'));
+    assert.equal(await host.locator('[data-qz-pick="other"]').isChecked(),true);
+    console.log('PASS '+(mobile?'iPhone WebKit touch':'desktop Chromium')+' quiz subject, topic, lesson and scroll selection');
+  } finally {await ctx.close();}
+}
 (async () => {
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
   try {
+    await testPicker(browser,false);
+    if(process.env.CBL_TEST_WEBKIT==='1'){const wk=await webkit.launch();try{await testPicker(wk,true);}finally{await wk.close();}}
     const page=await browser.newPage();
     await page.route('http://quiz-fixture.test/**', route=>route.fulfill({contentType:'text/html',body:'<input type="file" id="fixture-file">'}));
     await page.goto('http://quiz-fixture.test/');

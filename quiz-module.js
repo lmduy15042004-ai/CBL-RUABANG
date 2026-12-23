@@ -30,6 +30,29 @@ let _quizzesCache = null;
 let _quizzesCacheKey = '';
 const pendingQuizTimers = new Map();
 const pendingQuizTargets = new Map();
+const quizUploadJobs = new Map();
+const quizPendingLocal = q => !!(q?.syncPendingUser && q.syncPendingUser === currentUser?.id);
+async function quizCloudRequest(query, timeoutMs = 25000) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      typeof query.abortSignal === 'function' ? query.abortSignal(controller.signal) : query,
+      new Promise((_, reject) => { timer = setTimeout(() => {
+        controller.abort(); reject(Object.assign(new Error('Timeout'), {name:'AbortError'}));
+      }, timeoutMs); })
+    ]);
+  } finally { clearTimeout(timer); }
+}
+function quizCloudError(error) {
+  const code = String(error?.code || error?.status || '');
+  if (code === '23503') return 'Bộ đề chưa có trên máy chủ (23503).';
+  if (code === '23505') return 'Tài khoản hoặc biểu tượng đã có bài làm (23505).';
+  if (['42P01','PGRST205','PGRST202'].includes(code)) return 'Thiếu bảng hoặc hàm đồng bộ Supabase (' + code + ').';
+  if (['42501','401','403','PGRST301'].includes(code)) return 'Phiên đăng nhập hoặc quyền đồng bộ không hợp lệ (' + code + ').';
+  if (code === '413') return 'Yêu cầu vượt giới hạn dung lượng máy chủ (413).';
+  return (error?.name === 'AbortError' ? 'Máy chủ chưa phản hồi đúng hạn.' : 'Máy chủ chưa xác nhận đồng bộ.') + (code ? ' (' + code + ')' : '');
+}
 
 function invalidateQuizCache() {
   _quizzesCache = null;
@@ -41,7 +64,7 @@ function allQuizzes() {
   if (_quizzesCache && _quizzesCacheKey === sig && !pendingQuizTargets.size) return _quizzesCache;
   const map = new Map();
   for (const q of (S.quizzes || [])) if (q?.id) map.set(q.id, q);
-  for (const q of sharedQuizzes) if (q?.id) map.set(q.id, { ...q, shared: true });
+  for (const q of sharedQuizzes) if (q?.id && !quizPendingLocal(map.get(q.id))) map.set(q.id, { ...q, shared: true });
   for (const [id, pq] of pendingQuizTargets.entries()) if (pq) map.set(id, pq);
   const res = [...map.values()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   _quizzesCache = res;
@@ -52,6 +75,8 @@ function allQuizzes() {
 function quizById(id) {
   if (!id) return null;
   if (pendingQuizTargets.has(id)) return pendingQuizTargets.get(id);
+  const local = (S.quizzes || []).find(q => q?.id === id);
+  if (quizPendingLocal(local)) return local;
   const sh = sharedQuizzes.find(q => q?.id === id);
   if (sh) return { ...sh, shared: true };
   return (S.quizzes || []).find(q => q?.id === id) || null;
@@ -248,7 +273,7 @@ if (typeof window !== 'undefined' && !window._cblQuizUnloadBound) {
   window.addEventListener('beforeunload', flushAllPendingQuizSaves);
 }
 
-async function saveQuizSet(qz, silentToast = false) {
+async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
   if (!Array.isArray(S.quizzes)) S.quizzes = [];
   if (pendingQuizTimers.has(qz.id)) {
     clearTimeout(pendingQuizTimers.get(qz.id));
@@ -258,7 +283,9 @@ async function saveQuizSet(qz, silentToast = false) {
     repairQuizExplanations(qz);
     qz._explRepaired = true;
   }
-  const saveStamp = new Date().toISOString();
+  const owner = currentUser?.id;
+  const saveStamp = new Date(Math.max(Date.now(), (Date.parse(qz.updatedAt)||0)+1)).toISOString();
+  if (owner && !quizPendingLocal(qz)) { qz.syncBaseAt = qz.shared ? qz.updatedAt : ''; qz.syncPendingUser = owner; }
   qz.updatedAt = saveStamp;
   pendingQuizTargets.set(qz.id, qz);
   const localIdx = S.quizzes.findIndex(x => x.id === qz.id);
@@ -266,9 +293,11 @@ async function saveQuizSet(qz, silentToast = false) {
   else S.quizzes.unshift(structuredClone(qz));
   invalidateQuizCache();
   await persist();
+  if (currentUser?.id !== owner) return false;
+  if (onLocalSaved) onLocalSaved();
 
   const client = getSbClient();
-  if (client && currentUser) {
+  if (client && owner && currentUser?.id === owner) {
     try {
       const linkedIds = quizNoteIds(qz);
       const linkedTopicIds = quizTopicIds(qz);
@@ -283,7 +312,7 @@ async function saveQuizSet(qz, silentToast = false) {
         source_file_name: qz.sourceFileName || '',
         created_by: qz.createdBy || getMemberName(),
         payload: {
-          questions: qz.questions || [],
+          questions: structuredClone(qz.questions || []),
           nids: linkedIds,
           tids: linkedTopicIds,
           tags: qz.tags || '',
@@ -294,27 +323,65 @@ async function saveQuizSet(qz, silentToast = false) {
         },
         updated_at: qz.updatedAt
       };
-      const { error } = await client.from('shared_quizzes').upsert(row, { onConflict: 'id' });
+      const key = owner + ':' + qz.id;
+      const prev = quizUploadJobs.get(key) || Promise.resolve();
+      const job = prev.catch(()=>{}).then(() => {
+        if (currentUser?.id !== owner) throw Error('Account changed');
+        return quizCloudRequest(client.from('shared_quizzes').upsert(row, { onConflict: 'id' }));
+      });
+      quizUploadJobs.set(key, job);
+      let error;
+      try { ({error} = await job); } finally { if (quizUploadJobs.get(key) === job) quizUploadJobs.delete(key); }
+      if (currentUser?.id !== owner) return false;
       if (error) {
+        qz.syncError = quizCloudError(error);
         if ((error.code === '42P01' || error.code === 'PGRST205') && !quizTableMissingNotified) {
           quizTableMissingNotified = true;
           toast('Đã lưu trên máy. Hãy chạy supabase-setup.sql mới trên Supabase để đồng bộ cho cả nhóm!');
         }
       } else {
+        if (qz.updatedAt !== saveStamp || pendingQuizTargets.get(qz.id)?.updatedAt !== saveStamp) return false;
         qz.shared = true;
+        delete qz.syncError; delete qz.syncPendingUser; delete qz.syncBaseAt;
+        const li = S.quizzes.findIndex(x => x.id === qz.id && x.updatedAt === saveStamp);
+        if (li >= 0) { S.quizzes[li].shared = true; delete S.quizzes[li].syncError; delete S.quizzes[li].syncPendingUser; delete S.quizzes[li].syncBaseAt; await persist(); }
+        if (currentUser?.id !== owner || qz.updatedAt !== saveStamp || pendingQuizTargets.get(qz.id)?.updatedAt !== saveStamp) return false;
         const sIdx = sharedQuizzes.findIndex(x => x.id === qz.id);
         if (sIdx >= 0) sharedQuizzes[sIdx] = structuredClone(qz);
         else sharedQuizzes.unshift(structuredClone(qz));
         if (pendingQuizTargets.get(qz.id)?.updatedAt === saveStamp) pendingQuizTargets.delete(qz.id);
         invalidateQuizCache();
         if (!silentToast) toast('Đã lưu & đồng bộ lên nhóm!');
-        return;
+        return true;
       }
-    } catch {}
+    } catch (error) { qz.syncError = quizCloudError(error); }
   }
+  if (currentUser?.id !== owner) return false;
+  const failed = S.quizzes.find(x => x.id === qz.id && x.updatedAt === saveStamp);
+  if (failed) failed.syncError = qz.syncError || 'Chưa có kết nối đồng bộ.';
   if (pendingQuizTargets.get(qz.id)?.updatedAt === saveStamp) pendingQuizTargets.delete(qz.id);
   invalidateQuizCache();
-  if (!silentToast) toast('Đã lưu bộ đề ôn tập');
+  if (!silentToast) toast('Đã lưu trên máy. ' + (qz.syncError || 'Chưa đồng bộ nhóm.'));
+  return false;
+}
+
+async function retryQuizUpload(qz) {
+  const owner = currentUser?.id;
+  const client = getSbClient();
+  if (quizUploadJobs.has(owner + ':' + qz.id)) { toast('Đang đồng bộ bộ đề; vui lòng đợi phản hồi.'); return false; }
+  if (!owner || !client || (!quizPendingLocal(qz) && (qz.shared || qz.userId !== owner))) return false;
+  try {
+    const {data,error} = await quizCloudRequest(client.from('shared_quizzes').select('id,updated_at').eq('id',qz.id));
+    if (error) throw error;
+    if (currentUser?.id !== owner) return false;
+    // Do not overwrite a newer remote quiz after an ambiguous timeout.
+    if (data?.[0] && Date.parse(data[0].updated_at) !== Date.parse(qz.updatedAt) && Date.parse(data[0].updated_at) > Date.parse(qz.syncBaseAt || qz.updatedAt)) {
+      toast('Máy chủ có bản mới hơn. Chưa ghi đè bản trên máy; hãy kiểm tra trước khi đồng bộ.');
+      return false;
+    }
+    if (qz.shared && !data?.length) { toast('Bộ đề đã bị xóa trên máy chủ. Chưa tải lại để tránh khôi phục nhầm.'); return false; }
+    return await saveQuizSet(qz, false);
+  } catch(error) { toast(quizCloudError(error)); return false; }
 }
 
 async function deleteQuizSet(id) {
@@ -324,7 +391,10 @@ async function deleteQuizSet(id) {
     toast('Chỉ người tạo bộ đề này mới có quyền xóa.');
     return;
   }
+  if (quizUploadJobs.has((currentUser?.id || '') + ':' + id)) { toast('Đang đồng bộ bộ đề. Hãy đợi rồi xóa.'); return; }
   if (!confirm('Xóa bộ đề ôn tập “' + qz.title + '”?')) return;
+  if (pendingQuizTimers.has(id)) clearTimeout(pendingQuizTimers.get(id));
+  pendingQuizTimers.delete(id); pendingQuizTargets.delete(id);
   S.quizzes = (S.quizzes || []).filter(x => x.id !== id);
   sharedQuizzes = sharedQuizzes.filter(x => x.id !== id);
   await persist();
@@ -1659,6 +1729,7 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
   };
 
   function renderPicker() {
+    const listScroll = hostEl.querySelector('.qz-pick-list')?.scrollTop || 0;
     const chapters = getChapters();
     const pool = getPool();
     const nq = normalize(searchQ);
@@ -1695,7 +1766,7 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
         '<div class="qz-sel-chips">' + ((selTopicChips + selChips) || '<small class="muted">Chưa gắn chương hoặc bài cụ thể (Đề tổng hợp) — chọn nhanh bên dưới</small>') + '</div>' +
         chapPickerHtml +
         '<input type="search" class="qz-pick-search" value="' + esc(searchQ) + '" placeholder="🔍 Tìm tên bài học hoặc chương để gắn nhãn…">' +
-        '<small class="muted" style="display:block;margin:2px 0 4px">Mẹo: Giữ <b>Shift + bấm</b> để chọn liên tục nhiều bài cùng lúc.</small>' +
+        '<small class="muted" style="display:block;margin:2px 0 4px">Chạm từng bài để chọn hoặc bỏ chọn. Trên máy tính: Shift + bấm để chọn một dãy.</small>' +
         '<div class="qz-pick-list">' +
           (shown.map((n, idx) => {
             const on = selected.has(n.id) || (n.tid && selectedTopics.has(n.tid));
@@ -1708,6 +1779,7 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
         '</div>' +
       '</div>';
 
+    hostEl.querySelector('.qz-pick-list').scrollTop = listScroll;
     const inp = hostEl.querySelector('.qz-pick-search');
     if (inp) {
       inp.oninput = () => {
@@ -1734,11 +1806,13 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
       };
     });
     hostEl.querySelectorAll('[data-qz-pick]').forEach(cb => {
-      cb.onclick = ev => {
+      let shift = false;
+      cb.onclick = ev => { shift = ev.shiftKey; };
+      cb.onchange = () => {
         const idx = Number(cb.dataset.qzIdx);
         const nid = cb.dataset.qzPick;
         const targetState = cb.checked;
-        if (ev.shiftKey && lastClickedIdx >= 0 && idx >= 0) {
+        if (shift && lastClickedIdx >= 0 && idx >= 0) {
           const [lo, hi] = [Math.min(lastClickedIdx, idx), Math.max(lastClickedIdx, idx)];
           for (let i = lo; i <= hi; i++) {
             const row = shown[i];
@@ -1766,7 +1840,7 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
   return {
     getSelected: () => [...selected],
     getSelectedTopics: () => [...selectedTopics],
-    setSid: nextSid => { curSid = nextSid; lastClickedIdx = -1; renderPicker(); }
+    setSid: nextSid => { curSid = nextSid; searchQ = ''; lastClickedIdx = -1; renderPicker(); }
   };
 }
 
@@ -1778,7 +1852,7 @@ function openEditQuizLinksModal(quizId) {
     '🔗 Gắn bài học & Nhãn cho bộ đề',
     '<p class="muted" style="margin-bottom:8px"><b>' + esc(qz.title) + '</b> — có thể gắn cùng lúc nhiều bài học trong Thư viện.</p>' +
     select('Môn học', 'sid', pairs(S.subjects), curSid) +
-    '<label>Liên kết nhiều bài học trong Thư viện<div id="quizEditLinksHost"></div></label>' +
+    '<div role="group" aria-label="Liên kết nhiều bài học trong Thư viện"><b>Liên kết nhiều bài học trong Thư viện</b><div id="quizEditLinksHost"></div></div>' +
     field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false) +
     select('Chế độ làm đề', 'quizMode', [['group','Giải đề chung trực tiếp'],['personal','Làm đề cá nhân trước']], qz.personalFirst ? 'personal' : 'group'),
     async v => {
@@ -1795,10 +1869,10 @@ function openEditQuizLinksModal(quizId) {
         if (!confirm('Đổi chế độ làm đề? Dữ liệu đã làm sẽ được giữ lại.')) return;
         qz.personalFirst = v.quizMode === 'personal';
       }
-      await saveQuizSet(qz, false);
+      const synced = await saveQuizSet(qz, true);
       dlg.close();
       render();
-      toast('Đã cập nhật liên kết (' + tids.length + ' chương, ' + nids.length + ' bài) & nhãn cho bộ đề!');
+      toast('Đã cập nhật liên kết (' + tids.length + ' chương, ' + nids.length + ' bài)' + (synced ? ' & đồng bộ nhóm!' : ' trên máy; chưa đồng bộ nhóm.'));
     },
     'Lưu liên kết & Nhãn'
   );
@@ -2012,7 +2086,7 @@ function openCreateQuizModal(preset = {}) {
       field('Ngày ôn tập', 'date', preset.date || today(), 'date', true) +
       select('Môn ôn tập', 'sid', pairs(S.subjects), sid) +
     '</div>' +
-    '<label>Liên kết bài học trong Thư viện (chọn 1 hoặc nhiều bài)<div id="quizCreateLinksHost"></div></label>' +
+    '<div role="group" aria-label="Liên kết bài học trong Thư viện"><b>Liên kết bài học trong Thư viện (chọn 1 hoặc nhiều bài)</b><div id="quizCreateLinksHost"></div></div>' +
     field('Nhãn / Tags (tùy chọn, cách nhau bằng dấu phẩy)', 'tags', preset.tags || '', 'text', false) +
     select('Chế độ làm đề', 'quizMode', [['group','Giải đề chung trực tiếp'],['personal','Làm đề cá nhân trước']], preset.personalFirst ? 'personal' : 'group') +
     '<details style="margin:6px 0"><summary><small>Xem / sửa Markdown (.md) hoặc dán nhanh đề trắc nghiệm (tùy chọn)</small></summary><div class="row" style="margin:6px 0"><button type="button" class="chip" id="quizPreviewMdBtn">🔄 Chuyển file thành Markdown để kiểm tra</button></div><textarea name="rawText" id="quizMdPreviewBox" rows="5" placeholder="## Câu 1. Nội dung câu hỏi...\n- A. ...\n- B. ...\n- C. ...\n- D. ...\n**Đáp án tham khảo:** B\n**Nguồn:** ...\n**Giải thích:** ..."></textarea></details>' +
@@ -2101,16 +2175,23 @@ function openCreateQuizModal(preset = {}) {
         shared: false
       };
 
-      setSt('Đang lưu & đồng bộ ' + questions.length + ' câu hỏi lên nhóm…');
-      await saveQuizSet(newQuiz, true);
-      quizState.activeId = newQuiz.id;
-      quizState.mode = 'take';
-      quizState.qIdx = 0;
-      quizState.showRef = false;
-      dlg.close();
-      if (newQuiz.personalFirst) await pqOpen(newQuiz); else go('review');
-      const imgTotal = questions.reduce((s, q) => s + (q.stemImages?.length || 0), 0);
-      toast('Đã tạo bộ đề ' + questions.length + ' câu' + (imgTotal ? (' · ' + imgTotal + ' hình minh họa') : '') + (newQuiz.shared?' & đồng bộ nhóm!':' · Đã lưu trên máy; đồng bộ nhóm chưa xác nhận.'));
+      setSt('Đang lưu ' + questions.length + ' câu hỏi trên máy…');
+      const owner = currentUser?.id;
+      const synced = await saveQuizSet(newQuiz, true, () => {
+        quizState.activeId = newQuiz.id;
+        quizState.mode = 'take';
+        quizState.qIdx = 0;
+        quizState.showRef = false;
+        dlg.close();
+        if (newQuiz.personalFirst) pqOpen(newQuiz).catch(()=>{}); else go('review');
+        toast('Đã lưu trên máy. Đang đồng bộ nhóm…');
+      });
+      if (currentUser?.id !== owner) return;
+      if (quizState.activeId === newQuiz.id && page === 'review') {
+        if (newQuiz.personalFirst && synced) await pqFetch(newQuiz, true);
+        if (!['pqReason','quizExplEditor'].includes(document.activeElement?.id)) render();
+      }
+      toast(synced ? 'Đã tạo & đồng bộ ' + questions.length + ' câu lên nhóm!' : 'Đã lưu trên máy. ' + (newQuiz.syncError || 'Đồng bộ nhóm chưa xác nhận.'));
     },
     'Kiểm tra đề trước khi xuất bản'
   );
@@ -2754,10 +2835,11 @@ function renderQuizListScreen() {
           '</div>' +
           '<div class="spread" style="margin-top:6px"><small>Đã chọn <b>' + st.answered + '/' + st.total + '</b> câu' + (st.withRef ? ' · Khớp tham khảo ' + st.correct + '/' + st.withRef : '') + '</small><small>' + pct + '%</small></div>' +
           progress(pct) +
-          '<div class="spread" style="margin-top:8px"><small class="muted">' + (qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
+          '<div class="spread" style="margin-top:8px"><small class="muted">' + (quizPendingLocal(qz) ? '⚠ Chờ đồng bộ · ' : qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
             '<div class="row">' +
               btn(qz.personalFirst ? 'Vào bộ đề' : (qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài')), 'quizOpen', qz.id, 'primary') +
               btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
+              ((quizPendingLocal(qz) || (!qz.shared && qz.userId === currentUser?.id)) ? btn('↻ Đồng bộ lại', 'quizRetryUpload', qz.id) : '') +
               (qz.personalFirst ? '' : btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) + btn('Kết quả', 'quizResult', qz.id)) +
               (canDeleteQuiz(qz) ? btn('Xóa', 'quizDelete', qz.id, 'link') : '') +
             '</div>' +
@@ -3122,6 +3204,9 @@ async function handleQuizAction(a, id) {
       quizState.query = '';
       render();
       return true;
+    case 'quizRetryUpload': {
+      const target = quizById(id); if (target) await retryQuizUpload(target); render(); return true;
+    }
     case 'quizEditLinks':
       openEditQuizLinksModal(id || quizState.activeId);
       return true;
