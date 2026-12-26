@@ -621,12 +621,14 @@ function setUserFromSession(session){
   const u=session?.user;
   currentUser=u?{
     id:u.id,
+    app_metadata:{smart_import_admin:u.app_metadata?.smart_import_admin===true},
     email:u.email||'',
     memberIcon:u.user_metadata?.member_icon||verifyMemberActivationCode(u.user_metadata?.member_code)?.icon||'',
     fullName:(u.user_metadata?.full_name||getLocalFullName()||u.email?.split('@')[0]||'Thành viên').trim(),
     displayName:(u.user_metadata?.display_name||getLocalDisplayName()||'').trim()
   }:null;
   if(previousId!==currentUser?.id){
+    if(typeof paiClearSession==='function')paiClearSession();
     lastAutoSyncAt=0;lastAutoSyncScope='';autoSyncJob=null;
     const client=getSbClient();
     if(client){
