@@ -299,7 +299,7 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
       if(!next||next.icon_id!==local.icon_id){quizState.mode='personalHub';render();}
       else if(next!==local&&next.updated_at!==local.updated_at)render();
       else pqNotify(local);
-    }else if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal')render();
+    }else if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal' && document.activeElement?.id!=='quizExplEditor')render();
     return true;
   }catch(e){
     if(!active())return false;
@@ -312,7 +312,7 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
         pqTimers.set(key,{timer,row:local,fetch:qz});
       }
     }
-    if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal')render();
+    if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal' && document.activeElement?.id!=='quizExplEditor')render();
     return false;
   }
 }
@@ -592,7 +592,7 @@ function pqPersonal(qz,view=false) {
   const grid=qs.map((item,i)=>{const dd=pqData(row).drafts?.[item.id]||{},flag=quizQuestionIssues(item).length||pqDraftNeedsReview(dd,item);return '<button class="q-pill '+(dd.confidence?CONF_META[dd.confidence]?.cls||'':'')+(i===quizState.qIdx?' q-cur':'')+(flag?' q-import-flagged':'')+'" data-a="pqJump" data-id="'+i+'">'+item.num+' · '+(dd.selected||'–')+(flag?' ⚠':'')+'</button>';}).join('');
   const imgs=(q.stemImages||[]).map((src,i)=>'<img src="'+esc(src)+'" alt="Hình câu '+q.num+'" data-a="quizZoomImg" data-id="'+i+'">').join('');
   const opts=quizOptionKeys(q).map(letter=>q.options?.[letter]?'<button type="button" class="q-opt '+(displayAnswer===letter?'on':'')+(view&&refLetters(q.refAnswer).includes(letter)?' is-ref':'')+'" '+(view?'disabled':'data-a="pqOption" data-id="'+letter+'"')+'><span class="q-letter">'+letter+'</span><span class="q-opt-text" data-pq-field="'+esc(letter)+'">'+pqMarkedText(q.options[letter],d,letter)+'</span>'+(view&&refLetters(q.refAnswer).includes(letter)?'<span class="q-ref-tag">Đáp án tham khảo</span>':'')+(view?pqBubbles(qz,q,letter):'')+'</button>':'').join('');
-  return '<div class="quiz-topbar spread row pq-top">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+btn('Tải đề Word','pqExportAttempt',qz.id)+btn('Nhập bài làm','pqImportAttempt',qz.id)+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
+  return '<div class="quiz-topbar spread row pq-top">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+'<button type="button" data-study-search>Tìm câu hỏi</button>'+btn('Tải đề Word','pqExportAttempt',qz.id)+btn('Nhập bài làm','pqImportAttempt',qz.id)+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
   pqSyncHtml(qz,true)+(pqError?'<p class="pq-warning">'+esc(pqError)+'</p>':'')+
   '<div class="quiz-layout pq-layout"><aside class="card quiz-nav-card"><button type="button" class="pq-nav-toggle" aria-expanded="false">Bảng câu hỏi · '+complete+'/'+qs.length+' ▾</button><div class="spread"><h3>Bảng câu hỏi</h3><b>'+complete+'/'+qs.length+'</b></div><div class="q-grid">'+grid+'</div><small class="muted">Đã nộp hợp lệ: '+p.count+'/'+p.total+'. Tiến độ tự động lưu theo tài khoản & biểu tượng.</small></aside>'+
   '<div class="quiz-main-col"><article class="card quiz-question-card"><div class="q-eyebrow">Câu '+q.num+'/'+qs.length+quizSourceNumber(q)+(view?' · Đối chiếu đáp án':' · Làm đề cá nhân')+'</div>'+(view?'':'<div class="pq-marker"><button type="button" data-pq-mark="add">Tô sáng</button><button type="button" data-pq-mark="clear">Xóa tô sáng</button></div>')+'<h3 class="q-stem" data-pq-field="stem">'+pqMarkedText(q.stem,d,'stem')+'</h3>'+quizQuestionIssueNotice(q,quizState.qIdx,true)+(stale?'<div class="q-import-warning" role="status"><b>Nội dung câu đã được sửa sau lần bạn chọn đáp án.</b><p>Lịch sử cũ được giữ nguyên. '+(view?'Bấm Làm lại / sửa đáp án để xác nhận lại.':'Chọn lại một phương án (kể cả phương án cũ), độ tự tin và giải thích cho phiên bản mới.')+'</p></div>':'')+(imgs?'<div class="q-stem-imgs">'+imgs+'</div>':'')+'<div class="q-opts">'+opts+'</div>'+

@@ -31,7 +31,13 @@ let _quizzesCacheKey = '';
 const pendingQuizTimers = new Map();
 const pendingQuizTargets = new Map();
 const quizUploadJobs = new Map();
-const quizPendingLocal = q => !!(q?.syncPendingUser && q.syncPendingUser === currentUser?.id);
+const quizPendingLocal=q=>!!q?.syncPendingUser&&quizInScope(q);
+function resetQuizEditing(){
+  flushAllPendingQuizSaves();
+  pendingQuizTargets.clear();
+  invalidateQuizCache();
+  if(document.getElementById?.('studyLookup'))dlg.close();
+}
 async function quizCloudRequest(query, timeoutMs = 25000) {
   const controller = new AbortController();
   let timer;
@@ -105,12 +111,12 @@ function invalidateQuizCache() {
 }
 
 function allQuizzes() {
-  const sig = _quizSig();
+  const sig = JSON.stringify([currentUser?.id,quizProject(),_quizSig()]);
   if (_quizzesCache && _quizzesCacheKey === sig && !pendingQuizTargets.size) return _quizzesCache;
   const map = new Map();
-  for (const q of (S.quizzes || [])) if (q?.id) map.set(q.id, q);
-  for (const q of sharedQuizzes) if (q?.id && !quizPendingLocal(map.get(q.id))) map.set(q.id, { ...q, shared: true });
-  for (const [id, pq] of pendingQuizTargets.entries()) if (pq) map.set(id, pq);
+  for (const q of (S.quizzes || [])) if (q?.id&&quizInScope(q)) map.set(q.id, q);
+  for (const q of sharedQuizzes) if (q?.id && quizInScope(q) && !quizPendingLocal(map.get(q.id))) map.set(q.id, { ...q, shared: true });
+  for (const [id, pq] of pendingQuizTargets.entries()) if (pq&&quizInScope(pq)) map.set(id, pq);
   const res = [...map.values()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   _quizzesCache = res;
   _quizzesCacheKey = sig;
@@ -119,12 +125,12 @@ function allQuizzes() {
 
 function quizById(id) {
   if (!id) return null;
-  if (pendingQuizTargets.has(id)) return pendingQuizTargets.get(id);
+  if (pendingQuizTargets.has(id)&&quizInScope(pendingQuizTargets.get(id))) return pendingQuizTargets.get(id);
   const local = (S.quizzes || []).find(q => q?.id === id);
   if (quizPendingLocal(local)) return local;
   const sh = sharedQuizzes.find(q => q?.id === id);
-  if (sh) return { ...sh, shared: true };
-  return (S.quizzes || []).find(q => q?.id === id) || null;
+  if (sh&&quizInScope(sh)) return { ...sh, shared: true };
+  return quizInScope(local)?local:null;
 }
 
 function quizNoteIds(qz) {
@@ -230,6 +236,9 @@ function mapQuizRow(row) {
   return qz;
 }
 
+const quizProject=()=>typeof getSbConfig==='function'?getSbConfig()?.url||'':'';
+const quizInScope=q=>!q?.syncPendingUser||(q.syncPendingUser===currentUser?.id&&
+  (q.syncProject==null||q.syncProject===quizProject()));
 function syncSharedQuizzes(silent = true, trailing = false) {
   if (!silent) markCloudRowDirty('shared_quizzes', '*');
   return runCloudSync('shared_quizzes', () => syncSharedQuizzesImpl(silent), trailing);
@@ -255,7 +264,7 @@ async function syncSharedQuizzesImpl(silent = true) {
     const mapped = (data || []).map(mapQuizRow);
     for (let i = 0; i < mapped.length; i++) {
       const pendingLocal = pendingQuizTargets.get(mapped[i].id);
-      if (pendingLocal) mapped[i] = pendingLocal;
+      if (pendingLocal&&quizInScope(pendingLocal)) mapped[i] = pendingLocal;
     }
     sharedQuizzes = mapped;
     invalidateQuizCache();
@@ -289,13 +298,20 @@ function connectQuizStream(force = false) {
 
 function scheduleQuizSave(qz, delayMs = 450) {
   if (!qz || !qz.id) return;
-  qz.updatedAt = new Date().toISOString();
+  const owner=currentUser?.id,project=quizProject();
+  if(owner&&!quizPendingLocal(qz)){
+    qz.syncBaseAt=qz.shared?qz.updatedAt:'';
+    qz.syncPendingUser=owner; qz.syncProject=project;
+  }
+  qz.updatedAt = new Date(Math.max(Date.now(),(Date.parse(qz.updatedAt)||0)+1)).toISOString();
   pendingQuizTargets.set(qz.id, qz);
   invalidateQuizCache();
   if (pendingQuizTimers.has(qz.id)) clearTimeout(pendingQuizTimers.get(qz.id));
   const timerId = setTimeout(() => {
     pendingQuizTimers.delete(qz.id);
-    const target = pendingQuizTargets.get(qz.id) || qz;
+    if(pendingQuizTargets.get(qz.id)!==qz)return;
+    if(owner!==currentUser?.id||project!==quizProject()){pendingQuizTargets.delete(qz.id);invalidateQuizCache();return;}
+    const target = qz;
     saveQuizSet(target, true).catch(() => {});
   }, delayMs);
   pendingQuizTimers.set(qz.id, timerId);
@@ -306,7 +322,8 @@ function flushAllPendingQuizSaves() {
     clearTimeout(timerId);
     pendingQuizTimers.delete(id);
     const target = pendingQuizTargets.get(id);
-    if (target) saveQuizSet(target, true).catch(() => {});
+    if (target&&quizInScope(target)) saveQuizSet(target, true).catch(() => {});
+    else pendingQuizTargets.delete(id);
   }
 }
 
@@ -319,6 +336,8 @@ if (typeof window !== 'undefined' && !window._cblQuizUnloadBound) {
 }
 
 async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
+  if(!quizInScope(qz))return false;
+  const project=quizProject();
   if (!Array.isArray(S.quizzes)) S.quizzes = [];
   if (pendingQuizTimers.has(qz.id)) {
     clearTimeout(pendingQuizTimers.get(qz.id));
@@ -330,7 +349,7 @@ async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
   }
   const owner = currentUser?.id;
   const saveStamp = new Date(Math.max(Date.now(), (Date.parse(qz.updatedAt)||0)+1)).toISOString();
-  if (owner && !quizPendingLocal(qz)) { qz.syncBaseAt = qz.shared ? qz.updatedAt : ''; qz.syncPendingUser = owner; }
+  if (owner && !quizPendingLocal(qz)) { qz.syncBaseAt = qz.shared ? qz.updatedAt : ''; qz.syncPendingUser = owner; qz.syncProject=project; }
   qz.updatedAt = saveStamp;
   pendingQuizTargets.set(qz.id, qz);
   const localIdx = S.quizzes.findIndex(x => x.id === qz.id);
@@ -338,7 +357,7 @@ async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
   else S.quizzes.unshift(structuredClone(qz));
   invalidateQuizCache();
   await persist();
-  if (currentUser?.id !== owner) return false;
+  if (currentUser?.id !== owner || project!==quizProject() || qz.updatedAt!==saveStamp) return false;
   if (onLocalSaved) onLocalSaved();
 
   const client = getSbClient();
@@ -370,14 +389,24 @@ async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
       };
       const key = owner + ':' + qz.id;
       const prev = quizUploadJobs.get(key) || Promise.resolve();
-      const job = prev.catch(()=>{}).then(() => {
-        if (currentUser?.id !== owner) throw Error('Account changed');
+      const job = prev.catch(()=>{}).then(async() => {
+        if (currentUser?.id !== owner||project!==quizProject()) throw Error('Account changed');
+        // An old tab must not replace a newer group explanation or highlight.
+        if(qz.shared&&qz.syncBaseAt&&qz.syncGuard){
+          const update=client.from('shared_quizzes').update({payload:row.payload,updated_at:saveStamp})
+            .eq('id',qz.id).eq('updated_at',qz.syncBaseAt).select('updated_at');
+          const response=await quizCloudRequest(update,quizUploadTimeout(row));
+          if(response.error)return response;
+          if(!response.data?.length)return {error:{code:'40001'}};
+          qz.syncBaseAt=response.data[0].updated_at;
+          return response;
+        }
         return quizUploadRow(client,row,owner);
       });
       quizUploadJobs.set(key, job);
       let error;
       try { ({error} = await job); } finally { if (quizUploadJobs.get(key) === job) quizUploadJobs.delete(key); }
-      if (currentUser?.id !== owner) return false;
+      if (currentUser?.id !== owner||project!==quizProject()) return false;
       if (error) {
         qz.syncError = quizCloudError(error);
         if ((error.code === '42P01' || error.code === 'PGRST205') && !quizTableMissingNotified) {
@@ -387,9 +416,9 @@ async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
       } else {
         if (qz.updatedAt !== saveStamp || pendingQuizTargets.get(qz.id)?.updatedAt !== saveStamp) return false;
         qz.shared = true;
-        delete qz.syncError; delete qz.syncPendingUser; delete qz.syncBaseAt;
+        delete qz.syncProject;delete qz.syncGuard;delete qz.syncError; delete qz.syncPendingUser; delete qz.syncBaseAt;
         const li = S.quizzes.findIndex(x => x.id === qz.id && x.updatedAt === saveStamp);
-        if (li >= 0) { S.quizzes[li].shared = true; delete S.quizzes[li].syncError; delete S.quizzes[li].syncPendingUser; delete S.quizzes[li].syncBaseAt; await persist(); }
+        if (li >= 0) { S.quizzes[li].shared = true; delete S.quizzes[li].syncProject;delete S.quizzes[li].syncGuard;delete S.quizzes[li].syncError; delete S.quizzes[li].syncPendingUser; delete S.quizzes[li].syncBaseAt; await persist(); }
         if (currentUser?.id !== owner || qz.updatedAt !== saveStamp || pendingQuizTargets.get(qz.id)?.updatedAt !== saveStamp) return false;
         const sIdx = sharedQuizzes.findIndex(x => x.id === qz.id);
         if (sIdx >= 0) sharedQuizzes[sIdx] = structuredClone(qz);
@@ -401,12 +430,12 @@ async function saveQuizSet(qz, silentToast = false, onLocalSaved = null) {
       }
     } catch (error) { qz.syncError = quizCloudError(error); }
   }
-  if (currentUser?.id !== owner) return false;
+  if (currentUser?.id !== owner||project!==quizProject()) return false;
   const failed = S.quizzes.find(x => x.id === qz.id && x.updatedAt === saveStamp);
   if (failed) failed.syncError = qz.syncError || 'Chưa có kết nối đồng bộ.';
   if (pendingQuizTargets.get(qz.id)?.updatedAt === saveStamp) pendingQuizTargets.delete(qz.id);
   invalidateQuizCache();
-  if (!silentToast) toast('Đã lưu trên máy. ' + (qz.syncError || 'Chưa đồng bộ nhóm.'));
+  if (!silentToast||qz.syncGuard) toast('Đã lưu trên máy. ' + (qz.syncError || 'Chưa đồng bộ nhóm.'));
   return false;
 }
 
@@ -2883,6 +2912,7 @@ function renderQuizListScreen() {
           '<div class="spread" style="margin-top:8px"><small class="muted">' + (quizPendingLocal(qz) ? '⚠ Chờ đồng bộ · ' : qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
             '<div class="row">' +
               btn(qz.personalFirst ? 'Vào bộ đề' : (qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài')), 'quizOpen', qz.id, 'primary') +
+              '<button type="button" data-study-search="'+esc(qz.id)+'">Tìm trong đề</button>' +
               btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
               ((quizPendingLocal(qz) || (!qz.shared && qz.userId === currentUser?.id)) ? btn('↻ Đồng bộ lại', 'quizRetryUpload', qz.id) : '') +
               (qz.personalFirst ? '' : btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) + btn('Kết quả', 'quizResult', qz.id)) +
@@ -2901,7 +2931,7 @@ function renderQuizListScreen() {
   return head(
     'Trung tâm ôn tập',
     'Tải file Markdown (.md chuẩn MarkItDown), Word bảng 4 cột hoặc PDF — tự động tách câu hỏi, gắn nhiều bài học & đồng bộ nhóm.',
-    '<div class="row">' + btn('↻ Chuẩn hóa chú thích', 'quizRepairAll') + btn('↻ Đồng bộ', 'quizSync') + btn('+ Tạo bộ đề ôn tập', 'quizCreate', '', 'primary') + '</div>'
+    '<div class="row"><button type="button" data-study-search>Tìm câu hỏi và đáp án</button>' + btn('↻ Chuẩn hóa chú thích', 'quizRepairAll') + btn('↻ Đồng bộ', 'quizSync') + btn('+ Tạo bộ đề ôn tập', 'quizCreate', '', 'primary') + '</div>'
   ) +
   '<div class="card" style="padding:14px 18px;margin-bottom:16px">' +
     '<div class="spread row" style="margin-bottom:10px">' +
@@ -2952,7 +2982,7 @@ function renderQuizTakeScreen(qz) {
     const isRef = quizState.showRef && refs.includes(letter);
     return '<button type="button" class="q-opt ' + (isSel ? 'on' : '') + (isRef ? ' is-ref' : '') + '" data-a="quizSelectOpt" data-id="' + letter + '">' +
       '<span class="q-letter">' + letter + '</span>' +
-      '<span class="q-opt-text">' + esc(text) + '</span>' +
+      '<span class="q-opt-text" data-pq-field="' + letter + '">' + pqMarkedText(text,q.groupHighlight,letter) + '</span>' +
       (isRef ? '<span class="q-ref-tag">Đáp án tham khảo</span>' : '') +
       (qz.personalFirst ? pqBubbles(qz, q, letter) : '') +
     '</button>';
@@ -2982,6 +3012,7 @@ function renderQuizTakeScreen(qz) {
       linkedList.map(ln => '<button type="button" class="chip" data-a="note" data-id="' + esc(ln.id) + '">🔗 ' + esc(ln.name) + '</button>').join('') +
     '</div>' +
     '<div class="row">' +
+      '<button type="button" data-study-search>Tìm câu hỏi</button>' +
       btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
       btn('📋 Quản lý bộ câu', 'quizManageQs', qz.id) +
       btn(quizState.showRef ? '🙈 Ẩn đáp án tham khảo' : '👁 Hiện đáp án tham khảo', 'quizToggleRef') +
@@ -3003,7 +3034,8 @@ function renderQuizTakeScreen(qz) {
     '<div class="quiz-main-col">' +
       '<article class="card quiz-question-card">' +
         '<div class="spread row"><span class="q-eyebrow">Câu ' + q.num + '/' + st.total + quizSourceNumber(q) + ' · ' + esc(sub(qz.sid).name) + '</span><div class="row">' + (q.updatedBy ? '<small class="muted">Cập nhật: ' + esc(q.updatedBy) + '</small>' : '') + btn('✏️ Sửa câu hỏi', 'quizEditQMeta', quizState.qIdx, 'chip') + '</div></div>' +
-        '<h3 class="q-stem">' + esc(q.stem).replace(/\n/g, '<br>') + '</h3>' + quizQuestionIssueNotice(q,quizState.qIdx,true) +
+        '<div class="pq-marker"><button type="button" data-pq-mark="add">Tô vàng cho nhóm</button><button type="button" data-pq-mark="clear">Xóa tô vàng câu này</button></div>' +
+        '<h3 class="q-stem" data-pq-field="stem">' + pqMarkedText(q.stem,q.groupHighlight,'stem') + '</h3>' + quizQuestionIssueNotice(q,quizState.qIdx,true) +
         (q.groupAnswerNeedsReview ? '<div class="q-import-warning"><b>Nhóm đã trả lời phiên bản cũ.</b><p>Đáp án cũ: '+esc(q.groupAnswerBeforeRepair?.selected || q.selected)+' · '+esc(q.groupAnswerBeforeRepair?.optionText || '')+'. Chọn lại đáp án cho phiên bản mới để tính kết quả.</p></div>' : '') +
         stemImgsHtml +
         '<div class="q-opts">' + optsHtml + '</div>' +
@@ -3032,9 +3064,35 @@ function renderQuizTakeScreen(qz) {
   '</div>';
 }
 
+function quizGroupWritable(qz){
+  return !!qz && (!qz.personalFirst || (pqGroupId===qz.id && pqGroupReady(qz) && pqCanReview(qz)));
+}
+
 function bindQuizTakeEditors() {
   const ed = $('#quizExplEditor'), bar = $('#quizExplBar'), imgIn = $('#quizExplImg');
   if (!ed) return;
+  const quizId=quizState.activeId,idx=quizState.qIdx,owner=currentUser?.id,project=quizProject();
+  const initial=quizById(quizId)?.questions?.[idx];
+  if(!initial)return;
+  const original=initial.id?null:pqSnapshot(initial);
+  let previous=ed.innerHTML;
+  // Write through before any background render; only persist after a pause.
+  const capture=ev=>{
+    if(!ed.isConnected||owner!==currentUser?.id||project!==quizProject()||
+       page!=='review'||quizState.mode!=='take'||quizState.activeId!==quizId||quizState.qIdx!==idx)return;
+    const target=quizById(quizId),q=target?.questions?.[idx];
+    if(!q||!quizGroupWritable(target)||(initial.id?q.id!==initial.id:(q!==initial&&pqQuestionContentChanged(original,q))))return;
+    const html=ed.innerHTML;
+    if(html===previous&&ev?.type!=='compositionend')return;
+    previous=html;
+    q.explanationHtml=clean(html);
+    q.updatedBy=getMemberName();
+    if(target.shared)target.syncGuard=true;
+    scheduleQuizSave(target,ev?.isComposing?5000:1400);
+  };
+  ed.addEventListener('input',capture);
+  ed.addEventListener('compositionend',capture);
+  ed.addEventListener('blur',capture);
   if (bar) {
     bar.onmousedown = ev => ev.preventDefault();
     bar.onclick = ev => {
@@ -3046,11 +3104,13 @@ function bindQuizTakeEditors() {
       const cmds = { mark: ['hiliteColor', '#ffeb98'] };
       const [cmd, val] = cmds[k] || [k, null];
       document.execCommand(cmd, false, val);
+      capture();
     };
   }
   if (imgIn) {
     imgIn.onchange = async ev => {
       await insertEditorImages(ed, [...ev.target.files]);
+      capture();
       ev.target.value = '';
     };
   }

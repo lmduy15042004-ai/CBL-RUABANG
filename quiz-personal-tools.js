@@ -36,12 +36,16 @@ document.addEventListener('pointerdown',ev=>{
 });
 document.addEventListener('click',ev=>{
   const choice=pqSelection();
-  if(choice&&ev.target.closest?.('[data-a="pqOption"]')?.contains(choice.host)){
+  if(choice&&ev.target.closest?.('[data-a="pqOption"],[data-a="quizSelectOpt"]')?.contains(choice.host)){
     ev.preventDefault();ev.stopImmediatePropagation();return;
   }
   const b=ev.target.closest?.('[data-pq-mark]');
   if(!b)return;
-  const ctx=pqEditor();if(!ctx)return;
+  const group=page==='review'&&quizState.mode==='take'?quizById(quizState.activeId):null;
+  if(group&&!quizGroupWritable(group))return;
+  const question=group?.questions?.[quizState.qIdx];
+  const ctx=question?{q:question,d:{marks:question.groupHighlight?.marks||[]}}:pqEditor();
+  if(!ctx)return;
   const {row,d,q}=ctx;
   if(b.dataset.pqMark==='clear')d.marks=[];
   else{
@@ -56,7 +60,9 @@ document.addEventListener('click',ev=>{
     });
     d.marks=[...keep,{field:r.field,start,text:value.slice(start,end)}].sort((a,b)=>a.start-b.start);
   }
-  pqLastRange=null;window.getSelection().removeAllRanges();pqTouch(row);
+  pqLastRange=null;window.getSelection().removeAllRanges();
+  if(group){if(group.shared)group.syncGuard=true;q.groupHighlight=d;q.updatedBy=getMemberName();scheduleQuizSave(group);}
+  else pqTouch(row);
   for(const host of document.querySelectorAll('[data-pq-field]')){
     const f=host.dataset.pqField;
     host.innerHTML=pqMarkedText(f==='stem'?q.stem:q.options[f],d,f);

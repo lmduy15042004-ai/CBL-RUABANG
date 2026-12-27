@@ -1,0 +1,58 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const listeners={},timers=new Map();
+const editor={isConnected:true,innerHTML:'',addEventListener:(key,fn)=>listeners[key]=fn};
+const qz={id:'quiz',title:'Sản',shared:true,questions:[{id:'one',num:1,stem:'Đau bụng',options:{A:'Sản',E:'Thai ngoài'},explanationHtml:'',selected:'E'}]};
+const S={quizzes:[qz],notes:[],files:[]};
+const ctx=vm.createContext({console,window:{addEventListener(){}},document:{addEventListener(){},activeElement:editor},
+  $:id=>id==='#quizExplEditor'?editor:null,currentUser:{id:'me'},page:'review',clean:s=>s,
+  getMemberName:()=>'member',bindRichImagePaste(){},getSbClient:()=>null,persist:async()=>{},structuredClone,S,
+  setInterval(){},setTimeout:(f,t)=>{timers.set(f,t);return f},clearTimeout:f=>timers.delete(f)});
+const run=s=>vm.runInContext(s,ctx);
+for(const f of ['quiz-module.js','quiz-personal.js'])run(fs.readFileSync(f,'utf8'));
+run("Object.assign(quizState,{mode:'take',activeId:'quiz',qIdx:0});bindQuizTakeEditors()");
+editor.innerHTML='Đang ghi';
+listeners.input?.({isComposing:true});
+assert.equal(run("quizById('quiz').questions[0].explanationHtml"),'Đang ghi');
+editor.innerHTML='Đang ghi chú';listeners.input({});listeners.input({});
+assert.equal(timers.size,1);
+assert.equal(run("quizById('quiz').questions[0].explanationHtml"),'Đang ghi chú');
+console.log('PASS editor model before refresh and coalesced autosave');
+ctx.toast=()=>{};
+ctx.AbortController=AbortController;ctx.Blob=Blob;
+run('repairQuizExplanations=()=>{}');
+run(fs.readFileSync('quiz-search.js','utf8'));
+const fixture=structuredClone(qz);
+const query=(text,field='')=>ctx.studyMatches(ctx.studyRows([fixture]),ctx.studyTerms(text),'',field);
+fixture.questions[0].refAnswer='A, E';
+fixture.questions[0].explanationHtml='';
+assert.equal(query('dau bung').length,1);
+assert.equal(query('"thai ngoai"','answer').length,1);
+assert.equal(query('thai san','option').length,1);
+assert.equal(query('"sản thai"').length,0);
+fixture.questions.push({num:2,stem:'Liều 0,5 mg, K+',options:{A:'Đúng'},secret:'unlisted'});
+assert.equal(query('5 mg').length,0);
+assert.equal(query('0,5 mg K+').length,1);
+assert.equal(query('unlisted').length,0);
+console.log('PASS accent folding, multi-key answers, phrase boundaries and numeric queries');
+(async()=>{
+  ctx.getSbClient=()=>null;
+  const timer=[...timers.keys()][0];timers.delete(timer);timer();
+  await new Promise(setImmediate);
+  assert.equal(S.quizzes[0].questions[0].explanationHtml,'Đang ghi chú');
+  ctx.currentUser={id:'other'};
+  assert.equal(run('allQuizzes().length'),0);
+  ctx.currentUser={id:'me'};
+  run("S.quizzes[0].updatedAt='2026-01-01T00:00:00Z';delete S.quizzes[0].syncPendingUser;delete S.quizzes[0].questions[0].id;bindQuizTakeEditors()");
+  const calls=[];
+  ctx.getSbClient=()=>({from:()=>({update:row=>({eq(k,v){calls.push([k,v]);return this},select:async()=>({data:[{updated_at:row.updated_at}]})})})});
+  editor.innerHTML='Lần hai';listeners.input({});
+  assert.equal(await run("saveQuizSet(quizById('quiz'),true)"),true);
+  assert.deepEqual(calls[1],['updated_at','2026-01-01T00:00:00Z']);
+  editor.innerHTML='Lần ba';listeners.input({});
+  assert.equal(run("quizById('quiz').questions[0].explanationHtml"),'Lần ba');
+  ctx.getSbClient=()=>({from:()=>({update:()=>({eq(){return this},select:async()=>({data:[]})})})});
+  assert.equal(await run("saveQuizSet(quizById('quiz'),true)"),false);
+  assert.equal(run("quizById('quiz').questions[0].explanationHtml"),'Lần ba');
+  assert.match(run("quizById('quiz').syncError"),/40001/);
+  console.log('PASS local durability, scope, legacy repeat edit, stale remote conflict');
+})().catch(e=>{console.error(e);process.exitCode=1});

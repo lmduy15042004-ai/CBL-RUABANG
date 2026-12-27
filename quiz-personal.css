@@ -40,8 +40,8 @@ body.dark .pq-bubble{background:#17243c;border-color:#34445d}
 @media(max-width:600px){.pq-hub{padding:12px}.pq-choice{padding:10px 4px}.pq-choice small{font-size:10px}.pq-choices{gap:6px}.pq-member-row{grid-template-columns:34px minmax(0,1fr) auto;gap:6px}.q-opt:has(.pq-bubbles){flex-wrap:wrap}.pq-bubbles{max-width:100%;width:100%;justify-content:flex-end}.pq-bubble{font-size:11px}.pq-table{font-size:12px}}
 
 /* Personal question tools and small screens */
-.pq-layout [data-pq-field]{white-space:pre-wrap;-webkit-user-select:text;user-select:text;overflow-wrap:anywhere}
-.pq-layout mark{background:#ffe78c;color:#272211;border-radius:3px}
+[data-pq-field]{white-space:pre-wrap;-webkit-user-select:text;user-select:text;overflow-wrap:anywhere}
+.pq-layout mark,[data-pq-field] mark{background:#ffe78c;color:#272211;border-radius:3px}
 .pq-marker,.pq-note-tools,.pq-attachment,.pq-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
 .pq-marker button,.pq-attachment button,.pq-file{font-size:13px;padding:7px 11px;cursor:pointer;border-radius:9px}
 .pq-marker button:first-child{background:#fff3bf;color:#694d0b;border-color:#ead898}
@@ -75,3 +75,13 @@ dialog:has(.pq-zoom)[open]{width:min(940px,96vw);max-width:96vw;max-height:94dvh
  dialog:has(.pq-zoom)[open]{padding:14px}
  dialog:has(.pq-zoom) h2{font-size:17px}
 }
+
+dialog:has(#studyLookup){width:min(760px,96vw);max-height:92dvh}
+#studyLookup input{width:100%;font-size:16px}
+.study-filters{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px;margin:10px 0}
+.study-filters select{width:100%;min-width:0;text-overflow:ellipsis}
+#studyLookup article,.study-hits{max-height:52dvh;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;margin-top:10px}
+#studyLookup article img{max-width:100%;height:auto}
+#studyLookup article h3{white-space:pre-wrap}
+.study-hits button{display:grid;text-align:left;width:100%;gap:5px;padding:12px;margin-bottom:8px;white-space:normal;line-height:1.5}
+.study-hits span,.study-hits small{color:var(--muted);font-weight:400}
