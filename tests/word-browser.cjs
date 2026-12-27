@@ -40,6 +40,26 @@ async function test(engine){
       return [xml.includes('w:vanish'),!xml.includes('SECRET'),good.items[0]?.selected,good.items[0]?.displayNum,good.items[0]?.images.length,wrong.items.length,styled.items[0]?.selected,tampered.items.length,stale.items.length,figure.items.length];
     });
     assert.deepEqual(result,[true,true,'B',21,0,0,'',0,0,0]);
+    await page.evaluate(async()=>{
+      const qz={id:'note',personalFirst:true,shared:true,questions:[{id:'q7',num:22,stem:'EFM',options:{A:'A',D:'D'}}]};
+      Object.assign(window,{quizById:()=>qz,quizState:{activeId:qz.id,qIdx:0,mode:'personal'},page:'review',
+        esc:String,btn:()=>'',quizQuestionIssues:()=>[],quizSourceNumber:()=>'',quizQuestionIssueNotice:()=>'',CONF_META:{sure:{},unsure:{}},
+        render:()=>{document.body.innerHTML=pqPersonal(qz)}});
+      pqEnsureSessionScope();pqIcon='koi';
+      pqSetRow({quiz_id:qz.id,user_id:currentUser.id,icon_id:pqIcon,payload:{drafts:{},histories:{}}});
+      render();
+      document.addEventListener('click',e=>{
+        const option=e.target.closest('[data-a="pqOption"]');
+        if(option)pqHandle('pqOption',option.dataset.id);
+      });
+    });
+    const note='Có nhịp giảm bất định hơn 60 giây';
+    await page.fill('#pqReason',note);
+    for(const letter of ['D','A']){
+      await page.click('[data-a="pqOption"][data-id="'+letter+'"]');
+      assert.equal(await page.inputValue('#pqReason'),note);
+    }
+    await page.evaluate(()=>pqCancel(pqKey('note','koi')));
     console.log('PASS',engine,'DOCX roundtrip, hidden identity, stale web draft, changed figures & choices, formatting');
   }finally{await browser.close();}
 }

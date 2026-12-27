@@ -601,7 +601,7 @@ async function pqHandle(a,id){
     }
     case 'pqOption': if(row&&q&&quizState.mode==='personal'){
       const d=pqDraft(row,q);
-      if(d.selected!==id||pqDraftNeedsReview(d,q)){pqRecord(row,q);d.selected=id;d.question=pqSnapshot(q);d.reason='';d.confidence='';pqTouch(row);render();}
+      if(d.selected!==id||pqDraftNeedsReview(d,q)){pqRecord(row,q);d.selected=id;d.question=pqSnapshot(q);d.confidence='';pqTouch(row);render();}
       }return true;
     case 'pqConfidence': if(row&&q&&quizState.mode==='personal'&&['sure','unsure'].includes(id)&&!pqDraftNeedsReview(pqDraft(row,q),q)){pqDraft(row,q).confidence=id;pqTouch(row);render();}return true;
     case 'pqJump':case 'pqPrev':case 'pqNext': {

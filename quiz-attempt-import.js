@@ -495,8 +495,8 @@ document.addEventListener('toggle',async ev=>{
 },true);
 function paiNext(d,item){
   const selected=item.selected||d.selected||'',same=selected===(d.selected||'');
-  return {selected,reason:item.reason||(same&&d.reason)||'',confidence:item.confidence||(same&&d.confidence)||'',
-    importImages:[...new Set([...(same?d.importImages||[]:[]),...item.images])]};
+  return {selected,reason:item.reason||d.reason||'',confidence:item.confidence||(same&&d.confidence)||'',
+    importImages:[...new Set([...(d.importImages||[]),...item.images])]};
 }
 function paiPreview(plan,row,qz,baselines){
   plan.items=plan.items.filter(item=>{

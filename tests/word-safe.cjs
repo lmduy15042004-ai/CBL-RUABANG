@@ -43,3 +43,8 @@ Object.assign(ctx,{crypto:require('node:crypto').webcrypto,TextEncoder});
 })().catch(e=>{console.error(e);process.exitCode=1;});
 assert.equal(run("plan([...lines,'Giải thích: cân nhắc','Chọn B']).items[0].selected"),'');
 assert.equal(run("plan([...lines,'Đáp án: A']).requiresOrigin"),true);
+for(const selected of ['', 'A']){
+  const next=run(`paiNext({selected:'${selected}',reason:'ghi chú',importImages:['first']},{selected:'B',images:['second']})`);
+  assert.equal(next.reason,'ghi chú');
+  assert.deepEqual([...next.importImages],['first','second']);
+}

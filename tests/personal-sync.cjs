@@ -253,3 +253,23 @@ test('answer editor hides routine saves without hiding errors or changing the pr
   assert.equal(el.textContent,'');
   assert.equal(a.writes.length,2);
 });
+test('notes before the first choice survive selection, revision, navigation and reload',async()=>{
+  const storage=new Map(),a=app(storage);
+  a.cloud.rows[0].payload.drafts={};
+  a.ctx.qz.questions[0].options.D='delta';
+  await a.run("pqFetch(qz)");
+  const note='Có nhịp giảm bất định hơn 60 giây';
+  a.ctx.document.getElementById=id=>id==='pqReason'?{value:note}:null;
+  a.run("pqIcon='koi';pqReasonInput()");
+  await a.run("pqHandle('pqOption','D')");
+  assert.equal(a.run("pqOwn(qz).payload.drafts.q.reason"),note);
+  await a.run("pqHandle('pqConfidence','sure')");
+  await a.run("pqHandle('pqOption','A')");
+  assert.equal(a.run("pqOwn(qz).payload.drafts.q.reason"),note);
+  assert.equal(a.run("pqOwn(qz).payload.histories.q[0].reason"),note);
+  assert.equal(a.run("pqOwn(qz).payload.histories.q[0].selected"),'D');
+  assert.equal(a.run("pqOwn(qz).payload.drafts.q.confidence"),'');
+  a.run('pqLeave(qz,pqOwn(qz))');
+  const b=app(storage);
+  assert.equal((await b.run("pqRestore(qz.id,'koi')")).payload.drafts.q.reason,note);
+});
