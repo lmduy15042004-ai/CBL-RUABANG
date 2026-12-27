@@ -619,6 +619,7 @@ function bindAuthGate(){
 function setUserFromSession(session){
   const previousId=currentUser?.id;
   const u=session?.user;
+  if(previousId!==u?.id&&typeof resetQuizEditing==='function')resetQuizEditing();
   currentUser=u?{
     id:u.id,
     app_metadata:{smart_import_admin:u.app_metadata?.smart_import_admin===true},
@@ -1748,6 +1749,7 @@ async function insertEditorImages(editorEl,files){
     }
     added++;
   }
+  if(added&&editorEl.id==='quizExplEditor')editorEl.dispatchEvent(new Event('input',{bubbles:true}));
   if(added)toast('Đã chèn '+added+' hình ảnh vào bài soạn');
 }
 function extractClipboardImages(ev){

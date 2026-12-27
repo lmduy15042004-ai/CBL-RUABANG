@@ -1,8 +1,54 @@
 // Requires playwright and jszip. Set CBL_TEST_WEBKIT=1 for an additional WebKit run.
 const assert=require('node:assert/strict'),fs=require('node:fs'),pw=require('playwright');
+async function testGroup(browser,engine){
+  const page=await browser.newPage({viewport:{width:engine==='webkit'?375:1300,height:812}});
+  await page.route('https://study.invalid/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><main></main><dialog></dialog>'}));
+  await page.goto('https://study.invalid/');
+  await page.clock.install();
+  await page.addStyleTag({path:'quiz-personal.css'});
+  await page.evaluate(()=>{
+    const quiz={id:'group',title:'Sản',shared:true,updatedAt:'2026-01-01T00:00:00Z',questions:[
+      {id:'q',num:1,stem:'Theo dõi thai',options:{A:'EFM',B:'MRI',C:'Khác',D:'X',E:'Điện tim'},refAnswer:'A,E',explanationHtml:''}]};
+    Object.assign(window,{S:{quizzes:[quiz]},currentUser:{id:'a'},page:'review',esc:String,clean:String,
+      btn:()=>'',ic:()=>'',fmt:()=>'',sub:()=>({name:'Sản'}),note:()=>null,$:s=>document.querySelector(s),
+      getMemberName:()=> 'Tester',bindRichImagePaste(){},toast:console.log,persist:async()=>{},
+      dlg:document.querySelector('dialog'),modal:(_,html)=>{dlg.innerHTML=html;dlg.showModal()},
+      sent:[],getSbClient:()=>({from:()=>({update:row=>({eq(){return this},select:async()=>{
+        sent.push(structuredClone(row));return {data:[{updated_at:row.updated_at}]};
+      }})})})});
+  });
+  for(const path of ['quiz-module.js','quiz-personal.js','quiz-personal-tools.js','quiz-search.js'])await page.addScriptTag({path});
+  await page.evaluate(()=>{
+    Object.assign(quizState,{mode:'take',activeId:'group',qIdx:0});
+    window.draw=()=>{document.querySelector('main').innerHTML=renderQuizTakeScreen(quizById('group'));bindQuizTakeEditors()};
+    draw();
+    const range=document.createRange();
+    range.selectNodeContents(document.querySelector('.q-stem'));
+    getSelection().removeAllRanges();getSelection().addRange(range);
+    document.querySelector('[data-pq-mark=add]').click();
+  });
+  assert.equal(await page.textContent('.q-stem mark'),'Theo dõi thai');
+  await page.fill('#quizExplEditor','Nhịp giảm bất định');
+  await page.clock.runFor(10000);
+  await page.waitForFunction(()=>sent.length===1);
+  await page.evaluate(()=>draw());
+  assert.equal(await page.textContent('#quizExplEditor'),'Nhịp giảm bất định');
+  assert.equal(await page.evaluate(()=>sent[0].payload.questions[0].groupHighlight.marks[0].text),'Theo dõi thai');
+  await page.evaluate(()=>{quizById('group').personalFirst=true;openStudySearch()});
+  await page.fill('#studyLookup input','"nhip giam"');
+  await page.clock.runFor(200);
+  await page.click('[data-hit="0"]',{timeout:4000});
+  assert.match(await page.innerText('#studyLookup article'),/Điện tim/);
+  assert.equal(await page.evaluate(()=>sent.length),1);
+  assert.equal(await page.evaluate(()=>quizById('group').questions[0].selected),undefined);
+  console.log('PASS',engine,'group highlights, 10s idle autosave, read-only accent-free lookup and multiple answers');
+  await page.close();
+}
+
 async function test(engine){
   const browser=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH}:{});
   try{
+    await testGroup(browser,engine);
     const page=await browser.newPage();
     await page.route('https://test.invalid/',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));
     await page.goto('https://test.invalid/');

@@ -320,7 +320,7 @@ async function syncUserStudyStateImpl(silent = true) {
 
     if (changed) {
       await persist();
-      if (!dlg.open && document.activeElement?.id !== 'pqReason') render();
+      if (!dlg.open && !['pqReason','quizExplEditor'].includes(document.activeElement?.id)) render();
     }
     if (needsPush) scheduleStudyStateSync(300);
     if (!silent) toast('Đã đồng bộ tiến độ & lịch sử ôn tập!');
