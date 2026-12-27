@@ -29,7 +29,8 @@ function paiParse(records){
     if(choice&&note){current.notes.push(t);continue;}
     if(choice){
       note=false;
-      if(/^[A-H]$/i.test(choice[1]))current.explicit.push(choice[1].toUpperCase());
+      const keys=choiceLetters(choice[1]);
+      if(keys.length)current.explicit.push(keys.join('/'));
       else if(choice[1])current.ambiguous=true;
       continue;
     }
@@ -100,7 +101,7 @@ function paiPlan(parsed,questions,quizId){
   for(const [q,rows] of matches){
     if(rows.length>1){for(const r of rows)reject(r,'nhiều dòng cùng trỏ đến một câu.');continue;}
     const r=rows[0];
-    if(r.ambiguous||r.selected&&!q.options[r.selected]){reject(r,r.table?'chỉ ghi một đáp án hợp lệ, không kèm dấu * hoặc nhiều lựa chọn.':'đáp án hoặc độ tự tin không rõ.');continue;}
+    if(r.ambiguous||r.selected&&!choiceValid(q,r.selected)){reject(r,r.table?'ghi đáp án như A hoặc A/C, không kèm dấu * hay dấu chọn mâu thuẫn.':'đáp án hoặc độ tự tin không rõ.');continue;}
     if(r.unsupported){reject(r,'hình hoặc nét viết chưa đọc được.');continue;}
     const images=r.images.filter(id=>!(q.stemImages||[]).includes(pool[id]));
     if(r.ink)issues.push('Câu '+r.num+': kiểm tra nét viết.');
@@ -199,13 +200,14 @@ async function paiWordTables(doc,byParagraph,pool){
     answers.delete(q.sourceLocation);
     const {num,table,marks,parts,ans,notes,duplicate}=data;
     const raw=text(ans).replace(/^(?:đáp án|chọn|answer)\s*[:=]?\s*/iu,'').toUpperCase();
-    const choices=[...new Set([...marks,...(raw?[raw]:[])])];
+    const answer=choiceLetters(raw).join('/');
+    const choices=[...new Set([...marks,...(answer?[answer]:[])])];
     const extra=[...ans,...notes];
     const images=[...new Set([...q.sourceImageRefs,...extra.flatMap(r=>r.images)])];
     const reason=[...notes.map(r=>r.text),...[...parts,...extra].map(r=>r.comment)].map(paiText).filter(Boolean).join('\n');
     records.push({tableRow:{num:records.length+1,table,sourceNum:num,sourceRow:q.sourceLocation.row,section:q.sourceSection,duplicate,
       stem:paiNorm(q.stem),options:q.options,images,figureIds:q.sourceImageRefs,reason,confidence:'',
-      selected:choices[0]||'',ambiguous:choices.length>1||!!raw&&!/^[A-H]$/.test(raw),
+      selected:choices[0]||'',ambiguous:choices.length>1||!!raw&&!answer,
       unsupported:[...parts,...extra].some(r=>r.unsupported)||q.importIssues.some(s=>s.includes('Trùng nhãn')),
       ink:extra.some(r=>r.images.length||r.ink)}});
   }
@@ -624,6 +626,7 @@ function paiApply(row,qz,plan,pool){
     p.importImages||={};p.importRevisions||={};
     for(const id of item.images)p.importImages[id]||=pool[id];
     Object.assign(d,next);
+    if(choiceLetters(item.selected).length>1)d.multiSelect=true;
     if(item.selected)d.question=pqSnapshot(q);
     (p.importRevisions[q.id]||=[]).push({...next,images:next.importImages,base:item.meta?.base,at:new Date().toISOString()});
     pqRecord(row,q);changed++;
@@ -704,7 +707,7 @@ function paiOpen(qz,row){
   if(paiJobs.has(key)){toast('Bài làm đang được phân tích.');return;}
   if(paiPrepared.has(key)){paiShow(qz,row,paiPrepared.get(key));return;}
   const signature=paiSignature(qz);
-  modal('Nhập bài làm','<p>Chọn Word, PDF hoặc ảnh bài làm. Với bảng Word, giữ cột STT, Câu hỏi, Đáp án và ghi một chữ A–H vào ô đáp án cá nhân. Giữ nguyên câu hỏi, hình và các lựa chọn. Ghi “Đáp án: B”, “Chọn B” hoặc đặt ✓ trước lựa chọn. In đậm và đổi màu không được tính là đáp án. Bài chỉ lưu dưới dạng nháp.</p><input type="file" id="paiFile" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"><p class="muted">Ảnh và PDF scan được thử OCR trên thiết bị. Nếu quản trị viên đã bật Vision, tối đa 4 vùng ghi chú khó nhận diện có thể được gửi đến dịch vụ AI; không gửi cả file. Kiểm tra lại trước khi lưu.</p><p id="paiStatus" role="status"></p>');
+  modal('Nhập bài làm','<p>Chọn Word, PDF hoặc ảnh bài làm. Với bảng Word, giữ cột STT, Câu hỏi, Đáp án và ghi A hoặc A/C vào ô đáp án cá nhân. Giữ nguyên câu hỏi, hình và các lựa chọn. Ghi “Đáp án: B”, “Chọn B” hoặc đặt ✓ trước lựa chọn. In đậm và đổi màu không được tính là đáp án. Bài chỉ lưu dưới dạng nháp.</p><input type="file" id="paiFile" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"><p class="muted">Ảnh và PDF scan được thử OCR trên thiết bị. Nếu quản trị viên đã bật Vision, tối đa 4 vùng ghi chú khó nhận diện có thể được gửi đến dịch vụ AI; không gửi cả file. Kiểm tra lại trước khi lưu.</p><p id="paiStatus" role="status"></p>');
   document.getElementById('paiFile').onchange=async ev=>{
     const file=ev.target.files[0];if(!scope.active()||!file||paiJobs.has(key))return;
     const baselines=new Map(qz.questions.map(q=>[q.id,paiBaseline(row,q)]));
@@ -723,7 +726,7 @@ function paiOpen(qz,row){
       if(!active||active.icon_id!==row.icon_id||signature!==paiSignature(latest))throw Error('Bộ đề đã thay đổi. Vui lòng nhập lại.');
       const plan=paiPlan(parsed,latest.questions,latest.id);
       paiPreview(plan,active,latest,baselines);
-      if(!plan.items.length&&!plan.issues.length)throw Error(parsed.rows.length?'Đã đọc '+parsed.rows.length+' câu nhưng chưa thấy đáp án hay ghi chú. Điền một chữ vào cột Đáp án hoặc ghi “Đáp án: B”.':'Chưa nhận diện được câu nào. Hãy kiểm tra định dạng hoặc nhập trực tiếp.');
+      if(!plan.items.length&&!plan.issues.length)throw Error(parsed.rows.length?'Đã đọc '+parsed.rows.length+' câu nhưng chưa thấy đáp án hay ghi chú. Điền A hoặc A/C vào cột Đáp án hoặc ghi “Đáp án: B”.':'Chưa nhận diện được câu nào. Hãy kiểm tra định dạng hoặc nhập trực tiếp.');
       const prepared={scope,owner,key,signature,plan,result};paiPrepared.set(key,prepared);
       if(quizState.activeId!==qz.id||page!=='review'||!status?.isConnected){toast('Đã phân tích. Bấm Nhập bài làm để kiểm tra và xác nhận.');return;}
       paiShow(latest,active,prepared);

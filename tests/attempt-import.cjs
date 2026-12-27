@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const ctx=vm.createContext({console,structuredClone,window:{addEventListener(){}},document:{addEventListener(){}},setInterval(){},clearTimeout(){},setTimeout(){},currentUser:{id:'owner'},quizOptionKeys:q=>Object.keys(q.options||{}),esc:s=>String(s)});
-vm.runInContext(fs.readFileSync('quiz-attempt-import.js','utf8')+'\n'+fs.readFileSync('quiz-personal.js','utf8'),ctx);
+vm.runInContext(fs.readFileSync('quiz-choices.js','utf8')+'\n'+fs.readFileSync('quiz-attempt-import.js','utf8')+'\n'+fs.readFileSync('quiz-personal.js','utf8'),ctx);
 const run=s=>vm.runInContext(s,ctx);
 run(`const qs=[{id:'q1',num:1,stem:'Question',options:{A:'one',B:'two'}},{id:'q2',num:2,stem:'Question 2',options:{A:'one',B:'two'}}];
 const qz={id:'quiz1',questions:qs};
@@ -49,3 +49,6 @@ console.log('PASS personal attempt import: explicit and marked choices, note-onl
 
 assert.equal(run("parse(['Câu 1 : Question','A. one','B. two','Đáp án: B']).items[0].selected"),'B');
 assert.equal(run("paiParse(Array.from({length:13},()=>({images:['img']}))).issues.length"),1);
+
+assert.equal(run("parse(['Câu 1. Question','A. one','B. two','Đáp án: B/A']).items[0].selected"),'A/B');
+assert.equal(run("parse(['Câu 1. Question','A. one','B. two','Đáp án: A/F']).items.length"),0);

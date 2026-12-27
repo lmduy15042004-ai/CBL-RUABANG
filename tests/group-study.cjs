@@ -8,7 +8,7 @@ const ctx=vm.createContext({console,window:{addEventListener(){}},document:{addE
   getMemberName:()=>'member',bindRichImagePaste(){},getSbClient:()=>null,persist:async()=>{},structuredClone,S,
   setInterval(){},setTimeout:(f,t)=>{timers.set(f,t);return f},clearTimeout:f=>timers.delete(f)});
 const run=s=>vm.runInContext(s,ctx);
-for(const f of ['quiz-module.js','quiz-personal.js'])run(fs.readFileSync(f,'utf8'));
+for(const f of ['quiz-choices.js','quiz-module.js','quiz-personal.js'])run(fs.readFileSync(f,'utf8'));
 run("Object.assign(quizState,{mode:'take',activeId:'quiz',qIdx:0});bindQuizTakeEditors()");
 editor.innerHTML='Đang ghi';
 listeners.input?.({isComposing:true});
@@ -56,3 +56,7 @@ console.log('PASS accent folding, multi-key answers, phrase boundaries and numer
   assert.match(run("quizById('quiz').syncError"),/40001/);
   console.log('PASS local durability, scope, legacy repeat edit, stale remote conflict');
 })().catch(e=>{console.error(e);process.exitCode=1});
+assert.equal(run("isAnswerMatch('A','A/C')"),false);
+assert.equal(run("isAnswerMatch('C/A','A, C')"),true);
+assert.equal(run("isAnswerMatch('A/B/C','A/C')"),false);
+assert.equal(run("isAnswerMatch('B','B')"),true);

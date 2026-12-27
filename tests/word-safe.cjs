@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const ctx=vm.createContext({console,structuredClone,window:{addEventListener(){}},document:{addEventListener(){}},setInterval(){},clearTimeout(){},setTimeout(){},currentUser:{id:'owner'},quizOptionKeys:q=>Object.keys(q.options||{}),esc:s=>String(s)});
-vm.runInContext(fs.readFileSync('quiz-attempt-import.js','utf8')+'\n'+fs.readFileSync('quiz-personal.js','utf8'),ctx);
+vm.runInContext(fs.readFileSync('quiz-choices.js','utf8')+'\n'+fs.readFileSync('quiz-attempt-import.js','utf8')+'\n'+fs.readFileSync('quiz-personal.js','utf8'),ctx);
 const run=s=>vm.runInContext(s,ctx);
 run(`const q={id:'stable',num:21,stem:'Na+?',options:{A:'High',B:'Low'}}, qz={id:'quiz',questions:[q]};
 const row={payload:{drafts:{stable:{selected:'A',reason:'old',confidence:'sure',question:pqSnapshot(q)}}}};

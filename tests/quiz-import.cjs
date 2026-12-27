@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../quiz-module.js'), 'utf8');
 const env = vm.createContext({console, window: {addEventListener(){}}, document: {addEventListener(){}}, setInterval(){}, setTimeout, clearTimeout, AbortController, Blob, File, structuredClone});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../quiz-choices.js'),'utf8'),env);
 vm.runInContext(source, env);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../quiz-personal.js'), 'utf8'), env);
 const call = (name, ...args) => env[name](...args);

@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const code=fs.readFileSync('quiz-personal.js','utf8');
+const code=fs.readFileSync('quiz-choices.js','utf8')+'\n'+fs.readFileSync('quiz-personal.js','utf8');
 function app(storage=new Map()){
   const timers=new Map(), events={}, writes=[], messages=[], reads=[];
   const qz={id:'quiz',shared:true,personalFirst:true,questions:[{id:'q',num:1,options:{A:'alpha'}}]};
@@ -252,6 +252,21 @@ test('answer editor hides routine saves without hiding errors or changing the pr
   assert.equal(el.hidden,true);
   assert.equal(el.textContent,'');
   assert.equal(a.writes.length,2);
+});
+test('legacy question supports multi-select without losing history or notes',async()=>{
+  const storage=new Map(),a=app(storage);
+  a.ctx.qz.questions[0].options.D='delta';
+  await a.run("pqFetch(qz)");
+  a.run("pqIcon='koi'");
+  await a.run("pqHandle('pqMulti','')");
+  await a.run("pqHandle('pqOption','D')");
+  const d=a.run('pqOwn(qz).payload.drafts.q');
+  assert.equal(d.selected,'A/D');
+  assert.equal(d.reason,'first');
+  assert.equal(a.run('pqOwn(qz).payload.histories.q[0].selected'),'A');
+  a.run('pqLeave(qz,pqOwn(qz))');
+  const b=app(storage);
+  assert.equal((await b.run("pqRestore(qz.id,'koi')")).payload.drafts.q.selected,'A/D');
 });
 test('notes before the first choice survive selection, revision, navigation and reload',async()=>{
   const storage=new Map(),a=app(storage);
