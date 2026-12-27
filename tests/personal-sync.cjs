@@ -273,3 +273,33 @@ test('notes before the first choice survive selection, revision, navigation and 
   const b=app(storage);
   assert.equal((await b.run("pqRestore(qz.id,'koi')")).payload.drafts.q.reason,note);
 });
+test('phone follows confirmed desktop changes, defers while typing and never overwrites a pending draft',async()=>{
+  const pc=app(),phone=app();
+  await pc.run('pqFetch(qz)');await phone.run('pqFetch(qz)');
+  pc.run("pqIcon='koi'");phone.run("pqIcon='koi'");
+  let renders=0,reads=0;
+  phone.ctx.render=()=>renders++;
+  phone.sb.from=()=>({select:cols=>({eq:()=>{
+    reads++;
+    const reply=()=>({data:[structuredClone(phone.cloud.rows[0])]});
+    return {in:reply,then:f=>f(reply())};
+  }})});
+  await pc.run("pqOwn(qz).payload.drafts.q.reason='desktop';pqTouch(pqOwn(qz),true)");
+  phone.cloud.rows[0]=structuredClone(pc.run("pqServer(pqOwn(qz))"));
+  phone.ctx.document.activeElement={id:'pqReason'};
+  await phone.run('pqFollow()');assert.equal(reads,0);
+  phone.ctx.document.activeElement=null;
+  await phone.events.focus();
+  assert.equal(phone.run('pqOwn(qz).payload.drafts.q.reason'),'desktop');
+  assert.equal(renders,1);
+  await phone.run('pqFollow()');assert.equal(renders,1);
+  phone.run("pqOwn(qz).payload.drafts.q.reason='phone';pqTouch(pqOwn(qz))");
+  const before=reads;await phone.run('pqFollow()');assert.equal(reads,before);
+  assert.equal(phone.run('pqOwn(qz).payload.drafts.q.reason'),'phone');
+});
+test('first confirmation on a second device caches the server draft offline',async()=>{
+  const a=app();a.ctx.dlg={close(){}};a.ctx.quizState.mode='personalHub';
+  await a.run("pqHandle('pqConfirm','koi')");
+  const b=app(a.storage);
+  assert.equal((await b.run("pqRestore(qz.id,'koi')")).payload.drafts.q.reason,'first');
+});

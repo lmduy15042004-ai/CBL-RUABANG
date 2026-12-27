@@ -165,7 +165,7 @@ async function paiDocx(file){
       if(!cache.has(path)){
         const bytes=await zip.file(path)?.async('uint8array'),ext=path.split('.').pop().toLowerCase();
         const mime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'}[ext];
-        if(!bytes||!mime||bytes.length>PAI_MAX_IMAGE_BYTES){cache.set(path,null);continue;}
+        if(!bytes||!mime||bytes.length>PAI_MAX_IMAGE_BYTES){cache.set(path,null);unsupported=true;continue;}
         const id=await paiDigest(bytes);
         const b64=await zip.file(path).async('base64');cache.set(path,{id,src:'data:'+mime+';base64,'+b64});
       }
