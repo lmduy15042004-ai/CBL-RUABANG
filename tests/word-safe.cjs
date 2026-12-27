@@ -41,3 +41,5 @@ Object.assign(ctx,{crypto:require('node:crypto').webcrypto,TextEncoder});
   assert.deepEqual([...state],[1,1,0,1]);
   console.log('PASS corrected Word copy, unchanged duplicate, web edit after import');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+assert.equal(run("plan([...lines,'Giải thích: cân nhắc','Chọn B']).items[0].selected"),'');
+assert.equal(run("plan([...lines,'Đáp án: A']).requiresOrigin"),true);

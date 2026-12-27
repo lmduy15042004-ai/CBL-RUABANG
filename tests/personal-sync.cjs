@@ -14,12 +14,12 @@ function app(storage=new Map()){
       assert.equal(name,'quiz_personal_patch');writes.push(args);return cloud.send(args);
     }
   };
-  const ctx=vm.createContext({qz,row,crypto,structuredClone,console,currentUser:{id:'u'},getSbClient:()=>sb,
+  const ctx=vm.createContext({qz,row,crypto,IDBKeyRange:{bound(){}},structuredClone,console,currentUser:{id:'u'},getSbClient:()=>sb,
     quizCloudRequest:async r=>r,quizCloudError:e=>e.message,quizById:()=>qz,quizOptionKeys:q=>Object.keys(q.options),
     quizState:{activeId:'quiz',mode:'personal',qIdx:0},page:'review',render(){},toast:s=>messages.push(s),
     window:{addEventListener:(name,f)=>events[name]=f},document:{addEventListener(){},getElementById(){},querySelector(){}},
     setTimeout:(f,d)=>{timers.set(f,d);return f;},clearTimeout:f=>timers.delete(f),setInterval:f=>events.poll=f,navigator:{onLine:true},
-    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
+    localStorage:{get length(){return storage.size;},key:i=>[...storage.keys()][i],removeItem:k=>storage.delete(k),getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
   const run=src=>vm.runInContext(src,ctx);
   run(code);
   const tick=async delay=>{const [[f,d]]=timers;assert.equal(d,delay);timers.delete(f);await f();await new Promise(setImmediate);};
@@ -110,6 +110,7 @@ test('quota failure restores draft from workspace IndexedDB; a late ACK cannot a
     a.ctx.localStorage.setItem=()=>{throw Error('quota');};
     a.ctx.ensureDb=async()=>({transaction:()=>{
       const tx={objectStore:()=>({
+        delete:k=>db.delete(k),getAllKeys:()=>{const req={result:[...db.keys()]};queueMicrotask(()=>req.onsuccess());return req;},
         put:(v,k)=>{db.set(k,structuredClone(v));queueMicrotask(()=>tx.oncomplete());},
         get:k=>{const req={result:structuredClone(db.get(k))};queueMicrotask(()=>req.onsuccess());return req;}
       })};return tx;
@@ -129,7 +130,8 @@ test('quota failure restores draft from workspace IndexedDB; a late ACK cannot a
   assert.equal(b.run('pqCanReview(qz)'),false);
 });
 test('legacy draft survives a newer local timestamp, never replayed into another project',async()=>{
-  const a=app();a.ctx.getSbConfig=()=>({url:'https://one.invalid'});
+  // The original member explicitly adopts the unscoped draft for project one.
+  const a=app();a.ctx.confirm=()=>true;a.ctx.getSbConfig=()=>({url:'https://one.invalid'});
   a.row.updated_at='2026-02-01T00:00:00Z';a.row.payload.drafts.q.reason='legacy';
   a.storage.set('cbl-personal-quiz-v1:u:quiz:koi',JSON.stringify(a.row));
   await a.run('pqFetch(qz)');
@@ -162,4 +164,69 @@ test('only absent RPC permits legacy CAS; zero affected rows never reports succe
   assert.equal(await a.run('pqTouch(pqOwnAny(qz),true)'),false);
   assert.deepEqual(filters,{quiz_id:'quiz',icon_id:'koi',user_id:'u',updated_at:a.row.updated_at});
   assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+});
+test('lost ACK recovery keeps confirmed baseline independent of later edits and submission',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  a.cloud.send=async()=>({error:Error('timeout')});
+  await a.run('pqTouch(pqOwnAny(qz),true)');
+  a.cloud.rows[0].payload._syncId=a.writes[0].p_patch.meta._syncId;
+  await a.run('pqFetch(qz)');
+  await a.run("pqOwnAny(qz).payload.drafts.q.reason='revised';pqHandle('pqSubmit')");
+  assert.equal(a.run('pqCanReview(qz)'),false);
+  assert.equal(a.writes[1].p_patch.drafts.q.reason,'revised');
+  assert.deepEqual(Array.from(a.writes[1].p_patch.meta.submittedIds),['q']);
+});
+test('a late missing RPC response must not trigger a legacy update in another project',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  const hold=Promise.withResolvers();a.cloud.send=()=>hold.promise;
+  let updates=0;a.sb.from=()=>{updates++;throw Error('unexpected fallback');};
+  const job=a.run('pqTouch(pqOwnAny(qz),true)');await new Promise(setImmediate);
+  a.ctx.getSbConfig=()=>({url:'other'});a.run('pqEnsureSessionScope()');
+  hold.resolve({error:{code:'PGRST202'}});await job;
+  assert.equal(updates,0);
+});
+test('a stale tab cannot replace a pending edit with a fetch or a conflicting ACK',async()=>{
+  const a=app(),b=app(a.storage);
+  await a.run('pqFetch(qz)');await b.run('pqFetch(qz)');
+  a.run("pqOwnAny(qz).payload.drafts.q.reason='private A';pqTouch(pqOwnAny(qz))");
+  await b.run('pqFetch(qz)');
+  await b.run("pqOwnAny(qz).payload.drafts.q.reason='other B';pqTouch(pqOwnAny(qz),true)");
+  const reopened=app(a.storage);reopened.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';
+  await reopened.run('pqFetch(qz)');
+  assert.equal(reopened.run('pqOwnAny(qz).payload.drafts.q.reason'),'private A');
+  assert.match(reopened.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+});
+test('unknown project requires adoption, even older divergent drafts survive quota exhaustion',async()=>{
+  const a=app();a.ctx.getSbConfig=()=>({url:'other'});a.ctx.confirm=()=>false;
+  const key='cbl-personal-quiz-v1:u:quiz:koi';
+  a.row.payload.drafts.q.reason='legacy';a.storage.set(key,JSON.stringify(a.row));
+  a.cloud.rows=[];await a.run('pqFetch(qz)');await a.run('pqFlushAll()');
+  assert.equal(a.writes.length,0);assert.equal(a.storage.has(key+':project'),false);
+  const b=app(a.storage);b.ctx.getSbConfig=a.ctx.getSbConfig;b.ctx.confirm=()=>true;
+  b.ctx.localStorage.setItem=()=>{throw Error('quota');};
+  b.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';
+  await b.run('pqFetch(qz)');
+  assert.equal(b.run('pqOwnAny(qz).payload.drafts.q.reason'),'legacy');
+  assert.match(b.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+});
+test('offline confirmed icon restores draft, fetches base before sending edits',async()=>{
+  const a=app();await a.run('pqFetch(qz)');await a.run('pqTouch(pqOwnAny(qz),true)');
+  const b=app(a.storage);b.ctx.dlg={close(){}};b.ctx.quizState.mode='personalHub';
+  const from=b.sb.from;b.sb.from=()=>{throw Error('offline');};
+  await b.run("pqHandle('pqConfirm','koi')");
+  assert.equal(b.ctx.quizState.mode,'personal');
+  b.run("pqOwnAny(qz).payload.drafts.q.reason='offline';pqTouch(pqOwnAny(qz))");
+  await b.run('pqFlushAll()');assert.equal(b.writes.length,0);
+  b.sb.from=from;b.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';
+  await b.run('pqFlushAll()');await b.run('pqFlushAll()');
+  assert.equal(b.writes[0].p_base,b.cloud.rows[0].updated_at);
+  assert.equal(b.writes[0].p_patch.drafts.q.reason,'offline');
+});
+test('scoped pending data takes priority over an unrelated unscoped legacy draft',async()=>{
+  const a=app();a.ctx.getSbConfig=()=>({url:'first'});await a.run('pqFetch(qz)');
+  a.run("pqTouch(pqOwnAny(qz))");
+  const b=app(a.storage);b.ctx.getSbConfig=a.ctx.getSbConfig;
+  b.storage.set('cbl-personal-quiz-v1:u:quiz:koi',JSON.stringify(a.row));
+  let asked=0;b.ctx.confirm=()=>{asked++;return false;};
+  await b.run('pqFetch(qz)');assert.equal(asked,0);
 });

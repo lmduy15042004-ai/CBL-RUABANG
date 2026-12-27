@@ -28,6 +28,7 @@ const qz={id:'quiz',questions:Array.from({length:7},(_,i)=>({num:i+1,id:'q'+i,st
     }}};
     queueMicrotask(()=>req.onsuccess());return req;
   }};
+  let project='first';ctx.getSbConfig=()=>({url:project});
   const pending=await ctx.paiStoreImages(row,qz,plan,pool,'owner');
   assert.equal(pending[a],'quiz/owner/'+a+'.png');
   assert.equal(plan.pendingImages,1);
@@ -35,7 +36,9 @@ const qz={id:'quiz',questions:Array.from({length:7},(_,i)=>({num:i+1,id:'q'+i,st
   ctx.getSbClient=()=>({storage:{from:()=>({upload:async(path,blob)=>{retries.push([path,await blob.text()]);return {};}})}});
   ctx.currentUser.id='other';await ctx.paiRetryImages();
   assert.equal(retries.length,0);
-  ctx.currentUser.id='owner';await ctx.paiRetryImages();await ctx.paiRetryImages();
+  ctx.currentUser.id='owner';project='second';await ctx.paiRetryImages();
+  assert.equal(retries.length,0);
+  project='first';await ctx.paiRetryImages();await ctx.paiRetryImages();
   assert.deepEqual(retries,[[pending[a],'a']]);
   console.log('PASS durable queue retries only for original owner, clears on success');
   const records=[],file={pool:{},stats:{vision:0,ocr:0}};
@@ -60,6 +63,19 @@ const qz={id:'quiz',questions:Array.from({length:7},(_,i)=>({num:i+1,id:'q'+i,st
   assert.equal(parsed.rows[3].selected,'');
   assert.equal(file.stats.vision,4);
   console.log('PASS bounded unique regions, distinct local/AI conflicts, valid options only');
+  ctx.loadScriptOnce=async()=>{};
+  for(const text of ['Answer: B','Giải thích: ghi chú','session reset']){
+    regions=null;
+    ctx.window.Tesseract={createWorker:async()=>({terminate:async()=>{},recognize:async()=>{
+      if(text==='session reset')ctx.paiClearSession();
+      return {data:{confidence:95,text:text+'\n'}};
+    }})};
+    const single=ctx.paiParse(records.slice(0,3));
+    await ctx.paiVision(single,{pool:file.pool,word:true},qz,'owner');
+    assert.equal(regions,null);
+    if(text==='Answer: B')assert.equal(single.rows[0].selected,'B');
+    if(text.startsWith('Giải'))assert.equal(single.rows[0].reason,'ghi chú');
+  }
   let trace='';
   ctx.DOMParser=class{parseFromString(){return {getElementsByTagName:()=>[],getElementsByTagNameNS:(_,name)=>name==='trace'?[{textContent:trace}]:[]};}};
   ctx.document.createElement=()=>({getContext:()=>({fillRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},drawImage(){}}),toDataURL:()=>pool[b]});

@@ -41,16 +41,22 @@ function pqGroupReady(qz) {
 }
 function pqCanReview(qz) { const own=(pqServerRows.get(qz.id)||[]).find(r=>r.user_id===currentUser?.id);return pqProgress(qz,own).done; }
 function pqLocalKey(qid,icon,user) { return 'cbl-personal-quiz-v1:'+(pqProject()?pqProject()+':':'')+user+':'+qid+':'+icon; }
-function pqReadLocal(qid,icon) {
+const pqDeclined=new Set();
+function pqReadLocal(qid,icon,allowLegacy=false) {
   try {
     const legacy='cbl-personal-quiz-v1:'+currentUser?.id+':'+qid+':'+icon;
     const key=pqLocalKey(qid,icon,currentUser?.id);
     let value=localStorage.getItem(key);
-    if(!value && legacy!==key){
+    if(allowLegacy&&!value&&legacy!==key&&!pqDeclined.has(key)){
       const bound=localStorage.getItem(legacy+':project');
       if(bound&&bound!==pqProject())return null;
       value=localStorage.getItem(legacy);
-      if(value&&!bound)localStorage.setItem(legacy+':project',pqProject());
+      if(value&&!bound){
+        if(!confirm('Có bản nháp cũ chưa rõ dự án cho '+pqMember(icon).label+'. Bạn xác nhận bản nháp thuộc '+pqProject()+' và muốn khôi phục ở đây?')){
+          pqDeclined.add(key);return null;
+        }
+        try{localStorage.setItem(legacy+':project',pqProject());}catch{}
+      }
     }
     const raw=JSON.parse(value||'null');
     return raw && raw.user_id===currentUser?.id && raw.quiz_id===qid && raw.icon_id===icon && raw.payload ? raw:null;
@@ -80,49 +86,72 @@ function pqNotify(row){
   const el=document.getElementById?.('pqSync');
   if(el)el.textContent=pqSyncStatus({id:row.quiz_id});
 }
-const pqLocalWrites=new Map();
+// Each unsent operation owns its key. A stale tab may update the confirmed
+// cache, but only the editor of an operation retires its pending copy.
+const pqLocalWrites=new Map(),pqSavedKeys=new WeakMap();
 async function pqRestore(qid,icon){
-  const owner=currentUser?.id,key=pqLocalKey(qid,icon,owner);
-  const local=pqReadLocal(qid,icon);
-  if(typeof ensureDb!=='function')return local;
+  const owner=currentUser?.id,key=pqLocalKey(qid,icon,owner),prefix=key+':pending:';
+  const copies=[];
+  function collect(value,k){
+    if(value?.user_id!==owner||value.quiz_id!==qid||value.icon_id!==icon||!value.payload)return;
+    if(k.startsWith(prefix))pqSavedKeys.set(value,k);
+    copies.push(value);
+  }
+  collect(pqReadLocal(qid,icon),key);
   try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);
+      if(k?.startsWith(prefix))collect(JSON.parse(localStorage.getItem(k)),k);
+    }
+  }catch{}
+  if(typeof ensureDb==='function')try{
     await pqLocalWrites.get(key);
     const db=await ensureDb();
-    const copy=await new Promise((resolve,reject)=>{
-      const req=db.transaction('workspace').objectStore('workspace').get(key);
+    const read=operation=>new Promise((resolve,reject)=>{
+      const req=operation(db.transaction('workspace').objectStore('workspace'));
       req.onsuccess=()=>resolve(req.result);
       req.onerror=()=>reject(req.error);
     });
-    if(copy?.user_id===owner&&copy.quiz_id===qid&&copy.icon_id===icon&&copy.payload&&
-      (!local||copy._savedAt>=(local._savedAt||0)))return copy;
+    collect(await read(store=>store.get(key)),key);
+    const keys=await read(store=>store.getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff')));
+    for(const k of keys)if(typeof k==='string'&&k.startsWith(prefix))collect(await read(store=>store.get(k)),k);
   }catch{}
-  return local;
+  return copies.sort((a,b)=>Number(!!b._pending)-Number(!!a._pending)||(b._savedAt||0)-(a._savedAt||0))[0];
 }
-function pqWriteLocal(row) {
-  const key=pqKey(row.quiz_id,row.icon_id), storageKey=pqLocalKey(row.quiz_id,row.icon_id,row.user_id);
+function pqWriteLocal(row,previous=row){
+  const key=pqKey(row.quiz_id,row.icon_id), queueKey=pqLocalKey(row.quiz_id,row.icon_id,row.user_id);
+  const storageKey=row._pending?queueKey+':pending:'+row._pending.id:queueKey;
+  const old=pqSavedKeys.get(previous);
+  const retire=old&&old!==storageKey?old:null;
+  if(row._pending)pqSavedKeys.set(row,storageKey);else pqSavedKeys.delete(row);
   const generation=pqGeneration;
   row._savedAt=Math.max(Date.now(),(row._savedAt||0)+1);
   row._confirmed=!row._pending;
+  let saved=false;
   try {
     localStorage.setItem(storageKey,JSON.stringify(row));
+    saved=true;
     pqStorageErrors.delete(key);
-    return;
-  } catch { pqStorageErrors.add(key); }
-  if(typeof ensureDb!=='function')return;
-  const snapshot=structuredClone(row);
-  const job=Promise.resolve(pqLocalWrites.get(storageKey)).then(async()=>{
+    if(retire)localStorage.removeItem(retire);
+  } catch { if(!saved)pqStorageErrors.add(key); }
+  if(typeof ensureDb!=='function'||(saved&&!retire))return;
+  const snapshot=saved?null:structuredClone(row);
+  const job=Promise.resolve(pqLocalWrites.get(queueKey)).then(async()=>{
     const db=await ensureDb();
     await new Promise((resolve,reject)=>{
       const tx=db.transaction('workspace','readwrite');
       tx.oncomplete=resolve;
       tx.onerror=tx.onabort=()=>reject(tx.error);
-      tx.objectStore('workspace').put(snapshot,storageKey);
+      const store=tx.objectStore('workspace');
+      if(snapshot)store.put(snapshot,storageKey);
+      if(retire)store.delete(retire);
     });
-    if(pqLocalWrites.get(storageKey)===job&&generation===pqGeneration){
+    if(!saved&&retire)localStorage.removeItem(retire);
+    if(pqLocalWrites.get(queueKey)===job&&generation===pqGeneration){
       pqStorageErrors.delete(key);pqNotify(row);
     }
-  }).catch(()=>{}).finally(()=>{if(pqLocalWrites.get(storageKey)===job)pqLocalWrites.delete(storageKey);});
-  pqLocalWrites.set(storageKey,job);
+  }).catch(()=>{}).finally(()=>{if(pqLocalWrites.get(queueKey)===job)pqLocalWrites.delete(queueKey);});
+  pqLocalWrites.set(queueKey,job);
 }
 function pqSetRow(row) {
   const rows=pqRows.get(row.quiz_id)||[];
@@ -156,19 +185,26 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
   if(!pqOwnAny(qz)&&!pqServerRows.has(qz.id)){
     const copies=await Promise.all(PQ_MEMBERS.map(m=>pqRestore(qz.id,m.id)));
     if(!active())return false;
+    if(!copies.some(Boolean)){
+      for(const member of PQ_MEMBERS){
+        const legacy=pqReadLocal(qz.id,member.id,true);
+        if(legacy){copies.push(legacy);break;}
+      }
+    }
     const local=copies.filter(Boolean).sort((a,b)=>Number(!!b._pending)-Number(!!a._pending))[0];
     if(local && !pqOwnAny(qz)){
       pqSetRow(local);
-      if(local._pending && qz.shared && !local._pending.base)pqSchedule(local,1500);
+
     }
   }
   if(!qz.shared && qz.userId===owner) {
     pqError='Bộ đề chưa xác nhận đồng bộ nhóm. Bấm Đồng bộ để tải lại bộ đề trước khi đồng bộ bài làm.';
     return false;
   }
-  if(!owner||!getSbClient()){pqError='Cần đăng nhập và kết nối Supabase.';return false;}
+
   const previous=pqServerRows.get(qz.id);
   try {
+    if(!owner||!getSbClient())throw Error('Cần đăng nhập và kết nối Supabase.');
     const light=poll&&!!previous;
     const [attempts,progressResult]=await Promise.all([
       quizCloudRequest(getSbClient().from('quiz_personal_attempts').select(light?'icon_id,user_id,updated_at':'*').eq('quiz_id',qz.id)),
@@ -204,12 +240,14 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
         pqSetRow(local);
         if(!pqQueues.has(key)){
           if(server?.payload?._syncId===local._pending.id){
-            pqCancel(key);pqConflicts.delete(key);pqFailures.delete(key);pqSetRow(server);pqWriteLocal(server);
+            pqCancel(key);pqConflicts.delete(key);pqFailures.delete(key);
+            const confirmed=structuredClone(server);
+            pqSetRow(confirmed);pqWriteLocal(confirmed,local);
           }else if(local._pending.base!==(server?.updated_at||null)){
             pqCancel(key);pqConflicts.add(key);
           }else if(!pqTimers.has(key))pqSchedule(local,1500);
         }
-      }else if(!local._confirmed && !previous && (!server||Date.parse(local.updated_at)>Date.parse(server.updated_at))){
+      }else if(!local._confirmed && !previous && (!server||JSON.stringify(local.payload)!==JSON.stringify(server.payload))){
         // Legacy local-only drafts have no known base. Never overwrite a remote attempt by timestamp.
         pqSetRow(local);
         local._pending={base:null,id:crypto.randomUUID()};
@@ -264,13 +302,14 @@ function pqPatch(payload,base={}){
 }
 async function pqSend(snapshot){
   const {quiz_id,icon_id,user_id,_pending,payload}=snapshot;
-  const sb=getSbClient(),base=pqServer(snapshot);
+  const sb=getSbClient(),base=pqServer(snapshot),generation=pqGeneration;
   if(!sb)throw Error('Mất kết nối.');
   if(_pending.base!==(base?.updated_at||null))throw {code:'40001'};
   if(!pqLegacy){
     const result=await quizCloudRequest(sb.rpc('quiz_personal_patch',{
       p_quiz_id:quiz_id,p_icon_id:icon_id,p_user_id:user_id,p_base:_pending.base,p_patch:pqPatch(payload,base?.payload)
     }));
+    if(generation!==pqGeneration||pqProject()!==pqSessionProject||user_id!==currentUser?.id)throw Error('Phiên đã thay đổi.');
     if(!result.error){
       if(typeof result.data!=='string'||!Number.isFinite(Date.parse(result.data)))throw Error('Chưa có xác nhận.');
       return result.data;
@@ -293,6 +332,12 @@ function pqDrain(row){
   const key=pqKey(row.quiz_id,row.icon_id), generation=pqGeneration;
   pqCancel(key);
   if(pqQueues.has(key))return pqQueues.get(key);
+  if(!pqServerRows.has(row.quiz_id)){
+    const qz=quizById(row.quiz_id);
+    if(!qz||row.user_id!==currentUser?.id||pqProject()!==pqSessionProject)return false;
+    return pqFetch(qz,true).then(ok=>ok&&generation===pqGeneration&&
+      (pqOwnAny(qz)===row?pqDrain(row):!pqOwnAny(qz)?._pending));
+  }
   const active=()=>generation===pqGeneration && pqProject()===pqSessionProject && row.user_id===currentUser?.id;
   const job=Promise.resolve().then(async()=>{
     while(active() && row._pending && !pqConflicts.has(key)){
@@ -333,7 +378,7 @@ function pqSave(row){return pqTouch(row,true);}
 function pqTouch(row, immediate=false){
   pqEnsureSessionScope();
   if(!currentUser||row.user_id!==currentUser.id)return false;
-  const base=row._pending?row._pending.base:(pqServer(row)?.updated_at||null);
+  const base=row._pending?row._pending.base:(pqServer(row)?.updated_at||(row._confirmed?row.updated_at:null));
   row._pending={id:crypto.randomUUID(),base};
   pqSetRow(row);pqWriteLocal(row);pqNotify(row);
   if(immediate)return pqDrain(row);
@@ -482,6 +527,10 @@ async function pqHandle(a,id){
     case 'pqImportAttempt': if(row)paiOpen(qz,row);return true;
     case 'pqResolve': {
       if(!row||pqBusy||!pqConflicts.has(pqKey(qz.id,row.icon_id)))return true;
+      const generation=pqGeneration;
+      if(!await pqFetch(qz)||generation!==pqGeneration||pqOwnAny(qz)!==row||quizState.activeId!==qz.id){
+        render();return true;
+      }
       if(!confirm('Tải bản nháp dạng JSON về máy và chuyển sang bản trên máy chủ?'))return true;
       const link=document.createElement('a');
       link.href=URL.createObjectURL(new Blob([JSON.stringify(row)],{type:'application/json'}));
@@ -492,10 +541,10 @@ async function pqHandle(a,id){
       pqConflicts.delete(key);pqFailures.delete(key);pqCancel(key);
       pqRows.set(qz.id,structuredClone(pqServerRows.get(qz.id)||[]));
       const fresh=pqOwnAny(qz);
-      if(fresh)pqWriteLocal(fresh);
+      if(fresh)pqWriteLocal(fresh,row);
       else{
         delete row._pending;
-        pqWriteLocal({...row,payload:null});
+        pqWriteLocal({...row,payload:null},row);
       }
       quizState.mode='personalHub';await pqFetch(qz);render();return true;
     }
@@ -517,7 +566,14 @@ async function pqHandle(a,id){
     case 'pqConfirm': {
       if(pqBusy)return true;
       pqBusy=true;try{
-        if(!await pqFetch(qz)){toast(pqError);return true;}
+        const generation=pqGeneration,ok=await pqFetch(qz);
+        if(generation!==pqGeneration||currentUser?.id!==pqSessionUser||pqProject()!==pqSessionProject)return true;
+        if(!ok){
+          const cached=pqOwnAny(qz);
+          if(!cached||cached.icon_id!==id||!(cached._confirmed||cached._pending)){toast(pqError);return true;}
+          pqIcon=id;dlg.close();quizState.qIdx=Number(cached.payload.cursor)||0;
+          quizState.mode='personal';render();return true;
+        }
         const claimed=(pqRows.get(qz.id)||[]).find(r=>r.icon_id===id);
         const other=pqOwnAny(qz);
         if((claimed&&claimed.user_id!==currentUser.id)||(!claimed&&(pqProgressRows.get(qz.id)||[]).some(p=>p.icon_id===id))){toast('Biểu tượng này đã được thành viên khác chọn.');return true;}
