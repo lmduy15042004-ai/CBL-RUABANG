@@ -230,3 +230,26 @@ test('scoped pending data takes priority over an unrelated unscoped legacy draft
   let asked=0;b.ctx.confirm=()=>{asked++;return false;};
   await b.run('pqFetch(qz)');assert.equal(asked,0);
 });
+test('answer editor hides routine saves without hiding errors or changing the progress page',async()=>{
+  const a=app(),el={dataset:{quiet:'1'},textContent:'',hidden:true};
+  a.ctx.esc=s=>s;
+  a.ctx.document.getElementById=id=>id==='pqSync'?el:null;
+  await a.run('pqFetch(qz)');
+  assert.match(a.run('pqSyncHtml(qz,true)'),/ hidden/);
+  assert.match(a.run('pqSyncHtml(qz)'),/Đã đồng bộ/);
+  const hold=Promise.withResolvers();
+  a.cloud.send=()=>hold.promise;
+  const saving=a.run('pqTouch(pqOwnAny(qz),true)');
+  assert.equal(el.hidden,true);
+  assert.equal(el.textContent,'');
+  assert.match(a.run('pqSyncHtml(qz,true)'),/ hidden/);
+  hold.resolve({error:new Error('timeout')});
+  await saving;
+  assert.equal(el.hidden,false);
+  assert.match(el.textContent,/timeout/);
+  a.cloud.send=async()=>({data:'2026-01-02T00:00:00Z'});
+  await a.tick(3000);
+  assert.equal(el.hidden,true);
+  assert.equal(el.textContent,'');
+  assert.equal(a.writes.length,2);
+});
