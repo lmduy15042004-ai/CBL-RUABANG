@@ -70,6 +70,17 @@ async function test(engine){
     });
     assert.equal(await page.textContent('.q-stem mark'),'EFM');
     const note='Có nhịp giảm bất định hơn 60 giây';
+    for(const width of [1366,375]){
+      await page.setViewportSize({width,height:812});
+      await page.fill('#pqReason','');
+      await page.focus('#pqReason');
+      const before=await page.evaluate(()=>window.scrollY);
+      await page.keyboard.type('EFM '.repeat(10));
+      await page.keyboard.insertText(note);
+      await page.waitForTimeout(750);
+      assert.deepEqual(await page.evaluate(()=>[document.activeElement.id,document.activeElement.selectionStart,window.scrollY]),['pqReason',40+note.length,before]);
+      assert.equal(await page.inputValue('#pqReason'),'EFM '.repeat(10)+note);
+    }
     await page.fill('#pqReason',note);
     for(const letter of ['D','A']){
       await page.click('[data-a="pqOption"][data-id="'+letter+'"]');

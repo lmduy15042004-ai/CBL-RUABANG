@@ -303,3 +303,73 @@ test('first confirmation on a second device caches the server draft offline',asy
   const b=app(a.storage);
   assert.equal((await b.run("pqRestore(qz.id,'koi')")).payload.drafts.q.reason,'first');
 });
+test('Vietnamese typing journals only text, recovers before idle and checkpoints once',async()=>{
+  const a=app(),q=a.ctx.qz.questions[0];
+  q.stemImages=['x'.repeat(1500000)];
+  const payload=a.cloud.rows[0].payload;
+  payload.drafts.q.question=a.ctx.pqSnapshot(q);
+  payload.histories.q=[{...payload.drafts.q}];
+  await a.run("pqFetch(qz)");a.run("pqIcon='koi'");
+  a.run('pqWriteLocal(pqOwn(qz))');
+  const el={value:''};
+  a.ctx.document.getElementById=id=>id==='pqReason'?el:null;
+  let bytes=0,full=0;
+  const set=a.ctx.localStorage.setItem;
+  a.ctx.localStorage.setItem=(k,v)=>{if(!k.includes(':note:'))full++;bytes+=Buffer.byteLength(v);set(k,v)};
+  for(let i=0;i<30;i++){
+    el.value+='x';
+    a.ctx.pqReasonInput({target:el,isComposing:true});
+  }
+  console.log('30 inputs, journal bytes',bytes,'full checkpoints',full);
+  assert.ok(bytes<10000);assert.equal(full,0);
+  el.value='Nhịp giảm bất định';
+  a.ctx.pqReasonInput({target:el,type:'compositionend'});
+  const b=app(a.storage);
+  assert.equal((await b.run("pqRestore('quiz','koi')")).payload.drafts.q.reason,el.value);
+  assert.equal(a.writes.length,0);
+  await a.tick(650);
+  assert.equal(full,1);
+  assert.equal([...a.storage.keys()].some(k=>k.includes(':note:')),false);
+  await a.tick(1500);
+  assert.equal(a.writes.length,1);
+  assert.equal(a.writes[0].p_patch.drafts.q.reason,el.value);
+  assert.ok(JSON.stringify(a.writes[0]).length<1000);
+});
+test('pagehide flushes a composing draft and readonly fields cannot change it',async()=>{
+  const a=app();await a.run('pqFetch(qz)');a.run("pqIcon='koi'");
+  const el={value:'Tử cung'};
+  a.ctx.document.getElementById=id=>id==='pqReason'?el:null;
+  a.ctx.pqReasonInput({target:el,isComposing:true});
+  el.readOnly=true;el.value='other';a.ctx.pqReasonInput();
+  await a.events.pagehide();
+  assert.equal(a.writes[0].p_patch.drafts.q.reason,'Tử cung');
+  assert.equal(a.timers.size,0);
+});
+test('repeated interrupted edits recover, switching projects cannot move a pending note',async()=>{
+  const storage=new Map();
+  for(const text of ['Một','Hai','Ba']){
+    const a=app(storage);a.ctx.getSbConfig=()=>({url:'A'});
+    await a.run('pqFetch(qz)');a.run("pqIcon='koi'");
+    if(text==='Một')a.run('pqWriteLocal(pqOwn(qz))');
+    const el={value:text};
+    a.ctx.document.getElementById=id=>id==='pqReason'?el:null;
+    a.ctx.pqReasonInput();
+    if(text==='Ba'){
+      a.ctx.getSbConfig=()=>({url:'B'});
+      a.run('pqEnsureSessionScope()');
+      assert.equal([...storage.keys()].some(k=>k.includes(':B:')),false);
+    }
+    const b=app(storage);b.ctx.getSbConfig=()=>({url:'A'});
+    assert.equal((await b.run("pqRestore('quiz','koi')")).payload.drafts.q.reason,text);
+  }
+});
+test('remote reorder while focused cannot move the explanation to another question',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  a.run("pqIcon='koi';pqRenderedQuestion=qz.questions[0];qz.questions.unshift({id:'other'})");
+  const el={value:'new'};
+  a.ctx.document.getElementById=id=>id==='pqReason'?el:null;
+  a.ctx.pqReasonInput();
+  assert.equal(el.readOnly,true);
+  assert.equal(a.run('pqOwn(qz).payload.drafts.other.reason'),'');
+  assert.equal(a.writes.length,0);
+});
