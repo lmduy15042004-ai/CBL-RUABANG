@@ -1,0 +1,165 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const code=fs.readFileSync('quiz-personal.js','utf8');
+function app(storage=new Map()){
+  const timers=new Map(), events={}, writes=[], messages=[], reads=[];
+  const qz={id:'quiz',shared:true,personalFirst:true,questions:[{id:'q',num:1,options:{A:'alpha'}}]};
+  const row={quiz_id:'quiz',icon_id:'koi',user_id:'u',updated_at:'2026-01-01T00:00:00Z',payload:{drafts:{q:{selected:'A',reason:'first',confidence:'sure'}},histories:{},submittedIds:[],cursor:0}};
+  const cloud={rows:[structuredClone(row)],send:async()=>({data:'2026-01-02T00:00:00Z'})};
+  const sb={
+    from:()=>({select:cols=>({eq:async()=>{reads.push(cols);return {data:structuredClone(cloud.rows)};}})}),
+    rpc:(name,args)=>{
+      if(name==='quiz_personal_progress')return {data:[]};
+      assert.equal(name,'quiz_personal_patch');writes.push(args);return cloud.send(args);
+    }
+  };
+  const ctx=vm.createContext({qz,row,crypto,structuredClone,console,currentUser:{id:'u'},getSbClient:()=>sb,
+    quizCloudRequest:async r=>r,quizCloudError:e=>e.message,quizById:()=>qz,quizOptionKeys:q=>Object.keys(q.options),
+    quizState:{activeId:'quiz',mode:'personal',qIdx:0},page:'review',render(){},toast:s=>messages.push(s),
+    window:{addEventListener:(name,f)=>events[name]=f},document:{addEventListener(){},getElementById(){},querySelector(){}},
+    setTimeout:(f,d)=>{timers.set(f,d);return f;},clearTimeout:f=>timers.delete(f),setInterval:f=>events.poll=f,navigator:{onLine:true},
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
+  const run=src=>vm.runInContext(src,ctx);
+  run(code);
+  const tick=async delay=>{const [[f,d]]=timers;assert.equal(d,delay);timers.delete(f);await f();await new Promise(setImmediate);};
+  return {run,row,cloud,writes,reads,messages,timers,storage,tick,events,ctx,sb};
+}
+test('draft is durable immediately, retried after reload, never opens review without server confirmation',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  a.run("pqIcon='koi';pqDraft(pqOwn(qz),qz.questions[0]).reason='typed';pqTouch(pqOwn(qz))");
+  assert.equal(JSON.parse([...a.storage.values()][0]).payload.drafts.q.reason,'typed');
+  assert.deepEqual([...a.timers.values()],[1500]);
+  const b=app(a.storage);await b.run('pqFetch(qz)');
+  assert.equal(b.run('pqOwnAny(qz).payload.drafts.q.reason'),'typed');
+  assert.equal(b.run('pqCanReview(qz)'),false);
+  await b.run('pqFlushAll()');
+  assert.equal(b.writes.length,1);
+});
+test('failed saves back off, coalesce while in flight and await final submission',async()=>{
+  const a=app();await a.run("pqFetch(qz)");a.run("pqIcon='koi'");
+  a.cloud.send=async()=>({error:new Error('timeout')});
+  await a.run("pqHandle('pqSubmit')");
+  assert.equal(a.run('pqCanReview(qz)'),false);
+  assert.equal(a.ctx.quizState.mode,'personal');
+  for(const d of [3000,10000,30000,60000])await a.tick(d);
+  assert.equal(a.writes.length,5);
+  const hold=Promise.withResolvers();
+  a.cloud.send=()=>hold.promise;
+  const retry=a.run("pqFlushAll()");
+  await new Promise(setImmediate);
+  for(let i=0;i<25;i++)a.run("pqOwn(qz).payload.cursor="+i+";pqTouch(pqOwn(qz))");
+  assert.equal(a.writes.length,6);
+  a.cloud.send=async()=>({data:'2026-01-03T00:00:00Z'});
+  hold.resolve({data:'2026-01-02T00:00:00Z'});
+  await retry;
+  assert.equal(a.writes.length,7);
+  assert.equal(a.writes.at(-1).p_base,'2026-01-02T00:00:00Z');
+  assert.equal(a.run("pqCanReview(qz)"),true);
+  assert.equal(a.timers.size,0);
+});
+test('one edit omits unchanged pictures, old history and unrelated questions; conflict keeps local draft',async()=>{
+  const a=app(), p=a.cloud.rows[0].payload;
+  p.drafts.q.question={stemImages:['x'.repeat(100000)]};
+  p.histories.q=[{reason:'old',question:p.drafts.q.question}];
+  p.drafts.other={reason:'other'};
+  p.importImages={a:'big'};
+  await a.run('pqFetch(qz)');
+  a.cloud.send=async()=>({error:{code:'40001'}});
+  a.run("pqIcon='koi';pqOwn(qz).payload.drafts.q.reason='changed';pqTouch(pqOwn(qz))");
+  await a.tick(1500);
+  const req=JSON.stringify(a.writes[0]);
+  assert.ok(req.length<500);
+  assert.doesNotMatch(req,/other|old|big/);
+  assert.match(req,/changed/);
+  console.log('mock bytes full / delta',Buffer.byteLength(JSON.stringify(a.cloud.rows[0])),Buffer.byteLength(req));
+  assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+  await a.run('pqFetch(qz)');
+  assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'changed');
+  assert.equal(a.timers.size,0);
+});
+test('20 simultaneous warm polls share one manifest, new peer version fetches only that row, deletion removes stale data',async()=>{
+  const a=app();a.ctx.quizState.mode='personalHub';
+  const calls=[];
+  a.sb.from=()=>({select:cols=>({eq:()=>{
+    const metadata=cols!=='*';
+    const reply=rows=>{
+      const data=structuredClone(rows.map(({payload,...row})=>metadata?row:{...row,payload}));
+      calls.push([cols,Buffer.byteLength(JSON.stringify(data))]);return {data};
+    };
+    return {in:(_,ids)=>reply(a.cloud.rows.filter(r=>ids.includes(r.icon_id))),then:f=>f(reply(a.cloud.rows))};
+  }})});
+  a.cloud.rows[0].payload.submittedIds=['q'];
+  a.cloud.rows[0].payload.importImages={pic:'x'.repeat(10000)};
+  a.cloud.rows.push({...a.row,user_id:'v',icon_id:'seiryu'});
+  await a.run('pqFetch(qz)');
+  await Promise.all(Array.from({length:20},()=>a.events.poll()));
+  assert.equal(calls.length,2);
+  assert.ok(calls[1][1]<300);
+  a.cloud.rows[1].updated_at='2026-01-03T00:00:00Z';await a.events.poll();
+  assert.equal(calls.length,4);
+  assert.ok(calls[3][1]<500);
+  a.cloud.rows.pop();await a.events.poll();
+  assert.equal(a.run('pqRows.get(qz.id).length'),1);
+  console.log('mock cold, 20 warm, changed metadata + row, delete bytes',calls);
+});
+test('quota failure restores draft from workspace IndexedDB; a late ACK cannot affect another account',async()=>{
+  const db=new Map();
+  function setup(){
+    const a=app();
+    a.ctx.localStorage.setItem=()=>{throw Error('quota');};
+    a.ctx.ensureDb=async()=>({transaction:()=>{
+      const tx={objectStore:()=>({
+        put:(v,k)=>{db.set(k,structuredClone(v));queueMicrotask(()=>tx.oncomplete());},
+        get:k=>{const req={result:structuredClone(db.get(k))};queueMicrotask(()=>req.onsuccess());return req;}
+      })};return tx;
+    }});
+    return a;
+  }
+  const a=setup();await a.run('pqFetch(qz)');
+  a.run("pqOwnAny(qz).payload.drafts.q.reason='protected';pqTouch(pqOwnAny(qz))");
+  await new Promise(setImmediate);
+  const b=setup();await b.run('pqFetch(qz)');
+  assert.equal(b.run('pqOwnAny(qz).payload.drafts.q.reason'),'protected');
+  const hold=Promise.withResolvers();b.cloud.send=()=>hold.promise;
+  const job=b.run('pqFlushAll()');await new Promise(setImmediate);
+  b.run("currentUser={id:'second'};pqEnsureSessionScope()");
+  hold.resolve({data:'2026-01-02T00:00:00Z'});await job;
+  assert.equal(b.run('pqSyncStatus(qz)'),'');
+  assert.equal(b.run('pqCanReview(qz)'),false);
+});
+test('legacy draft survives a newer local timestamp, never replayed into another project',async()=>{
+  const a=app();a.ctx.getSbConfig=()=>({url:'https://one.invalid'});
+  a.row.updated_at='2026-02-01T00:00:00Z';a.row.payload.drafts.q.reason='legacy';
+  a.storage.set('cbl-personal-quiz-v1:u:quiz:koi',JSON.stringify(a.row));
+  await a.run('pqFetch(qz)');
+  assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'legacy');
+  assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+  a.ctx.getSbConfig=()=>({url:'https://two.invalid'});
+  await a.run('pqFetch(qz)');
+  assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'first');
+  assert.equal(a.writes.length,0);
+});
+test('reply lost after commit, refresh reconciles the exact acknowledged operation without appending twice',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  a.cloud.send=async()=>({error:Error('timeout')});
+  await a.run("pqIcon='koi';pqHandle('pqSubmit')");
+  const b=app(a.storage);
+  b.cloud.rows[0].payload=JSON.parse([...a.storage.values()][0]).payload;
+  b.cloud.rows[0].payload._syncId=a.writes[0].p_patch.meta._syncId;
+  b.cloud.rows[0].updated_at='2026-02-01T00:00:00Z';
+  await b.run('pqFetch(qz)');
+  assert.equal(b.writes.length,0);
+  assert.equal(b.timers.size,0);
+  assert.equal(b.run('pqCanReview(qz)'),true);
+  assert.equal(b.run('pqOwnAny(qz).payload.histories.q.length'),1);
+});
+test('only absent RPC permits legacy CAS; zero affected rows never reports success',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  const filters={};
+  a.cloud.send=async()=>({error:{code:'PGRST202'}});
+  a.sb.from=()=>({update:()=>({eq(k,v){filters[k]=v;return this;},select:()=>({data:[]})})});
+  assert.equal(await a.run('pqTouch(pqOwnAny(qz),true)'),false);
+  assert.deepEqual(filters,{quiz_id:'quiz',icon_id:'koi',user_id:'u',updated_at:a.row.updated_at});
+  assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+});

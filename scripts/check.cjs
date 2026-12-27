@@ -21,6 +21,7 @@ try {
     for(let i=0;i<count;i++) {
       console.log('Round',i+1,'/',count);
       run('tests/egress-sync.cjs'); run('tests/session-model.cjs'); run('tests/quiz-import.cjs'); run('tests/attempt-import.cjs');
+      run('tests/media.cjs'); run('tests/word-safe.cjs'); run('tests/personal-sync.cjs');
     }
   } else {
     for(const file of files(root)) run(file, '--check');
