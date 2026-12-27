@@ -91,8 +91,8 @@ async function testPicker(browser, mobile) {
     await testPicker(browser,false);
     if(process.env.CBL_TEST_WEBKIT==='1'){const wk=await webkit.launch();try{await testPicker(wk,true);}finally{await wk.close();}}
     const page=await browser.newPage();
-    await page.route('http://quiz-fixture.test/**', route=>route.fulfill({contentType:'text/html',body:'<input type="file" id="fixture-file">'}));
-    await page.goto('http://quiz-fixture.test/');
+    await page.route('https://quiz-fixture.test/**', route=>route.fulfill({contentType:'text/html',body:'<input type="file" id="fixture-file">'}));
+    await page.goto('https://quiz-fixture.test/');
     const screenshotDir=process.env.CBL_TEST_SCREENSHOTS;
     const capture=async name=>{if(screenshotDir){fs.mkdirSync(screenshotDir,{recursive:true});await page.screenshot({path:path.join(screenshotDir,name)});}};
     await page.addStyleTag({path:path.join(root,'style.css')});
@@ -185,6 +185,21 @@ async function testPicker(browser, mobile) {
     assert.deepEqual(numbered.map(q=>q.answer),['','B','','C']);
     assert.deepEqual(numbered.map(q=>q.raw),['A*','B','','C']);
     assert.deepEqual(numbered.map(q=>q.status),['UNVERIFIED','CONFIRMED','MISSING','CONFIRMED']);
+    await page.addScriptTag({path:path.join(root,'quiz-attempt-import.js')});
+    const attempt=await page.evaluate(async()=>{
+      const file=document.querySelector('#fixture-file').files[0];
+      const result=await paiRead(file),parsed=paiParse(result.records);
+      parsed.pool=result.pool;
+      const plan=paiPlan(parsed,numberedFixture);
+      const withoutOrigin=paiPlan(parsed,numberedFixture.map(q=>({...q,sourceLocation:null})));
+      const changed=paiPlan(parsed,numberedFixture.map(q=>({...q,stemImages:[]})));
+      return {warnings:parsed.issues,rows:parsed.rows.length,conflicts:plan.conflicts,
+        items:plan.items.map(x=>[x.displayNum,x.selected,x.reason,x.images.length]),
+        ambiguous:withoutOrigin.items.length,changed:changed.items.map(x=>x.displayNum)};
+    });
+    assert.deepEqual(attempt,{warnings:[],rows:4,conflicts:[1],
+      items:[[2,'B','Ghi chú',0],[3,'','Ghi chú',0],[4,'C','Ghi chú',0]],ambiguous:0,changed:[3,4]});
+    console.log('PASS Word attempt tables with merged figures, repeated STT, duplicate content, ambiguous keys and notes');
     console.log('PASS numbered merged-table context, answer confidence, and serialized image reload');
     await page.evaluate(()=>{window.reviewResult=reviewQuizImport(numberedFixture,'numbered-fixture.docx')});
     await capture('01-preview-shared-context.png');

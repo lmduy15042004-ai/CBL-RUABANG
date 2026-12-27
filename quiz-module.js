@@ -2912,8 +2912,8 @@ function renderQuizListScreen() {
           '<div class="spread" style="margin-top:8px"><small class="muted">' + (quizPendingLocal(qz) ? '⚠ Chờ đồng bộ · ' : qz.shared ? '☁ Nhóm · ' : '💾 Máy · ') + esc(qz.createdBy || 'Thành viên') + '</small>' +
             '<div class="row">' +
               btn(qz.personalFirst ? 'Vào bộ đề' : (qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài')), 'quizOpen', qz.id, 'primary') +
-              '<button type="button" data-study-search>Tìm câu hỏi</button>' +
-      btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
+              '<button type="button" data-study-search="'+esc(qz.id)+'">Tìm trong đề</button>' +
+              btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
               ((quizPendingLocal(qz) || (!qz.shared && qz.userId === currentUser?.id)) ? btn('↻ Đồng bộ lại', 'quizRetryUpload', qz.id) : '') +
               (qz.personalFirst ? '' : btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) + btn('Kết quả', 'quizResult', qz.id)) +
               (canDeleteQuiz(qz) ? btn('Xóa', 'quizDelete', qz.id, 'link') : '') +

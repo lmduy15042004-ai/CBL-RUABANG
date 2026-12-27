@@ -59,7 +59,7 @@ function studyMatches(rows,terms,quiz,field){
   }
   return hits.sort((a,b)=>b.score-a.score);
 }
-function openStudySearch(){
+function openStudySearch(initialQuiz=""){
   const owner=currentUser?.id,project=pqProject();
   invalidateQuizCache();
   const sets=allQuizzes().filter(q=>q.shared||!q.userId||q.userId===owner);
@@ -71,6 +71,7 @@ function openStudySearch(){
     '<small role="status"></small><div class="study-hits"></div><article hidden></article></section>');
   const root=document.getElementById('studyLookup'),input=root.querySelector('input');
   const [setFilter,field]=root.querySelectorAll('select');
+  if(initialQuiz)setFilter.value=initialQuiz;
   const list=root.querySelector('.study-hits'),detail=root.querySelector('article'),status=root.querySelector('small');
   let rows=studyRows(sets),hits=[],limit=20,timer;
   const valid=()=>root.isConnected&&dlg.open&&owner===currentUser?.id&&project===pqProject()&&page==='review';
@@ -114,7 +115,8 @@ function openStudySearch(){
   show();input.focus();
 }
 document.addEventListener('click',e=>{
-  if(page==='review'&&e.target.closest?.('[data-study-search]'))openStudySearch();
+  const trigger=e.target.closest?.('[data-study-search]');
+  if(page==='review'&&trigger)openStudySearch(trigger.dataset.studySearch);
 });
 document.addEventListener('keydown',e=>{
   if(page==='review'&&!dlg.open&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
