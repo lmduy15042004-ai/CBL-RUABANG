@@ -7,8 +7,8 @@ const qz={id:'quiz1',questions:qs};
 const row={payload:{drafts:{},histories:{},submittedIds:['q1']}};
 const parse=text=>paiPlan(paiParse(text.map(text=>({text}))),qs);
 const initial=parse(['Câu 1. Question','A. one','B. two','Đáp án: B','Độ tự tin: chắc chắn','Giải thích: first']);
-const noteChange=parse(['Câu 1. Question','Đáp án: B','Giải thích: second']);
-const duplicate=parse(['Câu 1. Question','Đáp án: A','Câu 1. Question','Đáp án: B']);
+const noteChange=parse(['Câu 1. Question','A. one','B. two','Đáp án: B','Giải thích: second']);
+const duplicate=parse(['Câu 1. Question','A. one','B. two','Đáp án: A','Câu 1. Question','A. one','B. two','Đáp án: B']);
 const ambiguous=paiPlan(paiParse([{text:'Câu 2. Question 2'},{text:'A. one',marked:true},{text:'B. two',marked:true}]),qs);
 `);
 assert.equal(run('initial.items[0].selected'),'B');
@@ -21,7 +21,7 @@ assert.equal(run('row.payload.histories.q1[0].reason'),'first');
 assert.equal(run('paiApply(row,qz,noteChange,{})'),0);
 assert.equal(run('row.payload.submittedIds[0]'),'q1');
 assert.equal(run('duplicate.items.length'),0);
-assert.equal(run('ambiguous.items[0].selected'),'');
+assert.equal(run('ambiguous.items.length'),0);
 assert.equal(run('paiApply(row,qz,ambiguous,{})'),0);
 assert.equal(run('paiParse([{text:"Câu 1. Question"},{text:"Giải thích: example"},{text:"1.5 mg"}]).rows.length'),1);
 assert.equal(run('paiParse([{text:"Câu 1. Question"},{text:"B. two",marked:true}]).rows[0].selected'),'B');
@@ -36,7 +36,7 @@ console.log('PASS personal attempt import: explicit and marked choices, note-onl
 (async()=>{
   let sent;
   ctx.getSbClient=()=>({functions:{invoke:async(name,args)=>{sent=args.body;return {data:{results:{q2:{selected:'A',reason:'Written note'}}}};}}});
-  run(`const visionParsed=paiParse([{text:'Câu 2. Question 2',images:['raster'],ink:true}]); const visionFile={pool:{raster:'data:image/jpeg;base64,YQ=='}};`);
+  run(`const visionParsed=paiParse([{text:'Câu 2. Question 2',images:['raster'],ink:true},{text:'A. one'},{text:'B. two'}]); const visionFile={pool:{raster:'data:image/jpeg;base64,YQ=='}};`);
   await run('paiVision(visionParsed,visionFile,qz,"owner")');
   assert.equal(sent.quizId,'quiz1');
   assert.equal(sent.regions.length,1);
