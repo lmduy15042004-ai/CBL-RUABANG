@@ -58,3 +58,4 @@ do $$ begin
     raise exception 'Anonymous RPC access';
   end if;
 end $$;
+\ir personal-sync.sql
