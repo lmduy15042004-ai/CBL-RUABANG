@@ -3,13 +3,14 @@
 const PAI_MAX_FILE=25*1024*1024, PAI_MAX_IMAGE_BYTES=512*1024;
 const paiJobs=new Map(), paiPrepared=new Map();
 const paiText=s=>String(s||'').normalize('NFC').trim();
-const paiQuestion=s=>paiText(s).match(/^(?:câu|question)\s*(\d{1,4})(?:[.):\-]\s*([\s\S]*)|$)/iu)||paiText(s).match(/^(\d{1,4})[.):\-](?:\s+([\s\S]*)|$)/u);
+const paiQuestion=s=>paiText(s).match(/^(?:câu|question)\s*(\d{1,4})\s*(?:[.):\-]\s*([\s\S]*)|$)/iu)||paiText(s).match(/^(\d{1,4})[.):\-](?:\s+([\s\S]*)|$)/u);
 const paiOption=s=>paiText(s).match(/^(?:[✓✔☑]\s*)?([A-H])[.):]\s*([\s\S]*)$/i);
 const paiNorm=s=>paiText(s).replace(/\s+/gu,' ');
 const paiOptions=q=>Object.entries(q.options||{}).filter(([,v])=>v).map(([k,v])=>[k,paiNorm(v)]).sort(([a],[b])=>a.localeCompare(b));
 function paiParse(records){
   const rows=new Map(),issues=[];let current=null,note=false,tagged=false;
   for(const record of records){
+    if(record.tableRow){rows.set(record.tableRow.num,record.tableRow);continue;}
     const t=paiText(record.text),q=paiQuestion(t);
     if(record.meta)tagged=true;
     if(q){
@@ -57,16 +58,21 @@ function paiParse(records){
     else if(t)current.unmatched=true;
   }
   for(const r of rows.values()){
+    if(r.table)continue;
     const choices=[...new Set([...r.explicit,...r.marks])];
     r.ambiguous ||= choices.length>1;
     r.selected=!r.ambiguous&&choices.length===1?choices[0]:'';
     r.reason=r.notes.filter(Boolean).join('\n');
   }
+  if(issues.length){
+    const n=issues.length;
+    issues.splice(0,n,n+' đoạn có hình hoặc nét viết chưa gắn được với câu hỏi. Kiểm tra cột STT hoặc dùng mẫu Tải đề Word.');
+  }
   return {rows:[...rows.values()],issues,tagged};
 }
 function paiPlan(parsed,questions,quizId){
   const items=[],issues=[...parsed.issues],conflicts=[],pool=parsed.pool||{};
-  const reject=(r,why)=>{conflicts.push(r.num);issues.push('Câu '+r.num+': '+why);};
+  const reject=(r,why)=>{conflicts.push(r.num);issues.push((r.table?'Bảng '+r.table+', STT '+r.sourceNum:'Câu '+r.num)+': '+why);};
   const wrong=parsed.rows.some(r=>r.meta&&r.meta.quiz!==quizId);
   const matches=new Map();
   for(const r of parsed.rows){
@@ -74,18 +80,27 @@ function paiPlan(parsed,questions,quizId){
     if(r.duplicate){reject(r,'trùng số.');continue;}
     if(parsed.tagged&&(!r.meta||!r.verified)){reject(r,r.problem||'thiếu mã hoặc phiên bản không khớp.');continue;}
     const options=JSON.stringify(paiOptions(r));
-    const found=questions.filter(q=>(!r.meta||q.id===r.meta.id)&&r.stem&&r.stem===paiNorm(q.stem)&&
+    let found=questions.filter(q=>(!r.meta||q.id===r.meta.id)&&r.stem&&r.stem===paiNorm(q.stem)&&
       Object.keys(r.options).length&&options===JSON.stringify(paiOptions(q))&&
       (q.stemImages||[]).every(src=>r.images.some(id=>pool[id]===src)));
+    // Repeated questions in different source sections require the original
+    // table coordinates as well as matching text, choices and figures.
+    if(r.table&&found.length>1&&r.section){
+      found=found.filter(q=>q.sourceSection===r.section&&Number(q.sourceNum)===r.sourceNum&&
+        q.sourceLocation?.table===r.table&&q.sourceLocation.row===r.sourceRow);
+    }
     if(r.unmatched||found.length!==1){reject(r,'không khớp duy nhất nội dung, hình và các lựa chọn.');continue;}
     const q=found[0];
+    if(r.table&&r.figureIds.some(id=>!(q.stemImages||[]).includes(pool[id]))){
+      reject(r,'hình trong đề đã thay đổi.');continue;
+    }
     if(!matches.has(q))matches.set(q,[]);
     matches.get(q).push(r);
   }
   for(const [q,rows] of matches){
     if(rows.length>1){for(const r of rows)reject(r,'nhiều dòng cùng trỏ đến một câu.');continue;}
     const r=rows[0];
-    if(r.ambiguous||r.selected&&!q.options[r.selected]){reject(r,'đáp án hoặc độ tự tin không rõ.');continue;}
+    if(r.ambiguous||r.selected&&!q.options[r.selected]){reject(r,r.table?'chỉ ghi một đáp án hợp lệ, không kèm dấu * hoặc nhiều lựa chọn.':'đáp án hoặc độ tự tin không rõ.');continue;}
     if(r.unsupported){reject(r,'hình hoặc nét viết chưa đọc được.');continue;}
     const images=r.images.filter(id=>!(q.stemImages||[]).includes(pool[id]));
     if(r.ink)issues.push('Câu '+r.num+': kiểm tra nét viết.');
@@ -126,6 +141,77 @@ async function paiVerify(parsed,qz,row){
     r.verified=true;
   }
 }
+// STT restarts in each Word table. Keep physical rows together and let the
+// quiz parser expand shared case text/figures exactly as it did on upload.
+async function paiWordTables(doc,byParagraph,pool){
+  const children=(node,name)=>[...node.children].filter(x=>x.localName===name);
+  const cell=node=>node?paiNodes(node,'p').map(p=>byParagraph.get(p)).filter(Boolean):[];
+  const text=records=>paiNorm(records.map(r=>r.text).join(' '));
+  const block=r=>({text:r.text,rids:r.images});
+  const blocks=[],answers=new Map(),issues=[];
+  let table=0,found=false;
+  const body=paiNodes(doc,'body')[0];
+  if(!body)return null;
+  for(const node of body.children){
+    if(node.localName==='p'&&byParagraph.has(node)){blocks.push(block(byParagraph.get(node)));continue;}
+    if(node.localName!=='tbl')continue;
+    table++;
+    const [header,...rows]=children(node,'tr');
+    if(!header)continue;
+    const names=children(header,'tc').map(c=>text(cell(c)).toLowerCase());
+    const number=names.findIndex(s=>/^(stt|số câu|câu|no\.?|#)$/u.test(s));
+    const question=names.findIndex(s=>/^(câu hỏi|nội dung(?: câu hỏi)?|question)$/u.test(s));
+    if(number<0||question<0)continue;
+    found=true;
+    const answer=names.findIndex(s=>/^(đáp án(?: cá nhân)?|trả lời|answer)$/u.test(s));
+    const note=names.findIndex(s=>/^(giải thích|ghi chú|chú thích|explanation)$/u.test(s));
+    if(answer<0){issues.push('Bảng '+table+' không có cột đáp án cá nhân.');continue;}
+    const seen=new Map();
+    for(const [i,tr] of rows.entries()){
+      const cells=children(tr,'tc').map(cell);
+      const stt=text(cells[number]||[]);
+      if(cells.length===1||!stt){
+        for(const r of cells.flat())blocks.push({...block(r),kind:'context'});
+        continue;
+      }
+      const parts=cells[question],ans=cells[answer],notes=cells[note]||[];
+      if(!/^\d{1,4}$/.test(stt)||!parts?.length||!ans||cells.length!==names.length){
+        issues.push('Bảng '+table+', hàng '+(i+2)+' không đủ cột hoặc thiếu STT.');continue;
+      }
+      const location={table,row:i+1},num=Number(stt),marks=[];
+      const data={num,table,marks,parts,ans,notes};
+      if(seen.has(num))seen.get(num).duplicate=data.duplicate=true;
+      seen.set(num,data);answers.set(location,data);
+      parts.forEach((r,j)=>{
+        const opt=paiOption(r.text);
+        if(opt&&/^[✓✔☑]/u.test(paiText(r.text)))marks.push(opt[1].toUpperCase());
+        blocks.push({...block(r),text:opt?paiText(r.text).replace(/^[✓✔☑]\s*/u,''):r.text,
+          number:j===0?num:undefined,location});
+      });
+    }
+  }
+  if(!found)return null;
+  const questions=await parseDocxParagraphQuiz(blocks,id=>pool[id],'');
+  const records=[];
+  for(const q of questions){
+    const data=answers.get(q.sourceLocation);
+    if(!data)continue;
+    answers.delete(q.sourceLocation);
+    const {num,table,marks,parts,ans,notes,duplicate}=data;
+    const raw=text(ans).replace(/^(?:đáp án|chọn|answer)\s*[:=]?\s*/iu,'').toUpperCase();
+    const choices=[...new Set([...marks,...(raw?[raw]:[])])];
+    const extra=[...ans,...notes];
+    const images=[...new Set([...q.sourceImageRefs,...extra.flatMap(r=>r.images)])];
+    const reason=[...notes.map(r=>r.text),...[...parts,...extra].map(r=>r.comment)].map(paiText).filter(Boolean).join('\n');
+    records.push({tableRow:{num:records.length+1,table,sourceNum:num,sourceRow:q.sourceLocation.row,section:q.sourceSection,duplicate,
+      stem:paiNorm(q.stem),options:q.options,images,figureIds:q.sourceImageRefs,reason,confidence:'',
+      selected:choices[0]||'',ambiguous:choices.length>1||!!raw&&!/^[A-H]$/.test(raw),
+      unsupported:[...parts,...extra].some(r=>r.unsupported)||q.importIssues.some(s=>s.includes('Trùng nhãn')),
+      ink:extra.some(r=>r.images.length||r.ink)}});
+  }
+  if(answers.size)issues.push(answers.size+' hàng chưa tách được câu hỏi. Hãy kiểm tra lại bảng Word.');
+  return {records,issues,pool};
+}
 async function paiDocx(file){
   const Zip=await paiZip(),zip=await Zip.loadAsync(await file.arrayBuffer());
   const xml=await zip.file('word/document.xml')?.async('string');
@@ -138,13 +224,17 @@ async function paiDocx(file){
   }
   const commentsXml=await zip.file('word/comments.xml')?.async('string'),comments=new Map();
   if(commentsXml)for(const c of paiNodes(paiXML(commentsXml),'comment'))comments.set(paiAttr(c,'id'),paiNodes(c,'t').map(n=>n.textContent).join(''));
-  const seenComments=new Set();
+  const seenComments=new Set(),byParagraph=new Map();
   for(const p of paiNodes(doc,'p')){
     // Nested text boxes are separately read, rather than duplicated inside their parent.
     const runs=paiNodes(p,'r').filter(r=>{let n=r.parentElement;while(n&&n.localName!=='p')n=n.parentElement;return n===p;});
     const runText=r=>[...r.children].map(n=>n.localName==='t'?n.textContent:['tab','br','cr'].includes(n.localName)?' ':'').join('');
     const hidden=r=>paiNodes(r,'vanish').some(n=>!['0','false','off'].includes(paiAttr(n,'val')));
-    const text=runs.filter(r=>!hidden(r)).map(runText).join('');
+    const text=runs.filter(r=>!hidden(r)).map(r=>{
+      const value=runText(r),align=paiAttr(paiNodes(r,'vertAlign')[0],'val');
+      const symbols=align==='subscript'?'₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎':align==='superscript'?'⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾':'';
+      return symbols?value.replace(/[0-9+=()\-]/g,c=>symbols['0123456789+-=()'.indexOf(c)]):value;
+    }).join('');
     const tag=runs.filter(hidden).map(runText).join('');
     let meta=null;
     if(tag.includes('CBL1:')){
@@ -173,9 +263,15 @@ async function paiDocx(file){
     }
     let comment='';
     for(const c of paiNodes(p,'commentReference')){const id=paiAttr(c,'id');if(!seenComments.has(id)&&comments.has(id)){seenComments.add(id);comment+=comments.get(id)+'\n';}}
-    records.push({text,meta,images,comment,ink,unsupported});
+    const record={text,meta,images,comment,ink,unsupported};
+    byParagraph.set(p,record);records.push(record);
   }
-  return {records,pool:{...inkPool,...Object.fromEntries([...cache.values()].filter(Boolean).map(x=>[x.id,x.src]))}};
+  const pool={...inkPool,...Object.fromEntries([...cache.values()].filter(Boolean).map(x=>[x.id,x.src]))};
+  if(!records.some(r=>r.meta)){
+    const table=await paiWordTables(doc,byParagraph,pool);
+    if(table)return table;
+  }
+  return {records,pool};
 }
 async function paiOCR(){
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',()=>!!window.Tesseract);
@@ -571,12 +667,12 @@ function paiShow(qz,row,prepared){
   const summary='<p>'+count+' câu thay đổi · '+(plan.items.length-count)+' câu giữ nguyên · '+plan.conflicts.length+' xung đột đã bỏ qua.</p>';
   const issues=plan.issues.length?'<details open><summary>'+plan.issues.length+' lưu ý</summary><ul>'+plan.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'';
   const choices=plan.items.map((x,i)=>{
-    const label='Câu '+esc(String(x.displayNum))+(x.num!==Number(x.displayNum)?' (trong tệp: '+x.num+')':'');
-    const check=x.changed?'<input type="checkbox" id="paiPick'+i+'" checked> ':'';
+    const label='Câu '+esc(String(x.displayNum))+(x.table?' (bảng '+x.table+', STT '+x.sourceNum+')':x.num!==Number(x.displayNum)?' (trong tệp: '+x.num+')':'');
+    const check=x.changed?'<input type="checkbox" id="paiPick'+i+'" '+(x.table?'':'checked')+'> ':'';
     return '<p><label>'+check+'<b>'+label+'</b></label><br>'+describe(x.old)+(x.changed?'<br>→ '+describe(x.next):' · giữ nguyên')+'</p>'+paiImageHtml({importImages:result.pool},x.images);
   }).join('');
   const stats=result.stats?'<p>OCR: '+Number(result.stats.ocr||0)+' · Vision: '+Number(result.stats.vision||0)+'</p>':'';
-  modal('Kiểm tra bài nhập',summary+stats+'<div style="max-height:55vh;overflow:auto">'+issues+choices+'</div><button type="button" class="primary" id="paiApply" '+(count?'':'disabled')+'>Xác nhận nhập câu đã chọn</button> <button type="button" id="paiDiscard">Bỏ kết quả nhập</button>');
+  modal('Kiểm tra bài nhập',summary+stats+(plan.items.some(x=>x.table)?'<p>Bảng Word có thể chứa đáp án tham khảo. Chỉ tích những hàng do bạn tự làm.</p>':'')+'<div style="max-height:55vh;overflow:auto">'+issues+choices+'</div><button type="button" class="primary" id="paiApply" '+(count?'':'disabled')+'>Xác nhận nhập câu đã chọn</button> <button type="button" id="paiDiscard">Bỏ kết quả nhập</button>');
   document.getElementById('paiDiscard').onclick=()=>{paiPrepared.delete(key);dlg.close();};
   document.getElementById('paiApply').onclick=async()=>{
     if(!scope.active()||quizState.activeId!==qz.id||paiPrepared.get(key)!==prepared)return;
@@ -608,7 +704,7 @@ function paiOpen(qz,row){
   if(paiJobs.has(key)){toast('Bài làm đang được phân tích.');return;}
   if(paiPrepared.has(key)){paiShow(qz,row,paiPrepared.get(key));return;}
   const signature=paiSignature(qz);
-  modal('Nhập bài làm','<p>Chọn Word, PDF hoặc ảnh bài làm. Giữ nguyên câu hỏi, hình và các lựa chọn. Ghi “Đáp án: B”, “Chọn B” hoặc đặt ✓ trước lựa chọn. In đậm và đổi màu không được tính là đáp án. Bài chỉ lưu dưới dạng nháp.</p><input type="file" id="paiFile" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"><p class="muted">Ảnh và PDF scan được thử OCR trên thiết bị. Nếu quản trị viên đã bật Vision, tối đa 4 vùng ghi chú khó nhận diện có thể được gửi đến dịch vụ AI; không gửi cả file. Kiểm tra lại trước khi lưu.</p><p id="paiStatus" role="status"></p>');
+  modal('Nhập bài làm','<p>Chọn Word, PDF hoặc ảnh bài làm. Với bảng Word, giữ cột STT, Câu hỏi, Đáp án và ghi một chữ A–H vào ô đáp án cá nhân. Giữ nguyên câu hỏi, hình và các lựa chọn. Ghi “Đáp án: B”, “Chọn B” hoặc đặt ✓ trước lựa chọn. In đậm và đổi màu không được tính là đáp án. Bài chỉ lưu dưới dạng nháp.</p><input type="file" id="paiFile" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"><p class="muted">Ảnh và PDF scan được thử OCR trên thiết bị. Nếu quản trị viên đã bật Vision, tối đa 4 vùng ghi chú khó nhận diện có thể được gửi đến dịch vụ AI; không gửi cả file. Kiểm tra lại trước khi lưu.</p><p id="paiStatus" role="status"></p>');
   document.getElementById('paiFile').onchange=async ev=>{
     const file=ev.target.files[0];if(!scope.active()||!file||paiJobs.has(key))return;
     const baselines=new Map(qz.questions.map(q=>[q.id,paiBaseline(row,q)]));
@@ -627,7 +723,7 @@ function paiOpen(qz,row){
       if(!active||active.icon_id!==row.icon_id||signature!==paiSignature(latest))throw Error('Bộ đề đã thay đổi. Vui lòng nhập lại.');
       const plan=paiPlan(parsed,latest.questions,latest.id);
       paiPreview(plan,active,latest,baselines);
-      if(!plan.items.length&&!plan.issues.length)throw Error('Chưa nhận diện được câu nào. Hãy kiểm tra định dạng hoặc nhập trực tiếp.');
+      if(!plan.items.length&&!plan.issues.length)throw Error(parsed.rows.length?'Đã đọc '+parsed.rows.length+' câu nhưng chưa thấy đáp án hay ghi chú. Điền một chữ vào cột Đáp án hoặc ghi “Đáp án: B”.':'Chưa nhận diện được câu nào. Hãy kiểm tra định dạng hoặc nhập trực tiếp.');
       const prepared={scope,owner,key,signature,plan,result};paiPrepared.set(key,prepared);
       if(quizState.activeId!==qz.id||page!=='review'||!status?.isConnected){toast('Đã phân tích. Bấm Nhập bài làm để kiểm tra và xác nhận.');return;}
       paiShow(latest,active,prepared);
