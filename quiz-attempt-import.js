@@ -165,7 +165,7 @@ async function paiDocx(file){
       if(!cache.has(path)){
         const bytes=await zip.file(path)?.async('uint8array'),ext=path.split('.').pop().toLowerCase();
         const mime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'}[ext];
-        if(!bytes||!mime||bytes.length>PAI_MAX_IMAGE_BYTES){cache.set(path,null);continue;}
+        if(!bytes||!mime||bytes.length>PAI_MAX_IMAGE_BYTES){cache.set(path,null);unsupported=true;continue;}
         const id=await paiDigest(bytes);
         const b64=await zip.file(path).async('base64');cache.set(path,{id,src:'data:'+mime+';base64,'+b64});
       }
@@ -495,8 +495,8 @@ document.addEventListener('toggle',async ev=>{
 },true);
 function paiNext(d,item){
   const selected=item.selected||d.selected||'',same=selected===(d.selected||'');
-  return {selected,reason:item.reason||(same&&d.reason)||'',confidence:item.confidence||(same&&d.confidence)||'',
-    importImages:[...new Set([...(same?d.importImages||[]:[]),...item.images])]};
+  return {selected,reason:item.reason||d.reason||'',confidence:item.confidence||(same&&d.confidence)||'',
+    importImages:[...new Set([...(d.importImages||[]),...item.images])]};
 }
 function paiPreview(plan,row,qz,baselines){
   plan.items=plan.items.filter(item=>{

@@ -10,6 +10,7 @@ async function test(engine){
     await page.addScriptTag({content:`
       const currentUser={id:'owner'},loadScriptOnce=async()=>{},toast=console.log,quizOptionKeys=q=>Object.keys(q.options);
       ${fs.readFileSync('quiz-personal.js','utf8')}
+      ${fs.readFileSync('quiz-personal-tools.js','utf8')}
       ${fs.readFileSync('quiz-attempt-import.js','utf8')}`});
     const result=await page.evaluate(async()=>{
       const row={user_id:'owner',icon_id:PQ_MEMBERS[0].id,payload:{drafts:{}}};
@@ -40,6 +41,69 @@ async function test(engine){
       return [xml.includes('w:vanish'),!xml.includes('SECRET'),good.items[0]?.selected,good.items[0]?.displayNum,good.items[0]?.images.length,wrong.items.length,styled.items[0]?.selected,tampered.items.length,stale.items.length,figure.items.length];
     });
     assert.deepEqual(result,[true,true,'B',21,0,0,'',0,0,0]);
+    await page.evaluate(async()=>{
+      const qz={id:'note',personalFirst:true,shared:true,questions:[{id:'q7',num:22,stem:'EFM',options:{A:'A',D:'D'}}]};
+      Object.assign(window,{quizById:()=>qz,quizState:{activeId:qz.id,qIdx:0,mode:'personal'},page:'review',
+        esc:String,btn:()=>'',quizQuestionIssues:()=>[],quizSourceNumber:()=>'',quizQuestionIssueNotice:()=>'',CONF_META:{sure:{},unsure:{}},
+        render:()=>{document.body.innerHTML=pqPersonal(qz)}});
+      pqEnsureSessionScope();pqIcon='koi';
+      pqSetRow({quiz_id:qz.id,user_id:currentUser.id,icon_id:pqIcon,payload:{drafts:{},histories:{}}});
+      render();
+      document.addEventListener('click',e=>{
+        const option=e.target.closest('[data-a="pqOption"]');
+        if(option)pqHandle('pqOption',option.dataset.id);
+      });
+    });
+    await page.setViewportSize({width:375,height:812});
+    await page.addStyleTag({path:'style.css'});
+    await page.addStyleTag({path:'quiz-personal.css'});
+    assert.equal(await page.isVisible('.q-grid'),false);
+    await page.click('.pq-nav-toggle');
+    assert.equal(await page.isVisible('.q-grid'),true);
+    await page.click('.pq-nav-toggle');
+    await page.evaluate(()=>{
+      window.getSbClient=()=>({storage:{from:()=>({upload:async()=>({error:null})})}});
+      const range=document.createRange();
+      range.selectNodeContents(document.querySelector('.q-stem'));
+      getSelection().removeAllRanges();getSelection().addRange(range);
+      document.querySelector('[data-pq-mark=add]').click();
+    });
+    assert.equal(await page.textContent('.q-stem mark'),'EFM');
+    const note='Có nhịp giảm bất định hơn 60 giây';
+    await page.fill('#pqReason',note);
+    for(const letter of ['D','A']){
+      await page.click('[data-a="pqOption"][data-id="'+letter+'"]');
+      assert.equal(await page.inputValue('#pqReason'),note);
+    }
+    assert.equal(await page.textContent('.q-stem mark'),'EFM');
+    const png=await page.evaluate(()=>document.createElement('canvas').toDataURL());
+    await page.setInputFiles('#pqNoteFiles',{name:'test.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
+    await page.waitForSelector('.pq-attachment');
+    await page.evaluate(async()=>{
+      const canvas=document.createElement('canvas');canvas.width=23;
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+      const paste=new Event('paste',{bubbles:true,cancelable:true});
+      Object.defineProperty(paste,'clipboardData',{value:{files:[new File([blob],'clip.png',{type:'image/png'})]}});
+      document.querySelector('#pqReason').dispatchEvent(paste);
+    });
+    await page.waitForFunction(()=>document.querySelectorAll('.pq-attachment').length===2);
+    await page.click('[data-a="pqOption"][data-id="D"]');
+    assert.equal(await page.locator('.pq-attachment').count(),2);
+    assert.equal(await page.inputValue('#pqReason'),note);
+    await page.click('[data-pq-remove]');
+    assert.equal(await page.locator('.pq-attachment').count(),1);
+    await page.evaluate(src=>{
+      window.dlg=document.createElement('dialog');document.body.append(dlg);
+      window.modal=(_,html)=>{dlg.innerHTML=html;dlg.showModal()};
+      pqZoom(src,22);
+    },png);
+    await page.click('[data-step="1"]');
+    assert.equal(await page.textContent('[data-step="0"]'),'125%');
+    const box=await page.locator('.pq-grip').boundingBox();
+    await page.mouse.move(box.x+15,box.y+15);await page.mouse.down();
+    await page.mouse.move(box.x-25,box.y-25);await page.mouse.up();
+    assert.ok(parseInt(await page.textContent('[data-step="0"]'))<125);
+    await page.evaluate(()=>pqCancel(pqKey('note','koi')));
     console.log('PASS',engine,'DOCX roundtrip, hidden identity, stale web draft, changed figures & choices, formatting');
   }finally{await browser.close();}
 }

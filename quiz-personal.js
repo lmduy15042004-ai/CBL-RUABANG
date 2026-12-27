@@ -81,12 +81,14 @@ function pqSyncHtml(qz,quiet=false){
   const own=pqOwnAny(qz);
   const conflict=own&&pqConflicts.has(pqKey(qz.id,own.icon_id));
   return '<div id="pqSync" role="status"'+(quiet?' data-quiet="1"':'')+(message?'':' hidden')+'>'+esc(message)+'</div>'+
-    (conflict?btn('Lưu bản nháp riêng và tải bản máy chủ','pqResolve',qz.id):'');
+    (own?'<button type="button" data-a="pqResolve"'+(conflict?'':' hidden')+'>Lưu bản nháp riêng và tải bản máy chủ</button>':'');
 }
 function pqNotify(row){
   if(row.user_id!==currentUser?.id||quizState.activeId!==row.quiz_id)return;
   const el=document.getElementById?.('pqSync');
   if(el){
+    const resolve=el.nextElementSibling;
+    if(resolve?.dataset.a==='pqResolve')resolve.hidden=!pqConflicts.has(pqKey(row.quiz_id,row.icon_id));
     const message=pqSyncStatus({id:row.quiz_id},el.dataset?.quiet==='1');
     el.hidden=!message;
     el.textContent=message;
@@ -212,9 +214,10 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
   try {
     if(!owner||!getSbClient())throw Error('Cần đăng nhập và kết nối Supabase.');
     const light=poll&&!!previous;
+    const personalPoll=light&&quizState.mode==='personal'&&quizState.activeId===qz.id;
     const [attempts,progressResult]=await Promise.all([
       quizCloudRequest(getSbClient().from('quiz_personal_attempts').select(light?'icon_id,user_id,updated_at':'*').eq('quiz_id',qz.id)),
-      quizCloudRequest(getSbClient().rpc('quiz_personal_progress',{p_quiz_id:qz.id}))
+      personalPoll?{data:pqProgressRows.get(qz.id)||[]}:quizCloudRequest(getSbClient().rpc('quiz_personal_progress',{p_quiz_id:qz.id}))
     ]);
     if(!active())return false;
     if(attempts.error)throw attempts.error;
@@ -236,6 +239,9 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
       }
     }
     const local=pqOwnAny(qz);
+    const editing=quizState.activeId===qz.id&&quizState.mode==='personal'&&page==='review';
+    // Do not move the editor's version underneath unsaved IME text or a note upload.
+    if(editing&&local&&!local._pending&&pqEditorBusy(local))return false;
     pqProgressRows.set(qz.id,progressResult.data||[]);
     pqServerRows.set(qz.id,structuredClone(rows));
     pqRows.set(qz.id,rows);
@@ -261,7 +267,12 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
         if(server||pqProgressRows.get(qz.id).some(m=>m.icon_id===local.icon_id))pqConflicts.add(key);else pqSchedule(local,1500);
       }else if(server)pqWriteLocal(server);
     }
-    if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal')render();
+    if(editing&&local&&!pqBusy){
+      const next=pqOwnAny(qz);
+      if(!next||next.icon_id!==local.icon_id){quizState.mode='personalHub';render();}
+      else if(next!==local&&next.updated_at!==local.updated_at)render();
+      else pqNotify(local);
+    }else if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal')render();
     return true;
   }catch(e){
     if(!active())return false;
@@ -440,9 +451,7 @@ document.addEventListener('input',ev=>{if(ev.target?.id==='pqReason')pqReasonInp
 function pqLeave(qz,row) {
   if(!qz||!row)return;
   const q=qz.questions?.[quizState.qIdx];
-  if(q) pqRecord(row,q);
-  row.payload.cursor=quizState.qIdx;
-  pqTouch(row);
+  if(q&&pqRecord(row,q))pqTouch(row);
 }
 async function pqOpen(qz) {
   pqEnsureSessionScope();
@@ -506,12 +515,12 @@ function pqPersonal(qz,view=false) {
   const complete=qs.filter(item=>pqValid(pqData(row).drafts?.[item.id],item)&&!pqDraftNeedsReview(pqData(row).drafts?.[item.id],item)).length;
   const grid=qs.map((item,i)=>{const dd=pqData(row).drafts?.[item.id]||{},flag=quizQuestionIssues(item).length||pqDraftNeedsReview(dd,item);return '<button class="q-pill '+(dd.confidence?CONF_META[dd.confidence]?.cls||'':'')+(i===quizState.qIdx?' q-cur':'')+(flag?' q-import-flagged':'')+'" data-a="pqJump" data-id="'+i+'">'+item.num+' · '+(dd.selected||'–')+(flag?' ⚠':'')+'</button>';}).join('');
   const imgs=(q.stemImages||[]).map((src,i)=>'<img src="'+esc(src)+'" alt="Hình câu '+q.num+'" data-a="quizZoomImg" data-id="'+i+'">').join('');
-  const opts=quizOptionKeys(q).map(letter=>q.options?.[letter]?'<button type="button" class="q-opt '+(displayAnswer===letter?'on':'')+(view&&refLetters(q.refAnswer).includes(letter)?' is-ref':'')+'" '+(view?'disabled':'data-a="pqOption" data-id="'+letter+'"')+'><span class="q-letter">'+letter+'</span><span class="q-opt-text">'+esc(q.options[letter])+'</span>'+(view&&refLetters(q.refAnswer).includes(letter)?'<span class="q-ref-tag">Đáp án tham khảo</span>':'')+(view?pqBubbles(qz,q,letter):'')+'</button>':'').join('');
-  return '<div class="quiz-topbar spread row">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+btn('Tải đề Word','pqExportAttempt',qz.id)+btn('Nhập bài làm','pqImportAttempt',qz.id)+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
+  const opts=quizOptionKeys(q).map(letter=>q.options?.[letter]?'<button type="button" class="q-opt '+(displayAnswer===letter?'on':'')+(view&&refLetters(q.refAnswer).includes(letter)?' is-ref':'')+'" '+(view?'disabled':'data-a="pqOption" data-id="'+letter+'"')+'><span class="q-letter">'+letter+'</span><span class="q-opt-text" data-pq-field="'+esc(letter)+'">'+pqMarkedText(q.options[letter],d,letter)+'</span>'+(view&&refLetters(q.refAnswer).includes(letter)?'<span class="q-ref-tag">Đáp án tham khảo</span>':'')+(view?pqBubbles(qz,q,letter):'')+'</button>':'').join('');
+  return '<div class="quiz-topbar spread row pq-top">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+btn('Tải đề Word','pqExportAttempt',qz.id)+btn('Nhập bài làm','pqImportAttempt',qz.id)+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
   pqSyncHtml(qz,true)+(pqError?'<p class="pq-warning">'+esc(pqError)+'</p>':'')+
-  '<div class="quiz-layout"><aside class="card quiz-nav-card"><div class="spread"><h3>Bảng câu hỏi</h3><b>'+complete+'/'+qs.length+'</b></div><div class="q-grid">'+grid+'</div><small class="muted">Đã nộp hợp lệ: '+p.count+'/'+p.total+'. Tiến độ tự động lưu theo tài khoản & biểu tượng.</small></aside>'+
-  '<div class="quiz-main-col"><article class="card quiz-question-card"><div class="q-eyebrow">Câu '+q.num+'/'+qs.length+quizSourceNumber(q)+(view?' · Đối chiếu đáp án':' · Làm đề cá nhân')+'</div><h3 class="q-stem">'+esc(q.stem).replace(/\n/g,'<br>')+'</h3>'+quizQuestionIssueNotice(q,quizState.qIdx,true)+(stale?'<div class="q-import-warning" role="status"><b>Nội dung câu đã được sửa sau lần bạn chọn đáp án.</b><p>Lịch sử cũ được giữ nguyên. '+(view?'Bấm Làm lại / sửa đáp án để xác nhận lại.':'Chọn lại một phương án (kể cả phương án cũ), độ tự tin và giải thích cho phiên bản mới.')+'</p></div>':'')+(imgs?'<div class="q-stem-imgs">'+imgs+'</div>':'')+'<div class="q-opts">'+opts+'</div>'+
-  (view?'<p><b>Đáp án cá nhân gần nhất:</b> '+esc(displayAnswer||'–')+'</p>':'<div class="q-conf-row"><small>Mức độ tự tin:</small>'+['sure','unsure'].map(k=>'<button class="q-conf-btn '+CONF_META[k].cls+(d.confidence===k?' active':'')+'" data-a="pqConfidence" data-id="'+k+'"'+(stale?' disabled':'')+'>'+CONF_META[k].label+'</button>').join('')+'</div><label for="pqReason"><b>Chú thích / Lời giải thích *</b></label><textarea id="pqReason" rows="5" placeholder="Giải thích vì sao chọn đáp án này…"'+(stale?' readonly':'')+'>'+esc(d.reason||'')+'</textarea>'+paiImageHtml(row.payload,d.importImages)+'<small class="muted">Mỗi câu đã chọn phải có mức độ tự tin và lời giải thích trước khi nộp.</small>')+
+  '<div class="quiz-layout pq-layout"><aside class="card quiz-nav-card"><button type="button" class="pq-nav-toggle" aria-expanded="false">Bảng câu hỏi · '+complete+'/'+qs.length+' ▾</button><div class="spread"><h3>Bảng câu hỏi</h3><b>'+complete+'/'+qs.length+'</b></div><div class="q-grid">'+grid+'</div><small class="muted">Đã nộp hợp lệ: '+p.count+'/'+p.total+'. Tiến độ tự động lưu theo tài khoản & biểu tượng.</small></aside>'+
+  '<div class="quiz-main-col"><article class="card quiz-question-card"><div class="q-eyebrow">Câu '+q.num+'/'+qs.length+quizSourceNumber(q)+(view?' · Đối chiếu đáp án':' · Làm đề cá nhân')+'</div>'+(view?'':'<div class="pq-marker"><button type="button" data-pq-mark="add">Tô sáng</button><button type="button" data-pq-mark="clear">Xóa tô sáng</button></div>')+'<h3 class="q-stem" data-pq-field="stem">'+pqMarkedText(q.stem,d,'stem')+'</h3>'+quizQuestionIssueNotice(q,quizState.qIdx,true)+(stale?'<div class="q-import-warning" role="status"><b>Nội dung câu đã được sửa sau lần bạn chọn đáp án.</b><p>Lịch sử cũ được giữ nguyên. '+(view?'Bấm Làm lại / sửa đáp án để xác nhận lại.':'Chọn lại một phương án (kể cả phương án cũ), độ tự tin và giải thích cho phiên bản mới.')+'</p></div>':'')+(imgs?'<div class="q-stem-imgs">'+imgs+'</div>':'')+'<div class="q-opts">'+opts+'</div>'+
+  (view?'<p><b>Đáp án cá nhân gần nhất:</b> '+esc(displayAnswer||'–')+'</p>':'<div class="q-conf-row"><small>Mức độ tự tin:</small>'+['sure','unsure'].map(k=>'<button class="q-conf-btn '+CONF_META[k].cls+(d.confidence===k?' active':'')+'" data-a="pqConfidence" data-id="'+k+'"'+(stale?' disabled':'')+'>'+CONF_META[k].label+'</button>').join('')+'</div><label for="pqReason"><b>Chú thích / Lời giải thích *</b></label><textarea id="pqReason" rows="5" placeholder="Giải thích vì sao chọn đáp án này…"'+(stale?' readonly':'')+'>'+esc(d.reason||'')+'</textarea>'+pqNoteTools(row,d,stale)+'<small class="muted">Mỗi câu đã chọn phải có mức độ tự tin và lời giải thích trước khi nộp.</small>')+
   '<div class="quiz-nav-footer">'+btn('‹ Câu trước','pqPrev','',quizState.qIdx===0?'disabled':'')+'<small>'+ (quizState.qIdx+1)+'/'+qs.length+'</small>'+(quizState.qIdx<qs.length-1?btn('Câu sau ›','pqNext','','primary'):view?btn('Về tiến độ','pqHub','','primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+'</div></article>'+
   (view?pqDetails(qz,q)+'<article class="card"><h3>Đáp án và giải thích tham khảo</h3><p>'+esc(q.refAnswer||'Chưa có')+'</p>'+renderExplHtmlForView(q.explanationHtml||'')+'</article>':'')+'</div></div>';
 }
@@ -524,6 +533,11 @@ async function pqHandle(a,id){
     if(quizState.mode==='personal')pqLeave(qz,pqOwn(qz));quizState.mode='list';render();return true;
   }
   if(qz?.personalFirst && ['take','result'].includes(quizState.mode) && ['quizSelectOpt','quizSetConf','quizFinish','quizSaveExpl'].includes(a) && (pqGroupId!==qz.id || !pqGroupReady(qz) || !pqCanReview(qz))){toast('Cả ba thành viên cần hoàn thành đề trước.');quizState.mode='personalHub';render();return true;}
+  if(a==='quizZoomImg'&&typeof pqZoom==='function'){
+    const src=qz?.questions?.[quizState.qIdx]?.stemImages?.[Number(id)];
+    if(src)pqZoom(src,quizState.qIdx+1);
+    return true;
+  }
   if(!a.startsWith('pq'))return false;
   if(!qz?.personalFirst)return true;
   const row=pqOwn(qz)||pqOwnAny(qz),q=qz.questions?.[quizState.qIdx];
@@ -587,6 +601,7 @@ async function pqHandle(a,id){
         pqIcon=id;
         const rr=claimed||{quiz_id:qz.id,icon_id:id,user_id:currentUser.id,payload:{drafts:{},histories:{},submittedIds:[],cursor:0},updated_at:new Date().toISOString()};
         if(!claimed){if(!await pqSave(rr)){toast(pqSyncStatus(qz));return true;}pqSetRow(rr);pqWriteLocal(rr);}
+        else if(!rr._pending)pqWriteLocal(rr);
         dlg.close();quizState.qIdx=Number(rr.payload.cursor)||0;quizState.mode=pqCanReview(qz)?'personalReview':'personal';render();
       }finally{pqBusy=false;}return true;
     }
@@ -601,7 +616,7 @@ async function pqHandle(a,id){
     }
     case 'pqOption': if(row&&q&&quizState.mode==='personal'){
       const d=pqDraft(row,q);
-      if(d.selected!==id||pqDraftNeedsReview(d,q)){pqRecord(row,q);d.selected=id;d.question=pqSnapshot(q);d.reason='';d.confidence='';pqTouch(row);render();}
+      if(d.selected!==id||pqDraftNeedsReview(d,q)){pqRecord(row,q);d.selected=id;d.question=pqSnapshot(q);d.confidence='';pqTouch(row);render();}
       }return true;
     case 'pqConfidence': if(row&&q&&quizState.mode==='personal'&&['sure','unsure'].includes(id)&&!pqDraftNeedsReview(pqDraft(row,q),q)){pqDraft(row,q).confidence=id;pqTouch(row);render();}return true;
     case 'pqJump':case 'pqPrev':case 'pqNext': {
@@ -611,6 +626,7 @@ async function pqHandle(a,id){
       render();return true;
     }
     case 'pqSubmit': {
+      if(typeof pqUploading!=='undefined'&&[...pqUploading].some(t=>t.row===row)){toast('Chờ đính ảnh xong rồi nộp bài.');return true;}
       if(!row||quizState.mode!=='personal'||pqBusy)return true;
       const selected=qz.questions.filter(item=>pqData(row).drafts?.[item.id]?.selected);
       const noReason=selected.filter(item=>!String(pqData(row).drafts[item.id].reason||'').trim());
@@ -657,6 +673,21 @@ function pqRender(qz) {
   if(['take','result'].includes(quizState.mode) && (pqGroupId!==qz.id || !pqGroupReady(qz) || !pqCanReview(qz)))return pqHub(qz);
   return null;
 }
+function pqEditorBusy(row){
+  return document.activeElement?.id==='pqReason'||document.querySelector?.('dialog[open]')||
+    (typeof pqUploading!=='undefined'&&[...pqUploading].some(t=>t.row===row))||
+    !!window.getSelection?.()?.toString();
+}
+function pqFollow(){
+  if(page!=='review'||quizState.mode!=='personal'||pqBusy||document.hidden||navigator.onLine===false)return;
+  const qz=quizById(quizState.activeId),row=qz?.shared&&pqOwn(qz);
+  if(!row||row._pending||pqEditorBusy(row))return;
+  return pqFetch(qz,true,true);
+}
+setInterval(pqFollow,6000);
+window.addEventListener('focus',pqFollow);
+document.addEventListener('visibilitychange',pqFollow);
+document.addEventListener('focusout',ev=>{if(ev.target.id==='pqReason')setTimeout(pqFollow,250);});
 // Refresh member progress without disrupting an in-progress answer editor.
 setInterval(()=>{const qz=quizById(quizState.activeId);if(page==='review'&&qz?.personalFirst&&qz.shared&&navigator.onLine!==false&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))return pqFetch(qz,true,true);},12000);
 
