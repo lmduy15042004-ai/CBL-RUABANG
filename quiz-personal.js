@@ -11,6 +11,7 @@ const pqProject=()=>typeof getSbConfig==='function'?getSbConfig()?.url||'':'';
 let pqSessionUser = '',pqSessionProject='';
 function pqEnsureSessionScope(){
   const owner=currentUser?.id||'';if(pqSessionUser===owner && pqSessionProject===pqProject())return;
+  pqFlushNotes();pqRenderedQuestion=null;
   pqSessionProject=pqProject();pqLegacy=false;
   pqGeneration++;pqQueues.clear();pqFetchJobs.clear();pqFailures.clear();pqStorageErrors.clear();pqConflicts.clear();
   pqSessionUser=owner;if(typeof paiClearSession==='function')paiClearSession();pqRows.clear();pqServerRows.clear();pqProgressRows.clear();pqIcon='';pqGroupId='';pqError='';
@@ -99,7 +100,8 @@ function pqNotify(row){
 const pqLocalWrites=new Map(),pqSavedKeys=new WeakMap();
 async function pqRestore(qid,icon){
   const owner=currentUser?.id,key=pqLocalKey(qid,icon,owner),prefix=key+':pending:';
-  const copies=[];
+  const copies=[],notes=[];
+  const notePrefix=key+':note:';
   function collect(value,k){
     if(value?.user_id!==owner||value.quiz_id!==qid||value.icon_id!==icon||!value.payload)return;
     if(k.startsWith(prefix))pqSavedKeys.set(value,k);
@@ -109,6 +111,7 @@ async function pqRestore(qid,icon){
   try{
     for(let i=0;i<localStorage.length;i++){
       const k=localStorage.key(i);
+      if(k?.startsWith(notePrefix))notes.push([k,JSON.parse(localStorage.getItem(k))]);
       if(k?.startsWith(prefix))collect(JSON.parse(localStorage.getItem(k)),k);
     }
   }catch{}
@@ -124,11 +127,27 @@ async function pqRestore(qid,icon){
     const keys=await read(store=>store.getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff')));
     for(const k of keys)if(typeof k==='string'&&k.startsWith(prefix))collect(await read(store=>store.get(k)),k);
   }catch{}
+  // A text journal is valid only against the exact attempt it came from.
+  for(const [k,n] of notes.sort((a,b)=>b[1].at-a[1].at)){
+    const base=copies.find(r=>n.parent?r._pending?.id===n.parent:!r._pending&&r.updated_at===n.base);
+    if(!base||typeof n.text!=='string'||k!==notePrefix+n.id)continue;
+    pqDraft(base,{id:n.q}).reason=n.text;
+    base._pending={id:n.id,base:n.base};
+    base._savedAt=n.at;
+    pqNoteKeys.set(base,k);
+  }
   return copies.sort((a,b)=>Number(!!b._pending)-Number(!!a._pending)||(b._savedAt||0)-(a._savedAt||0))[0];
 }
 function pqWriteLocal(row,previous=row){
-  const key=pqKey(row.quiz_id,row.icon_id), queueKey=pqLocalKey(row.quiz_id,row.icon_id,row.user_id);
+  const key=pqKey(row.quiz_id,row.icon_id), queueKey=pqNoteTimers.get(previous)?.queueKey||pqLocalKey(row.quiz_id,row.icon_id,row.user_id);
   const storageKey=row._pending?queueKey+':pending:'+row._pending.id:queueKey;
+  const note=pqNoteKeys.get(previous);
+  pqStopNote(previous);
+  const clearNote=()=>{
+    if(!note)return;
+    try{localStorage.removeItem(note);}catch{}
+    if(pqNoteKeys.get(previous)===note)pqNoteKeys.delete(previous);
+  };
   const old=pqSavedKeys.get(previous);
   const retire=old&&old!==storageKey?old:null;
   if(row._pending)pqSavedKeys.set(row,storageKey);else pqSavedKeys.delete(row);
@@ -138,11 +157,12 @@ function pqWriteLocal(row,previous=row){
   let saved=false;
   try {
     localStorage.setItem(storageKey,JSON.stringify(row));
-    saved=true;
+    saved=true;clearNote();
     pqStorageErrors.delete(key);
     if(retire)localStorage.removeItem(retire);
   } catch { if(!saved)pqStorageErrors.add(key); }
   if(typeof ensureDb!=='function'||(saved&&!retire))return;
+  if(!saved)pqStorageErrors.delete(key); // Wait for the fallback before showing an error.
   const snapshot=saved?null:structuredClone(row);
   const job=Promise.resolve(pqLocalWrites.get(queueKey)).then(async()=>{
     const db=await ensureDb();
@@ -154,11 +174,16 @@ function pqWriteLocal(row,previous=row){
       if(snapshot)store.put(snapshot,storageKey);
       if(retire)store.delete(retire);
     });
+    if(!saved)clearNote();
     if(!saved&&retire)localStorage.removeItem(retire);
     if(pqLocalWrites.get(queueKey)===job&&generation===pqGeneration){
       pqStorageErrors.delete(key);pqNotify(row);
     }
-  }).catch(()=>{}).finally(()=>{if(pqLocalWrites.get(queueKey)===job)pqLocalWrites.delete(queueKey);});
+  }).catch(()=>{
+    if(!saved&&pqLocalWrites.get(queueKey)===job&&generation===pqGeneration){
+      pqStorageErrors.add(key);pqNotify(row);
+    }
+  }).finally(()=>{if(pqLocalWrites.get(queueKey)===job)pqLocalWrites.delete(queueKey);});
   pqLocalWrites.set(queueKey,job);
 }
 function pqSetRow(row) {
@@ -202,7 +227,7 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
     const local=copies.filter(Boolean).sort((a,b)=>Number(!!b._pending)-Number(!!a._pending))[0];
     if(local && !pqOwnAny(qz)){
       pqSetRow(local);
-
+      if(pqNoteKeys.has(local))pqWriteLocal(local);
     }
   }
   if(!qz.shared && qz.userId===owner) {
@@ -253,8 +278,10 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
         if(!pqQueues.has(key)){
           if(server?.payload?._syncId===local._pending.id){
             pqCancel(key);pqConflicts.delete(key);pqFailures.delete(key);
-            const confirmed=structuredClone(server);
-            pqSetRow(confirmed);pqWriteLocal(confirmed,local);
+            delete local._pending;
+            local.updated_at=server.updated_at;
+            local.payload._syncId=server.payload._syncId;
+            pqWriteLocal(local);
           }else if(local._pending.base!==(server?.updated_at||null)){
             pqCancel(key);pqConflicts.add(key);
           }else if(!pqTimers.has(key))pqSchedule(local,1500);
@@ -358,6 +385,7 @@ function pqDrain(row){
   const active=()=>generation===pqGeneration && pqProject()===pqSessionProject && row.user_id===currentUser?.id;
   const job=Promise.resolve().then(async()=>{
     while(active() && row._pending && !pqConflicts.has(key)){
+      if(pqNoteTimers.has(row))pqWriteLocal(row);
       const snapshot=structuredClone(row);
       snapshot.payload._syncId=snapshot._pending.id;
       try{
@@ -402,6 +430,7 @@ function pqTouch(row, immediate=false){
   if(!pqQueues.has(pqKey(row.quiz_id,row.icon_id)))pqSchedule(row,1500);
 }
 function pqFlushAll(){
+  pqFlushNotes();
   const jobs=[...pqQueues.values()];
   for(const {row,fetch} of [...pqTimers.values()]){
     if(fetch){pqCancel(pqKey(row.quiz_id,row.icon_id));jobs.push(pqFetch(fetch,true));}
@@ -441,13 +470,59 @@ function pqRecord(row,q) {
   history.push({selected:d.selected,confidence:d.confidence,reason:d.reason,importImages:[...(d.importImages||[])],at:new Date().toISOString(),question:snapshot});
   return true;
 }
-function pqReasonInput(){
-  const qz=quizById(quizState.activeId),row=qz&&pqOwn(qz),q=qz?.questions?.[quizState.qIdx];
-  if(!row||!q)return;
-  const el=document.getElementById('pqReason');
-  if(el&&!pqDraftNeedsReview(pqDraft(row,q),q)){pqDraft(row,q).reason=el.value;pqTouch(row);}
+// Journal only text during a typing burst. The full attempt can contain MB of images.
+let pqRenderedQuestion=null;
+const pqNoteKeys=new WeakMap(),pqNoteTimers=new Map();
+function pqStopNote(row){
+  clearTimeout(pqNoteTimers.get(row)?.timer);
+  pqNoteTimers.delete(row);
 }
-document.addEventListener('input',ev=>{if(ev.target?.id==='pqReason')pqReasonInput();});
+function pqFlushNotes(){
+  for(const row of pqNoteTimers.keys())pqWriteLocal(row);
+}
+function pqReasonInput(ev){
+  pqEnsureSessionScope();
+  const qz=quizById(quizState.activeId),row=qz&&pqOwn(qz),q=qz?.questions?.[quizState.qIdx];
+  const el=document.getElementById('pqReason');
+  // Rendering already checks the snapshot and marks stale questions read-only.
+  if(!row||!q||!el||el.readOnly||(ev&&ev.target!==el)||quizState.mode!=='personal')return;
+  const d=pqDraft(row,q);
+  if(pqRenderedQuestion&&pqRenderedQuestion!==q){
+    if(q.id!==pqRenderedQuestion.id||pqDraftNeedsReview(d,q)){
+      el.readOnly=true;
+      toast('Đề đã thay đổi. Hãy sao chép ghi chú và mở lại câu hỏi.');
+      return;
+    }
+    pqRenderedQuestion=q;
+  }
+  if(d.reason===el.value&&ev?.type!=='compositionend')return;
+  d.reason=el.value;
+  let burst=pqNoteTimers.get(row);
+  if(!burst){
+    const parent=row._pending?.id;
+    const base=parent?row._pending.base:(pqServer(row)?.updated_at||(row._confirmed?row.updated_at:null));
+    burst={parent,base,queueKey:pqLocalKey(row.quiz_id,row.icon_id,row.user_id)};
+  }
+  // Another tab may already have recovered the previous text. An ACK for
+  // that version must never retire a later edit in the same typing burst.
+  const previous=pqNoteKeys.get(row);
+  const {id,base}=row._pending={id:crypto.randomUUID(),base:burst.base};
+  const k=burst.queueKey+':note:'+id;
+  try{
+    localStorage.setItem(k,JSON.stringify({id,base,parent:burst.parent,q:q.id,text:d.reason,at:Math.max(Date.now(),(row._savedAt||0)+1)}));
+    pqNoteKeys.set(row,k);
+    if(previous)localStorage.removeItem(previous);
+  }catch{} // Full checkpoint below also supports IndexedDB-only storage.
+  pqCancel(pqKey(row.quiz_id,row.icon_id));
+  clearTimeout(burst.timer);
+  burst.timer=setTimeout(()=>pqWriteLocal(row),ev?.isComposing?5000:650);
+  pqNoteTimers.set(row,burst);
+  if(!pqQueues.has(pqKey(row.quiz_id,row.icon_id)))pqSchedule(row,ev?.isComposing?6000:1500);
+}
+for(const type of ['input','compositionend'])document.addEventListener(type,ev=>{
+  if(ev.target?.id==='pqReason')pqReasonInput(ev);
+});
+document.addEventListener('focusout',ev=>{if(ev.target?.id==='pqReason')pqFlushNotes();});
 function pqLeave(qz,row) {
   if(!qz||!row)return;
   const q=qz.questions?.[quizState.qIdx];
@@ -511,6 +586,7 @@ function pqPersonal(qz,view=false) {
   quizState.qIdx=Math.max(0,Math.min(quizState.qIdx,qs.length-1));
   const q=qs[quizState.qIdx],d=pqDraft(row,q),p=pqProgress(qz,pqServer(row));
   const stale=view?pqQuestionContentChanged(pqData(row).histories?.[q.id]?.at(-1)?.question,q):pqDraftNeedsReview(d,q);
+  pqRenderedQuestion=q;
   const displayAnswer=view?(pqData(row).histories?.[q.id]?.at(-1)?.selected||''):d.selected;
   const complete=qs.filter(item=>pqValid(pqData(row).drafts?.[item.id],item)&&!pqDraftNeedsReview(pqData(row).drafts?.[item.id],item)).length;
   const grid=qs.map((item,i)=>{const dd=pqData(row).drafts?.[item.id]||{},flag=quizQuestionIssues(item).length||pqDraftNeedsReview(dd,item);return '<button class="q-pill '+(dd.confidence?CONF_META[dd.confidence]?.cls||'':'')+(i===quizState.qIdx?' q-cur':'')+(flag?' q-import-flagged':'')+'" data-a="pqJump" data-id="'+i+'">'+item.num+' · '+(dd.selected||'–')+(flag?' ⚠':'')+'</button>';}).join('');
@@ -605,7 +681,7 @@ async function pqHandle(a,id){
         dlg.close();quizState.qIdx=Number(rr.payload.cursor)||0;quizState.mode=pqCanReview(qz)?'personalReview':'personal';render();
       }finally{pqBusy=false;}return true;
     }
-    case 'pqResume': if(row){pqIcon=row.icon_id;quizState.mode='personal';render();}return true;
+    case 'pqResume': if(row){if(!row._pending)pqWriteLocal(row);pqIcon=row.icon_id;quizState.mode='personal';render();}return true;
     case 'pqHub': if(quizState.mode==='personal')pqLeave(qz,row);quizState.mode='personalHub';await pqFetch(qz);render();return true;
     case 'pqReview': if(row&&pqCanReview(qz)){pqIcon=row.icon_id;quizState.mode='personalReview';quizState.qIdx=Number(row.payload.cursor)||0;await pqFetch(qz);render();}return true;
     case 'pqGroup':
