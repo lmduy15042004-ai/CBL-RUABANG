@@ -85,3 +85,9 @@ dialog:has(#studyLookup){width:min(760px,96vw);max-height:92dvh}
 #studyLookup article h3{white-space:pre-wrap}
 .study-hits button{display:grid;text-align:left;width:100%;gap:5px;padding:12px;margin-bottom:8px;white-space:normal;line-height:1.5}
 .study-hits span,.study-hits small{color:var(--muted);font-weight:400}
+
+.choice-mode{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.choice-mode button{font-size:14px;min-height:40px;padding:8px 14px}
+.choice-mode button[aria-pressed=true]{background:var(--blue);color:white;border-color:var(--blue)}
+.choice-mode small{color:var(--muted)}
+.quiz-layout .q-pill{white-space:normal;overflow-wrap:anywhere;min-width:0}

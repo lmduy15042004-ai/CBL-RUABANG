@@ -62,6 +62,7 @@ async function testPicker(browser, mobile) {
       window.select=(l,n,opts,v)=>'<label>'+l+'<select name="'+n+'">'+opts.map(([id,title])=>'<option value="'+id+'" '+(id===v?'selected':'')+'>'+title+'</option>').join('')+'</select></label>';
       window.form=(title,body)=>{dlg.innerHTML='<form>'+body+'</form>';dlg.showModal();};
     });
+    await page.addScriptTag({path:path.join(root,'quiz-choices.js')});
     await page.addScriptTag({path:path.join(root,'quiz-module.js')});
     await page.evaluate(()=>openCreateQuizModal());
     const host=page.locator('#quizCreateLinksHost');
@@ -98,6 +99,7 @@ async function testPicker(browser, mobile) {
     await page.addStyleTag({path:path.join(root,'style.css')});
     await page.evaluate(()=>{window.currentUser={id:'fixture-user'};window.esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));});
     await page.addScriptTag({path:require.resolve('jszip/dist/jszip.min.js')});
+    await page.addScriptTag({path:path.join(root,'quiz-choices.js')});
     await page.addScriptTag({path:path.join(root,'quiz-module.js')});
     const fileInput=page.locator('#fixture-file');
     await fileInput.setInputFiles({name:'synthetic.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:await fixture()});
@@ -229,6 +231,7 @@ async function testPicker(browser, mobile) {
     await page.addStyleTag({path:path.join(root,'style.css')});
     await page.evaluate(()=>{window.currentUser={id:'fixture-user'};window.esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));window.S=JSON.parse(localStorage.getItem('fixture-local'));});
     await page.addScriptTag({path:require.resolve('jszip/dist/jszip.min.js')});
+    await page.addScriptTag({path:path.join(root,'quiz-choices.js')});
     await page.addScriptTag({path:path.join(root,'quiz-module.js')});
     const recovered=await page.evaluate(async()=>{
       const q=quizById('fixture-quiz').questions;

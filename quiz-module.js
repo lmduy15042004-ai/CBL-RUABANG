@@ -174,13 +174,13 @@ function canDeleteQuiz(qz) {
 }
 
 function refLetters(refStr) {
-  return String(refStr || '').toUpperCase().match(/[A-F]/g) || [];
+  return choiceLetters(refStr);
 }
 
 function isAnswerMatch(selected, refStr) {
   if (!selected) return false;
   const refs = refLetters(refStr);
-  return refs.length > 0 && refs.includes(selected.toUpperCase());
+  return refs.length > 0 && refs.join('/')===choiceLetters(selected).join('/');
 }
 
 function quizStats(qz) {
@@ -1685,7 +1685,7 @@ function parseQuestionsLocally(rawText, fileName) {
       const optC = getOpt('C', ['D']);
       const optD = getOpt('D', []);
       if (!stemRaw || (!optA && !optBText)) continue;
-      const ansM = rest.match(/(?:Đáp\s*án(?:\s*tham\s*khảo|\s*đúng)?|Answer|Chọn)\s*[:\-]?\s*([A-D])\b/i);
+      const ansM = rest.match(/(?:Đáp\s*án(?:\s*tham\s*khảo|\s*đúng)?|Answer|Chọn)\s*[:\-]?\s*([A-D](?:\s*[,;/+&]\s*[A-D])*)\b/i);
       const srcM = rest.match(/(?:Nguồn|Tài\s*liệu|Source|Tham\s*khảo)\s*[:\-]\s*([^\n]+)/i);
       const explM = rest.match(/(?:Giải\s*thích|Chú\s*thích|Biện\s*luận|Lý\s*giải)\s*[:\-]\s*([\s\S]+)/i);
       const num = questions.length + 1;
@@ -2010,7 +2010,7 @@ function reviewQuizImport(questions, fileName) {
         quizOptionKeys(q).map(l => '<label>Phương án ' + l + '<textarea data-qopt="' + l + '" rows="2" style="min-height:48px">' + esc(q.options?.[l] || '') + '</textarea></label>').join('') +
         '<label>Đáp án tham khảo<input data-qfield="refAnswer" value="' + esc(q.refAnswer || '') + '"></label>' +
         (q.sourceAnswerRaw && q.sourceAnswerStatus!=='CONFIRMED'?'<p class="muted">Đáp án nguồn: '+esc(q.sourceAnswerRaw)+' (chưa xác nhận, không dùng để chấm điểm)</p>':'') +
-        (q.sourceSelectionMode==='multiple'?'<p class="muted">Đề gốc có thể yêu cầu chọn nhiều đáp án; giao diện làm bài hiện vẫn chọn một đáp án.</p>':'') +
+        (q.sourceSelectionMode==='multiple'?'<p class="muted">Khi làm câu này, chế độ Chọn nhiều sẽ tự bật.</p>':'') +
         '<label>Nguồn<input data-qfield="source" value="' + esc(q.source || '') + '"></label>' +
         '<details><summary>Giải thích tham khảo</summary>' + renderExplHtmlForView(q.explanationHtml || '') + '</details>' +
         '<div data-qi="images"></div><label>Thêm hình minh họa<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple data-qi="add"></label>';
@@ -2344,7 +2344,7 @@ function applyQuizQuestionContentRepair(q, {stem, options, stemImages, reviewed 
   const nextImages = Array.isArray(stemImages) ? [...stemImages] : [];
   if (q.selected && !q.groupAnswerNeedsReview && ((q.stem || '') !== stemText || quizOptionKeys({options:{...q.options,...nextOptions}}).some(letter => (q.options?.[letter] || '') !== (nextOptions[letter]||'')) || JSON.stringify(q.stemImages || []) !== JSON.stringify(nextImages))) {
     q.groupAnswerNeedsReview = true;
-    q.groupAnswerBeforeRepair = {selected:q.selected, optionText:q.options?.[q.selected] || '', confidence:q.confidence || ''};
+    q.groupAnswerBeforeRepair = {selected:q.selected, optionText:choiceText(q,q.selected), confidence:q.confidence || ''};
   }
   q.stem = stemText;
   q.options = nextOptions;
@@ -2411,7 +2411,7 @@ function openEditQuizQuestionModal(quizId, qIdx, opts = {}) {
     '</div>' +
     (repairOnly ? '' : '<div class="two">' +
       '<div>' +
-        '<label>Đáp án tham khảo (chọn nhanh hoặc gõ vd: B hoặc B/C)</label>' +
+        '<label>Đáp án tham khảo (chọn đủ các đáp án đúng, ví dụ B/C)</label>' +
         '<div class="q-ref-pick-row">' +
           '<input name="refAnswer" id="modalQuizRefInp" value="' + esc(q.refAnswer || '') + '" placeholder="A, B, C, D…">' +
           '<div class="q-ref-chips">' + refChipsHtml + '</div>' +
@@ -2968,7 +2968,7 @@ function renderQuizTakeScreen(qz) {
       idx === quizState.qIdx ? 'q-cur' : '',
       quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? 'q-import-flagged' : ''
     ].filter(Boolean).join(' ');
-    return '<button type="button" class="' + cls + '" data-a="quizJump" data-id="' + idx + '">' + item.num + ' · ' + (item.selected || '–') + (quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? ' ⚠' : '') + '</button>';
+    return '<button type="button" class="' + cls + '" data-a="quizJump" data-id="' + idx + '">' + item.num + ' · ' + esc(item.selected || '–') + (quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? ' ⚠' : '') + '</button>';
   }).join('');
 
   const stemImgsHtml = (q.stemImages && q.stemImages.length)
@@ -2978,9 +2978,9 @@ function renderQuizTakeScreen(qz) {
   const optsHtml = quizOptionKeys(q).map(letter => {
     const text = q.options?.[letter] || '';
     if (!text) return '';
-    const isSel = !q.groupAnswerNeedsReview && q.selected === letter;
+    const isSel = !q.groupAnswerNeedsReview && choiceLetters(q.selected).includes(letter);
     const isRef = quizState.showRef && refs.includes(letter);
-    return '<button type="button" class="q-opt ' + (isSel ? 'on' : '') + (isRef ? ' is-ref' : '') + '" data-a="quizSelectOpt" data-id="' + letter + '">' +
+    return '<button type="button" class="q-opt ' + (isSel ? 'on' : '') + (isRef ? ' is-ref' : '') + '" aria-pressed="' + isSel + '" data-a="quizSelectOpt" data-id="' + letter + '">' +
       '<span class="q-letter">' + letter + '</span>' +
       '<span class="q-opt-text" data-pq-field="' + letter + '">' + pqMarkedText(text,q.groupHighlight,letter) + '</span>' +
       (isRef ? '<span class="q-ref-tag">Đáp án tham khảo</span>' : '') +
@@ -3037,7 +3037,7 @@ function renderQuizTakeScreen(qz) {
         '<div class="pq-marker"><button type="button" data-pq-mark="add">Tô vàng cho nhóm</button><button type="button" data-pq-mark="clear">Xóa tô vàng câu này</button></div>' +
         '<h3 class="q-stem" data-pq-field="stem">' + pqMarkedText(q.stem,q.groupHighlight,'stem') + '</h3>' + quizQuestionIssueNotice(q,quizState.qIdx,true) +
         (q.groupAnswerNeedsReview ? '<div class="q-import-warning"><b>Nhóm đã trả lời phiên bản cũ.</b><p>Đáp án cũ: '+esc(q.groupAnswerBeforeRepair?.selected || q.selected)+' · '+esc(q.groupAnswerBeforeRepair?.optionText || '')+'. Chọn lại đáp án cho phiên bản mới để tính kết quả.</p></div>' : '') +
-        stemImgsHtml +
+        stemImgsHtml + choiceControl(q,q,'quizMulti') +
         '<div class="q-opts">' + optsHtml + '</div>' +
         '<div class="q-conf-row"><small class="muted">Mức độ tự tin:</small>' + confHtml + '</div>' +
         '<div class="quiz-nav-footer">' +
@@ -3141,10 +3141,10 @@ function renderQuizResultScreen(qz) {
   const itemsHtml = filtered.length
     ? filtered.map(({ q, idx }) => {
         const cm = q.confidence ? CONF_META[q.confidence] : null;
-        const selText = q.groupAnswerNeedsReview ? ((q.groupAnswerBeforeRepair?.selected || q.selected) + '. ' + (q.groupAnswerBeforeRepair?.optionText || '') + ' · Phiên bản cũ, chưa xác nhận lại') : q.selected ? (q.selected + '. ' + (q.options?.[q.selected] || '')) : 'Chưa chọn';
+        const selText = q.groupAnswerNeedsReview ? ((q.groupAnswerBeforeRepair?.selected || q.selected) + '. ' + (q.groupAnswerBeforeRepair?.optionText || '') + ' · Phiên bản cũ, chưa xác nhận lại') : q.selected ? (q.selected + '. ' + (choiceText(q,q.selected))) : 'Chưa chọn';
         const refs = refLetters(q.refAnswer);
         const refText = q.refAnswer
-          ? (refs.length === 1 && q.options?.[refs[0]] ? (q.refAnswer + ' · ' + q.options[refs[0]]) : q.refAnswer)
+          ? (refs.length && choiceText(q,q.refAnswer) ? (q.refAnswer + ' · ' + choiceText(q,q.refAnswer)) : q.refAnswer)
           : 'Chưa có trong file';
         const isRight = !q.groupAnswerNeedsReview && refs.length && isAnswerMatch(q.selected, q.refAnswer);
         const isWrong = !q.groupAnswerNeedsReview && refs.length && q.selected && !isRight;
@@ -3361,16 +3361,23 @@ async function handleQuizAction(a, id) {
       if (dirty && qz) scheduleQuizSave(qz);
       return true;
     }
+    case 'quizMulti':
     case 'quizSelectOpt': {
-      if (!qz) return true;
+      if (quizState.mode!=='take'||!quizGroupWritable(qz)) return true;
       flushCurrentExpl();
       const curQ = qz.questions[quizState.qIdx];
-      if (curQ) {
-        curQ.selected = id;
+      if (!curQ)return true;
+      if(a==='quizMulti'){
+        if(!choiceToggleMode(curQ,curQ))return true;
+      }else{
+        if(!/^[A-F]$/.test(id)||!curQ.options?.[id])return true;
+        curQ.selected=choiceNext(curQ,curQ,id,curQ.groupAnswerNeedsReview);
         curQ.groupAnswerNeedsReview = false;
         curQ.updatedBy = getMemberName();
-        if (!curQ.confidence) curQ.confidence = 'sure';
+        if(!curQ.selected)curQ.confidence='';
+        else if (!curQ.confidence) curQ.confidence = 'sure';
       }
+      if(qz.shared)qz.syncGuard=true;
       scheduleQuizSave(qz);
       render();
       return true;

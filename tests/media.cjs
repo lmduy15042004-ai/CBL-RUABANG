@@ -4,6 +4,7 @@ const uploaded=[],ctx=vm.createContext({console,atob,Blob,TextEncoder,crypto:req
   setTimeout,clearTimeout,setInterval(){},getSbClient:()=>({storage:{from:()=>({upload:async path=>{
     uploaded.push(path);return path.includes('aaaa')?{error:{statusCode:500}}:{};
   }})}})});
+vm.runInContext(fs.readFileSync('quiz-choices.js','utf8'),ctx);
 vm.runInContext(fs.readFileSync('quiz-attempt-import.js','utf8'),ctx);
 const a='a'.repeat(64),b='b'.repeat(64),pool={[a]:'data:image/png;base64,YQ==',[b]:'data:image/png;base64,Yg=='};
 const qz={id:'quiz',questions:Array.from({length:7},(_,i)=>({num:i+1,id:'q'+i,stem:'Stem',options:{A:'Alice',B:'Bob'}}))};

@@ -17,7 +17,7 @@ async function testGroup(browser,engine){
         sent.push(structuredClone(row));return {data:[{updated_at:row.updated_at}]};
       }})})})});
   });
-  for(const path of ['quiz-module.js','quiz-personal.js','quiz-personal-tools.js','quiz-search.js'])await page.addScriptTag({path});
+  for(const path of ['quiz-choices.js','quiz-module.js','quiz-personal.js','quiz-personal-tools.js','quiz-search.js'])await page.addScriptTag({path});
   await page.evaluate(()=>{
     Object.assign(quizState,{mode:'take',activeId:'group',qIdx:0});
     window.draw=()=>{document.querySelector('main').innerHTML=renderQuizTakeScreen(quizById('group'));bindQuizTakeEditors()};
@@ -41,6 +41,15 @@ async function testGroup(browser,engine){
   assert.match(await page.innerText('#studyLookup article'),/Điện tim/);
   assert.equal(await page.evaluate(()=>sent.length),1);
   assert.equal(await page.evaluate(()=>quizById('group').questions[0].selected),undefined);
+  await page.evaluate(async()=>{
+    dlg.close();quizById('group').personalFirst=false;window.render=draw;
+    await handleQuizAction('quizSelectOpt','E');
+    await handleQuizAction('quizSelectOpt','A');
+  });
+  assert.equal(await page.locator('.q-opt.on').count(),2);
+  assert.equal(await page.evaluate(()=>quizStats(quizById('group')).correct),1);
+  await page.evaluate(()=>handleQuizAction('quizSelectOpt','E'));
+  assert.equal(await page.evaluate(()=>quizStats(quizById('group')).correct),0);
   console.log('PASS',engine,'group highlights, 10s idle autosave, read-only accent-free lookup and multiple answers');
   await page.close();
 }
@@ -55,6 +64,7 @@ async function test(engine){
     await page.addScriptTag({path:require.resolve('jszip/dist/jszip.min.js')});
     await page.addScriptTag({content:`
       const currentUser={id:'owner'},loadScriptOnce=async()=>{},toast=console.log,quizOptionKeys=q=>Object.keys(q.options);
+      ${fs.readFileSync('quiz-choices.js','utf8')}
       ${fs.readFileSync('quiz-personal.js','utf8')}
       ${fs.readFileSync('quiz-personal-tools.js','utf8')}
       ${fs.readFileSync('quiz-attempt-import.js','utf8')}`});
@@ -96,8 +106,8 @@ async function test(engine){
       pqSetRow({quiz_id:qz.id,user_id:currentUser.id,icon_id:pqIcon,payload:{drafts:{},histories:{}}});
       render();
       document.addEventListener('click',e=>{
-        const option=e.target.closest('[data-a="pqOption"]');
-        if(option)pqHandle('pqOption',option.dataset.id);
+        const option=e.target.closest('[data-a="pqOption"],[data-a="pqMulti"]');
+        if(option)pqHandle(option.dataset.a,option.dataset.id);
       });
     });
     await page.setViewportSize({width:375,height:812});
@@ -133,6 +143,13 @@ async function test(engine){
       assert.equal(await page.inputValue('#pqReason'),note);
     }
     assert.equal(await page.textContent('.q-stem mark'),'EFM');
+    await page.click('[data-a="pqMulti"]');
+    await page.click('[data-a="pqOption"][data-id="D"]');
+    assert.equal(await page.locator('.q-opt[aria-pressed=true]').count(),2);
+    assert.equal(await page.inputValue('#pqReason'),note);
+    await page.click('[data-a="pqOption"][data-id="D"]');
+    assert.equal(await page.locator('.q-opt.on').count(),1);
+    await page.click('[data-a="pqMulti"]');
     const png=await page.evaluate(()=>document.createElement('canvas').toDataURL());
     await page.setInputFiles('#pqNoteFiles',{name:'test.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
     await page.waitForSelector('.pq-attachment');
