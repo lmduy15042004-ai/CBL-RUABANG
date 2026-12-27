@@ -3,32 +3,58 @@
 const PAI_MAX_FILE=25*1024*1024, PAI_MAX_IMAGE_BYTES=512*1024;
 const paiJobs=new Map(), paiPrepared=new Map();
 const paiText=s=>String(s||'').normalize('NFC').trim();
-const paiQuestion=s=>paiText(s).match(/^(?:câu|question)\s*(\d{1,4})(?:[.):\-]\s*(.*)|$)/iu)||paiText(s).match(/^(\d{1,4})[.):\-](?:\s+(.*)|$)/u);
-const paiOption=s=>paiText(s).match(/^(?:[✓✔☑]\s*)?([A-H])[.):]\s*(.*)$/i);
+const paiQuestion=s=>paiText(s).match(/^(?:câu|question)\s*(\d{1,4})(?:[.):\-]\s*([\s\S]*)|$)/iu)||paiText(s).match(/^(\d{1,4})[.):\-](?:\s+([\s\S]*)|$)/u);
+const paiOption=s=>paiText(s).match(/^(?:[✓✔☑]\s*)?([A-H])[.):]\s*([\s\S]*)$/i);
+const paiNorm=s=>paiText(s).replace(/\s+/gu,' ');
+const paiOptions=q=>Object.entries(q.options||{}).filter(([,v])=>v).map(([k,v])=>[k,paiNorm(v)]).sort(([a],[b])=>a.localeCompare(b));
 function paiParse(records){
-  const rows=new Map(), issues=[]; let current=null, note=false;
+  const rows=new Map(),issues=[];let current=null,note=false,tagged=false;
   for(const record of records){
-    const t=paiText(record.text), q=paiQuestion(t);
+    const t=paiText(record.text),q=paiQuestion(t);
+    if(record.meta)tagged=true;
     if(q){
-      const num=Number(q[1]); note=false;
-      if(rows.has(num)){issues.push('Câu '+num+': số câu lặp.');rows.get(num).duplicate=true;current=null;continue;}
-      current={num,marks:[],explicit:[],notes:[],images:[],confidence:'',ambiguous:false,ink:false};rows.set(num,current);
+      const num=Number(q[1]);note=false;
+      if(rows.has(num)){rows.get(num).duplicate=true;current=null;continue;}
+      current={num,stem:paiNorm(q[2]),meta:record.meta,options:{},marks:[],explicit:[],notes:[],images:[],confidence:'',ambiguous:false,ink:false};
+      rows.set(num,current);
     }
     if(!current){if(record.images?.length||record.ink)issues.push('Hình hoặc nét viết chưa xác định được câu.');continue;}
     for(const image of record.images||[])if(!current.images.includes(image))current.images.push(image);
     if(record.ink||(note&&record.images?.length))current.ink=true;
+    if(record.unsupported)current.unsupported=true;
     if(record.comment)current.notes.push(paiText(record.comment));
     if(q)continue;
-    const choice=t.match(/^(?:đáp\s*án(?:\s*cá\s*nhân)?|trả\s*lời|answer)\s*[:=]\s*([A-H])\s*$/iu);
-    if(choice){current.explicit.push(choice[1].toUpperCase());note=false;continue;}
-    if(/^(?:đáp\s*án(?:\s*cá\s*nhân)?|answer)\s*[:=]/iu.test(t)&&t.replace(/^.*?[:=]/,'').trim()){current.ambiguous=true;continue;}
-    const conf=t.match(/^(?:độ\s*tự\s*tin|confidence)\s*:\s*(chắc chắn|không chắc|sure|unsure)\s*$/iu);
-    if(conf){current.confidence=/^(chắc chắn|sure)$/iu.test(conf[1])?'sure':'unsure';note=false;continue;}
-    const n=t.match(/^(?:giải\s*thích|chú\s*thích|ghi\s*chú|lý\s*do|note|explanation)\s*:\s*(.*)$/iu);
+    const choice=t.match(/^(?:(?:đáp\s*án(?:\s*cá\s*nhân)?|trả\s*lời|answer)\s*[:=]\s*|chọn(?:\s*[:=]\s*|\s+))(.*)$/iu);
+    if(choice&&note){current.notes.push(t);continue;}
+    if(choice){
+      note=false;
+      if(/^[A-H]$/i.test(choice[1]))current.explicit.push(choice[1].toUpperCase());
+      else if(choice[1])current.ambiguous=true;
+      continue;
+    }
+    const conf=t.match(/^(?:độ\s*tự\s*tin|confidence)\s*:\s*(.*)$/iu);
+    if(conf){
+      note=false;
+      if(conf[1]){
+        const value=/^(chắc chắn|sure)$/iu.test(conf[1])?'sure':/^(không chắc|unsure)$/iu.test(conf[1])?'unsure':'';
+        if(!value||(current.confidence&&current.confidence!==value))current.ambiguous=true;
+        current.confidence=value;
+      }
+      continue;
+    }
+    const n=t.match(/^(?:giải\s*thích|chú\s*thích|ghi\s*chú|lý\s*do|note|explanation)\s*:\s*([\s\S]*)$/iu);
     if(n){note=true;if(n[1])current.notes.push(n[1]);continue;}
     const opt=paiOption(t);
-    if(opt&&!note){if(record.marked||/^[✓✔☑]/u.test(t))current.marks.push(opt[1].toUpperCase());continue;}
+    if(opt&&note&&/^[✓✔☑]/u.test(t)){current.ambiguous=true;continue;}
+    if(opt&&!note){
+      const key=opt[1].toUpperCase();
+      if(key in current.options)current.ambiguous=true;
+      current.options[key]=paiNorm(opt[2]);
+      if(record.marked||/^[✓✔☑]/u.test(t))current.marks.push(key);
+      continue;
+    }
     if(note&&t)current.notes.push(t);
+    else if(t)current.unmatched=true;
   }
   for(const r of rows.values()){
     const choices=[...new Set([...r.explicit,...r.marks])];
@@ -36,20 +62,36 @@ function paiParse(records){
     r.selected=!r.ambiguous&&choices.length===1?choices[0]:'';
     r.reason=r.notes.filter(Boolean).join('\n');
   }
-  return {rows:[...rows.values()],issues};
+  return {rows:[...rows.values()],issues,tagged};
 }
-function paiPlan(parsed,questions){
-  const counts=new Map();for(const q of questions)counts.set(Number(q.num),(counts.get(Number(q.num))||0)+1);
-  const items=[],issues=[...parsed.issues];
+function paiPlan(parsed,questions,quizId){
+  const items=[],issues=[...parsed.issues],conflicts=[],pool=parsed.pool||{};
+  const reject=(r,why)=>{conflicts.push(r.num);issues.push('Câu '+r.num+': '+why);};
+  const wrong=parsed.rows.some(r=>r.meta&&r.meta.quiz!==quizId);
+  const matches=new Map();
   for(const r of parsed.rows){
-    const q=questions.find(q=>Number(q.num)===r.num);
-    if(r.duplicate){issues.push('Câu '+r.num+': trùng số, không tự nhập.');continue;}
-    if(!q||counts.get(r.num)!==1){issues.push('Câu '+r.num+': không khớp số câu duy nhất.');continue;}
-    const selected=q.options?.[r.selected]?r.selected:'';
-    if(r.ambiguous||r.ink||!selected)issues.push('Câu '+r.num+': kiểm tra đáp án / nét viết.');
-    items.push({...r,qid:q.id,selected});
+    if(wrong){reject(r,'tệp thuộc bộ đề khác.');continue;}
+    if(r.duplicate){reject(r,'trùng số.');continue;}
+    if(parsed.tagged&&(!r.meta||!r.verified)){reject(r,r.problem||'thiếu mã hoặc phiên bản không khớp.');continue;}
+    const options=JSON.stringify(paiOptions(r));
+    const found=questions.filter(q=>(!r.meta||q.id===r.meta.id)&&r.stem&&r.stem===paiNorm(q.stem)&&
+      Object.keys(r.options).length&&options===JSON.stringify(paiOptions(q))&&
+      (q.stemImages||[]).every(src=>r.images.some(id=>pool[id]===src)));
+    if(r.unmatched||found.length!==1){reject(r,'không khớp duy nhất nội dung, hình và các lựa chọn.');continue;}
+    const q=found[0];
+    if(!matches.has(q))matches.set(q,[]);
+    matches.get(q).push(r);
   }
-  return {items,issues};
+  for(const [q,rows] of matches){
+    if(rows.length>1){for(const r of rows)reject(r,'nhiều dòng cùng trỏ đến một câu.');continue;}
+    const r=rows[0];
+    if(r.ambiguous||r.selected&&!q.options[r.selected]){reject(r,'đáp án hoặc độ tự tin không rõ.');continue;}
+    if(r.unsupported){reject(r,'hình hoặc nét viết chưa đọc được.');continue;}
+    const images=r.images.filter(id=>!(q.stemImages||[]).includes(pool[id]));
+    if(r.ink)issues.push('Câu '+r.num+': kiểm tra nét viết.');
+    items.push({...r,qid:q.id,displayNum:q.num,images});
+  }
+  return {items,issues,conflicts,requiresOrigin:!parsed.tagged};
 }
 async function paiZip(){
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',()=>!!window.JSZip);
@@ -58,15 +100,41 @@ async function paiZip(){
 const paiNodes=(el,name)=>[...el.getElementsByTagNameNS('*',name)];
 const paiAttr=(el,name)=>el?[...el.attributes].find(a=>a.localName===name)?.value||'':'';
 function paiXML(xml){const doc=new DOMParser().parseFromString(xml,'application/xml');if(doc.getElementsByTagName('parsererror').length)throw Error('Tài liệu Word không hợp lệ.');return doc;}
+const paiSignature=qz=>JSON.stringify(qz.questions.map(q=>[q.id,q.num,q.stem,q.options,q.stemImages]));
+const paiState=d=>JSON.stringify([d?.selected||'',d?.confidence||'',d?.reason||'',d?.importImages||[]]);
+const paiBaseline=(row,q)=>paiState(pqData(row).drafts?.[q.id]);
+function paiHash(value){return paiDigest(new TextEncoder().encode(JSON.stringify(value)));}
+async function paiDigest(bytes){
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function paiMetadata(qz,q,row){
+  const baseline=paiBaseline(row,q);
+  return {version:1,quiz:qz.id,id:q.id,content:await paiHash([q.stem,q.stemImages||[]]),options:await paiHash(paiOptions(q)),base:await paiHash(baseline)};
+}
+async function paiVerify(parsed,qz,row){
+  for(const r of parsed.rows){
+    const m=r.meta,q=m&&qz.questions.find(q=>q.id===m.id);
+    if(!q||m.quiz!==qz.id)continue;
+    const expected=await paiMetadata(qz,q,row);
+    if(['version','content','options'].some(k=>m[k]!==expected[k]))continue;
+    const last=pqData(row).importRevisions?.[q.id]?.at(-1);
+    // A corrected copy is safe only if the previous import still matches the web draft.
+    if(m.base!==expected.base&&!(last?.base&&last.base===m.base&&paiBaseline(row,q)===paiState(last))){
+      r.problem='bản nháp trên web đã thay đổi sau khi xuất Word.';continue;
+    }
+    r.verified=true;
+  }
+}
 async function paiDocx(file){
   const Zip=await paiZip(),zip=await Zip.loadAsync(await file.arrayBuffer());
   const xml=await zip.file('word/document.xml')?.async('string');
   if(!xml)throw Error('Không tìm thấy nội dung Word.');
   const doc=paiXML(xml),rels=await zip.file('word/_rels/document.xml.rels')?.async('string');
-  const relationship=new Map(),cache=new Map(),records=[];
+  const inkPool={},relationship=new Map(),cache=new Map(),records=[];
   if(rels)for(const el of paiNodes(paiXML(rels),'Relationship')){
     const target=paiAttr(el,'Target').replace(/^\.\//,'').replace(/^\/word\//,'');
-    if(paiAttr(el,'TargetMode')!=='External'&&/^media\/[\w.\-]+$/u.test(target))relationship.set(paiAttr(el,'Id'),'word/'+target);
+    if(paiAttr(el,'TargetMode')!=='External'&&/^(?:media|ink)\/[\w.\-]+$/u.test(target))relationship.set(paiAttr(el,'Id'),'word/'+target);
   }
   const commentsXml=await zip.file('word/comments.xml')?.async('string'),comments=new Map();
   if(commentsXml)for(const c of paiNodes(paiXML(commentsXml),'comment'))comments.set(paiAttr(c,'id'),paiNodes(c,'t').map(n=>n.textContent).join(''));
@@ -74,34 +142,78 @@ async function paiDocx(file){
   for(const p of paiNodes(doc,'p')){
     // Nested text boxes are separately read, rather than duplicated inside their parent.
     const runs=paiNodes(p,'r').filter(r=>{let n=r.parentElement;while(n&&n.localName!=='p')n=n.parentElement;return n===p;});
-    const text=runs.map(r=>paiNodes(r,'t').map(t=>t.textContent).join('')).join('');
-    const marked=runs.some(r=>{
-      const pr=[...r.children].find(x=>x.localName==='rPr');if(!pr)return false;
-      const on=n=>{const x=paiNodes(pr,n)[0];return x&&!['0','false','none'].includes(paiAttr(x,'val').toLowerCase());};
-      const color=paiAttr(paiNodes(pr,'color')[0],'val');
-      return on('highlight')||on('b')||on('u')||(/^[a-f\d]{6}$/i.test(color)&&!/^(000000|111111|222222)$/i.test(color));
-    });
+    const runText=r=>[...r.children].map(n=>n.localName==='t'?n.textContent:['tab','br','cr'].includes(n.localName)?' ':'').join('');
+    const hidden=r=>paiNodes(r,'vanish').some(n=>!['0','false','off'].includes(paiAttr(n,'val')));
+    const text=runs.filter(r=>!hidden(r)).map(runText).join('');
+    const tag=runs.filter(hidden).map(runText).join('');
+    let meta=null;
+    if(tag.includes('CBL1:')){
+      try{meta=JSON.parse(decodeURIComponent(tag.split('CBL1:')[1]))||{};}catch{meta={};}
+    }
+    // Formatting can be part of a printed question. Only literal check marks count.
     const images=[];
+    let ink=false,unsupported=false;
+    for(const node of paiNodes(p,'contentPart').concat(paiNodes(p,'ink'))){
+      const path=relationship.get(paiAttr(node,'id'));
+      const source=path?.startsWith('word/ink/')?await zip.file(path)?.async('string'):null;
+      const id=source&&await paiInk(source,inkPool);
+      if(id){images.push(id);ink=true;}else unsupported=true;
+    }
+    if(paiNodes(p,'shape').length&&!ink)unsupported=true;
     for(const b of paiNodes(p,'blip')){
-      const path=relationship.get(paiAttr(b,'embed'));if(!path)continue;
+      const path=relationship.get(paiAttr(b,'embed'));if(!path){unsupported=true;continue;}
       if(!cache.has(path)){
         const bytes=await zip.file(path)?.async('uint8array'),ext=path.split('.').pop().toLowerCase();
         const mime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'}[ext];
         if(!bytes||!mime||bytes.length>PAI_MAX_IMAGE_BYTES){cache.set(path,null);continue;}
-        const hash=await crypto.subtle.digest('SHA-256',bytes);const id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+        const id=await paiDigest(bytes);
         const b64=await zip.file(path).async('base64');cache.set(path,{id,src:'data:'+mime+';base64,'+b64});
       }
-      const image=cache.get(path);if(image)images.push(image.id);
+      const image=cache.get(path);if(image)images.push(image.id);else unsupported=true;
     }
     let comment='';
     for(const c of paiNodes(p,'commentReference')){const id=paiAttr(c,'id');if(!seenComments.has(id)&&comments.has(id)){seenComments.add(id);comment+=comments.get(id)+'\n';}}
-    records.push({text,marked,images,comment,ink:paiNodes(p,'ink').length>0||paiNodes(p,'shape').length>0||paiNodes(p,'blip').length>images.length});
+    records.push({text,meta,images,comment,ink,unsupported});
   }
-  return {records,pool:Object.fromEntries([...cache.values()].filter(Boolean).map(x=>[x.id,x.src]))};
+  return {records,pool:{...inkPool,...Object.fromEntries([...cache.values()].filter(Boolean).map(x=>[x.id,x.src]))}};
 }
 async function paiOCR(){
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',()=>!!window.Tesseract);
   return window.Tesseract.createWorker('vie+eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.worker.min.js'});
+}
+// Conservative preview for plain absolute InkML X/Y strokes. Reject delta encodings.
+async function paiInk(xml,pool){
+  if(!xml||xml.length>2000000)return null;
+  try{
+    const doc=paiXML(xml),channels=paiNodes(doc,'channel');
+    if(channels.length&&(paiAttr(channels[0],'name')!=='X'||paiAttr(channels[1],'name')!=='Y'))return null;
+    const strokes=[];
+    let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity,count=0;
+    for(const trace of paiNodes(doc,'trace')){
+      const stroke=[];
+      for(const point of trace.textContent.trim().split(',')){
+        const values=point.trim().split(/\s+/);
+        if(++count>100000||values.length<2||!values.every(v=>/^[+-]?\d+(?:\.\d+)?$/.test(v)&&Math.abs(Number(v))<1e9))return null;
+        const [x,y]=values.map(Number);
+        left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+        stroke.push([x,y]);
+      }
+      strokes.push(stroke);
+    }
+    if(count<2||!(right>left||bottom>top))return null;
+    const canvas=document.createElement('canvas'),scale=1200/Math.max(right-left,bottom-top);
+    canvas.width=Math.ceil((right-left)*scale)+40;canvas.height=Math.ceil((bottom-top)*scale)+40;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.lineWidth=4;ctx.lineCap=ctx.lineJoin='round';
+    for(const stroke of strokes){
+      ctx.beginPath();
+      ctx.moveTo((stroke[0][0]-left)*scale+20,(stroke[0][1]-top)*scale+20);
+      for(const [x,y] of stroke)ctx.lineTo((x-left)*scale+20,(y-top)*scale+20);
+      ctx.stroke();
+    }
+    return await paiImagePool(canvas,0,canvas.height,pool);
+  }catch{return null;}
 }
 async function paiImagePool(canvas,y0,y1,pool){
   const crop=document.createElement('canvas'),h=Math.max(1,y1-y0);
@@ -111,8 +223,7 @@ async function paiImagePool(canvas,y0,y1,pool){
   let src=crop.toDataURL('image/jpeg',0.88);
   if(src.length>PAI_MAX_IMAGE_BYTES*1.33)src=crop.toDataURL('image/jpeg',0.67);
   if(src.length>PAI_MAX_IMAGE_BYTES*1.33)return null;
-  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(src));
-  const id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+  const id=await paiDigest(Uint8Array.from(atob(src.split(',')[1]),c=>c.charCodeAt(0)));
   pool[id]=src;crop.width=0;crop.height=0;return id;
 }
 async function paiRaster(canvas,worker,pool){
@@ -123,11 +234,12 @@ async function paiRaster(canvas,worker,pool){
   const issues=[];
   for(let k=0;k<headings.length;k++){
     const i=headings[k],next=headings[k+1],box=lines[i]?.bbox;
-    if(!box&&headings.length>1){issues.push('Chưa xác định được vị trí hình câu '+paiQuestion(records[i].text)[1]+'.');continue;}
+    if(headings.length>1&&(!box||(next!==undefined&&!lines[next]?.bbox))){records[i].unsupported=true;issues.push('Chưa xác định được vị trí hình câu '+paiQuestion(records[i].text)[1]+'.');continue;}
     const y0=Math.max(0,Math.floor(box?.y0||0)-8),y1=Math.min(canvas.height,Math.ceil(lines[next]?.bbox?.y0||canvas.height));
-    if(y1<=y0)continue;
-    const id=await paiImagePool(canvas,y0,y1,pool);
-    if(id)records[i].images=[id];else issues.push('Vùng ảnh vượt giới hạn lưu.');
+    let id;
+    try{if(y1>y0)id=await paiImagePool(canvas,y0,y1,pool);}catch{}
+    if(id)records[i].images=[id];
+    else{records[i].unsupported=true;issues.push('Không lưu được vùng ảnh câu '+paiQuestion(records[i].text)[1]+'.');}
     records[i].ink=true;
   }
   if(!headings.length)issues.push('OCR chưa xác định được số câu trong ảnh.');
@@ -136,28 +248,37 @@ async function paiRaster(canvas,worker,pool){
 async function paiPdf(file){
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',()=>!!window.pdfjsLib);
   window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-  const pdf=await window.pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,records=[],issues=[],pool={};let worker=null,ocrFailed=false;
-  try{for(let n=1;n<=pdf.numPages;n++){
-    const p=await pdf.getPage(n),tc=await p.getTextContent();
-    const lines=pdfItemsToMarkdownLines(tc.items);
-    const ann=await p.getAnnotations(),hasInk=ann.some(a=>['Ink','Highlight','Circle','FreeText','Text','Underline','StrikeOut'].includes(a.subtype));
-    if(lines&&!hasInk){records.push(...lines.split('\n').map(text=>({text})));continue;}
-    if(!ocrFailed){
+  const pdf=await window.pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+  const records=[],issues=[],pool={},stats={ocr:0,vision:0};
+  let worker=null;
+  try{
+    for(let n=1;n<=pdf.numPages;n++){
+      let canvas,lines='';
       try{
+        const p=await pdf.getPage(n),tc=await p.getTextContent();
+        lines=pdfItemsToMarkdownLines(tc.items);
+        const ann=await p.getAnnotations(),hasInk=ann.some(a=>['Ink','Highlight','Circle','FreeText','Text','Underline','StrikeOut'].includes(a.subtype));
+        if(lines&&!hasInk){records.push(...lines.split('\n').map(text=>({text})));continue;}
         worker||=await paiOCR();
-        const base=p.getViewport({scale:1}),view=p.getViewport({scale:Math.min(2,1800/base.width)}),canvas=document.createElement('canvas');
+        const base=p.getViewport({scale:1}),view=p.getViewport({scale:Math.min(2,1800/base.width,3200/base.height)});
+        canvas=document.createElement('canvas');
         canvas.width=Math.ceil(view.width);canvas.height=Math.ceil(view.height);
         await p.render({canvasContext:canvas.getContext('2d'),viewport:view}).promise;
+        stats.ocr++;
         const result=await paiRaster(canvas,worker,pool);
-        // Use OCR's location-based source for scans; preserve precise native text as a fallback.
-        if(result.records.some(r=>paiQuestion(r.text)))records.push(...result.records);
-        else if(lines)records.push(...lines.split('\n').map(text=>({text})));
         issues.push(...result.issues.map(x=>'Trang '+n+': '+x));
-        canvas.width=0;canvas.height=0;
-      }catch{ocrFailed=true;issues.push('Trang '+n+': không chạy được OCR cục bộ; cần kiểm tra phần hình.');if(lines)records.push(...lines.split('\n').map(text=>({text})));}
-    }else{issues.push('Trang '+n+': chưa nhận diện phần hình.');if(lines)records.push(...lines.split('\n').map(text=>({text}))); }
-  }}finally{if(worker)await worker.terminate();await pdf.destroy();}
-  return {records,pool,issues};
+        if(!result.records.some(r=>paiQuestion(r.text)))throw Error();
+        records.push(...result.records);
+      }catch{
+        issues.push('Trang '+n+': không đọc được phần hình. Kiểm tra tệp gốc.');
+        if(lines)records.push(...lines.split('\n').map(text=>({text,unsupported:true})));
+      }finally{if(canvas)canvas.width=canvas.height=0;}
+    }
+  }finally{
+    try{await worker?.terminate();}catch{}
+    try{await pdf.destroy();}catch{}
+  }
+  return {records,pool,issues,stats};
 }
 async function paiPhoto(file){
   const url=URL.createObjectURL(file);let worker;
@@ -166,81 +287,184 @@ async function paiPhoto(file){
     const scale=Math.min(1,1800/im.naturalWidth,3200/im.naturalHeight);
     const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));
     canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
-    worker=await paiOCR();const pool={},result=await paiRaster(canvas,worker,pool);return {...result,pool};
-  }finally{if(worker)await worker.terminate();URL.revokeObjectURL(url);}
+    worker=await paiOCR();const pool={},result=await paiRaster(canvas,worker,pool);return {...result,pool,stats:{ocr:1,vision:0}};
+  }finally{try{await worker?.terminate();}catch{}URL.revokeObjectURL(url);}
 }
 async function paiRead(file){
   if(file.size>PAI_MAX_FILE)throw Error('Tệp vượt quá 25 MB. Vui lòng chia thành phần nhỏ hơn.');
-  if(/\.docx$/i.test(file.name))return paiDocx(file);
+  if(/\.docx$/i.test(file.name))return {...await paiDocx(file),word:true};
   if(/\.pdf$/i.test(file.name))return paiPdf(file);
   if(/\.(png|jpe?g|webp)$/i.test(file.name))return paiPhoto(file);
   if(/\.(txt|md)$/i.test(file.name))return {records:(await file.text()).split(/\r?\n/).map(text=>({text})),pool:{}};
   throw Error('Chỉ hỗ trợ Word, PDF, PNG, JPEG, WebP và TXT.');
 }
-// Only call the configured server for a bounded batch of unresolved annotated regions.
-async function paiVision(parsed,result,qz,owner){
-  if(currentUser?.id!==owner||!getSbClient()?.functions)return;
-  const plan=paiPlan(parsed,qz.questions),regions=[],seen=new Set();
-  for(const item of plan.items){
-    if(!item.ink||(item.selected&&item.reason))continue;
-    const q=qz.questions.find(q=>q.id===item.qid);
-    for(const imageId of item.images){
-      const image=result.pool[imageId];
-      if(!image||!/^data:image\/(jpeg|png);base64,/.test(image)||(q.stemImages||[]).includes(image)||seen.has(item.qid))continue;
-      regions.push({id:item.qid,image});seen.add(item.qid);break;
-    }
-    if(regions.length===4)break;
+function paiMergeReading(raw,q,out){
+  if(raw.ambiguous||!out)return;
+  const choice=out.selected;
+  if(typeof choice==='string'&&/^[A-H]$/.test(choice)&&q.options?.[choice]){
+    if(raw.selected&&raw.selected!==choice){raw.ambiguous=true;raw.selected='';return;}
+    raw.selected=choice;
   }
+  if(!raw.reason&&typeof out.reason==='string'&&out.reason.length<=1500)raw.reason=out.reason.trim();
+}
+// Scans were already processed in paiRaster. Only attempt local OCR on matched Word notes.
+let paiGeneration=0;
+function paiScope(owner){
+  const project=()=>typeof getSbConfig==='function'?getSbConfig()?.url||'':'';
+  const url=project(),generation=paiGeneration;
+  return {prefix:JSON.stringify([url,owner])+':',generation,
+    active:()=>!!owner&&currentUser?.id===owner&&project()===url&&generation===paiGeneration};
+}
+async function paiNoteOCR(candidates,result,scope){
+  let worker;
+  try{
+    for(const {image,raw,q} of candidates){
+      if(!scope.active())return;
+      worker||=await paiOCR();
+      try{
+        result.stats.ocr++;
+        const {data}=await worker.recognize(image);
+        if(!(data.confidence>=90))continue;
+        const lines=(data.lines?.length?data.lines.map(l=>l.text):String(data.text||'').split(/\r?\n/)).map(paiText).filter(Boolean);
+        const marked=lines.map(t=>paiText(t)).filter(t=>/^(?:đáp án|trả lời|answer|chọn)\s*[:=]/iu.test(t));
+        if(marked.length>1||marked.some(t=>!/[:=]\s*[A-H]$/i.test(t))){raw.ambiguous=true;continue;}
+        const note=lines.length===1&&paiText(lines[0]).match(/^(?:ghi chú|giải thích|note)\s*:\s*(.+)$/iu);
+        if(note||marked.length===1)raw.ocrImage=image;
+        paiMergeReading(raw,q,{selected:marked[0]?.slice(-1).toUpperCase(),reason:note?.[1]});
+      }catch{ /* Keep the source region available for review. */ }
+    }
+  }catch{result.issues||=[];result.issues.push('Không chạy được OCR cho ghi chú Word.');}
+  finally{if(worker)await worker.terminate().catch(()=>{});}
+}
+async function paiVision(parsed,result,qz,owner,scope=paiScope(owner)){
+  if(!scope.active())return;
+  result.stats||={ocr:0,vision:0};
+  const plan=paiPlan(parsed,qz.questions,qz.id),candidates=[],seen=new Set();
+  for(const item of plan.items){
+    if(!item.ink||item.ambiguous||(item.selected&&item.reason))continue;
+    const q=qz.questions.find(q=>q.id===item.qid),raw=parsed.rows.find(r=>r.num===item.num);
+    if(!q||!raw||item.images.length!==1){
+      parsed.issues.push('Câu '+item.num+': cần kiểm tra riêng từng hình.');
+      continue;
+    }
+    const image=result.pool[item.images[0]];
+    if(raw.ocrImage===image||!image||image.length>700000||!/^data:image\/(jpeg|png);base64,/.test(image)||(q.stemImages||[]).includes(image)||seen.has(image))continue;
+    seen.add(image);candidates.push({raw,q,image});
+  }
+  if(result.word&&candidates.length){
+    const start=result.issues?.length||0;
+    await paiNoteOCR(candidates,result,scope);
+    parsed.issues.push(...(result.issues||[]).slice(start));
+  }
+  if(!scope.active()||!getSbClient()?.functions)return;
+  const unresolved=candidates.filter(({raw,image})=>raw.ocrImage!==image&&!raw.ambiguous&&!(raw.selected&&raw.reason));
+  if(unresolved.length>4)parsed.issues.push('Chỉ gửi tối đa 4 vùng ảnh. Kiểm tra các vùng còn lại.');
+  const batch=unresolved.slice(0,4),regions=batch.map(({q,image})=>({id:q.id,image}));
   if(!regions.length)return;
   try{
+    result.stats.vision+=regions.length;
     const {data,error}=await getSbClient().functions.invoke('smart-import-vision',{body:{action:'extract',quizId:qz.id,regions}});
-    if(currentUser?.id!==owner)return;
-    if(error||!data?.results){parsed.issues.push('AI Vision chưa khả dụng; giữ ảnh gốc và kiểm tra phần nét viết.');return;}
-    for(const region of regions){
-      const item=plan.items.find(r=>r.qid===region.id),q=qz.questions.find(q=>q.id===region.id);
-      const raw=parsed.rows.find(r=>r.num===item.num),out=data.results[region.id];
-      if(!raw||!out)continue;
-      if(!raw.selected&&typeof out.selected==='string'&&q.options?.[out.selected]){raw.selected=out.selected;raw.ambiguous=false;}
-      if(!raw.reason&&typeof out.reason==='string'&&out.reason.length<=1500)raw.reason=out.reason;
-    }
-    if(data.limited||data.failed)parsed.issues.push('AI Vision đạt giới hạn hoặc chưa xử lý được hết; kết quả cục bộ và ảnh gốc vẫn được giữ.');
-  }catch{if(currentUser?.id===owner)parsed.issues.push('AI Vision chưa khả dụng; kết quả cục bộ vẫn được giữ.');}
+    if(!scope.active())return;
+    if(error||!data?.results){parsed.issues.push('AI Vision chưa khả dụng. Kiểm tra phần nét viết trên ảnh gốc.');return;}
+    for(const {raw,q} of batch)paiMergeReading(raw,q,data.results[q.id]);
+    if(data.limited||data.failed)parsed.issues.push('AI Vision đạt giới hạn hoặc chưa xử lý được hết. Kiểm tra ảnh gốc.');
+  }catch{if(scope.active())parsed.issues.push('AI Vision chưa khả dụng. Kết quả cục bộ vẫn được giữ.');}
 }
 async function paiUsage(){
-  const owner=currentUser?.id;if(currentUser?.app_metadata?.smart_import_admin!==true)return;
+  const owner=currentUser?.id,scope=paiScope(owner);if(currentUser?.app_metadata?.smart_import_admin!==true)return;
   modal('AI Usage','<p>Đang tải thống kê hôm nay (UTC)…</p>');
   try{
     const {data,error}=await getSbClient().functions.invoke('smart-import-vision',{body:{action:'usage'}});
-    if(currentUser?.id!==owner)return;
+    if(!scope.active())return;
     if(error||!data)throw Error('Chưa cấu hình dịch vụ Vision hoặc migration thống kê.');
     const label=(name,val)=>'<p><b>'+esc(name)+'</b>: '+esc(String(val??'—'))+'</p>';
     modal('AI Usage · hôm nay (UTC)',label('Vision',data.enabled?'Đã bật':'Đang tắt')+label('Model',data.model)+label('Lượt gọi',data.calls+' / '+data.teamLimit)+label('Vùng gửi AI',data.regions)+label('Token đầu vào đã báo',data.input)+label('Token đầu ra đã báo',data.output)+label('Lượt chưa có số token',data.unknown)+label('Lượt lỗi',data.errors)+'<p class="muted">Số token thiếu không được xem là 0 usage; không ước tính chi phí khi chưa có đơn giá.</p>');
-  }catch(e){if(currentUser?.id===owner)modal('AI Usage','<p>'+esc(e.message)+'</p>');}
+  }catch(e){if(scope.active())modal('AI Usage','<p>'+esc(e.message)+'</p>');}
 }
 const paiUrls=new Map();
 function paiClearSession(){
-  paiPrepared.clear();
+  paiGeneration++;paiPrepared.clear();
   for(const url of paiUrls.values())URL.revokeObjectURL(url);
   paiUrls.clear();
 }
 function paiValidPath(path){return typeof path==='string'&&/^[a-zA-Z0-9_-]{1,100}\/[a-zA-Z0-9_-]{1,100}\/[a-f0-9]{64}\.(png|jpg|webp|gif)$/.test(path);}
-async function paiStoreImages(row,qz,plan,pool,owner){
-  const refs={},existing=pqData(row).importImages||{};
+// The immutable storage path includes quiz, owner and digest. Retries never edit drafts.
+function paiPending(mode,operation){
+  return new Promise((resolve,reject)=>{
+    const req=indexedDB.open('cbl-attempt-images-v1',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('pending');
+    req.onblocked=req.onerror=()=>reject(Error('IndexedDB'));
+    req.onsuccess=()=>{
+      const db=req.result;
+      try{
+        const tx=db.transaction('pending',mode),request=operation(tx.objectStore('pending'));
+        tx.oncomplete=()=>resolve(request.result);
+        tx.onabort=()=>reject(tx.error);
+      }catch(e){reject(e);}finally{db.close();}
+    };
+  });
+}
+let paiRetrying=false;
+async function paiRetryImages(){
+  const owner=currentUser?.id,scope=paiScope(owner);
+  if(!owner||paiRetrying||globalThis.navigator?.onLine===false)return;
+  paiRetrying=true;
+  try{
+    const keys=await paiPending('readonly',store=>store.getAllKeys());
+    for(const key of keys){
+      if(typeof key!=='string'||!key.startsWith(scope.prefix))continue;
+      const path=key.slice(scope.prefix.length);
+      if(!scope.active())return;
+      if(!paiValidPath(path)||path.split('/')[1]!==owner)continue;
+      const blob=await paiPending('readonly',store=>store.get(scope.prefix+path));
+      if(blob&&scope.active()&&await paiUpload(path,blob)){
+        await paiPending('readwrite',store=>store.delete(key));
+      }
+    }
+  }catch{/* Storage unavailable. Never fall back to putting image bytes in drafts. */}
+  finally{paiRetrying=false;}
+}
+window.addEventListener('online',paiRetryImages);
+setInterval(paiRetryImages,60000);
+async function paiUpload(path,blob){
+  let timer;
+  try{
+    const task=getSbClient().storage.from('quiz-attempt-images').upload(path,blob,{upsert:false,contentType:blob.type,cacheControl:'3600'});
+    const {error}=await Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Timeout')),15000);})]);
+    return !error||['409','Duplicate'].includes(String(error.statusCode||error.code))||/already exists|duplicate/i.test(error.message||'');
+  }catch{return false;}finally{clearTimeout(timer);}
+}
+async function paiStoreImages(row,qz,plan,pool,owner,scope=paiScope(owner)){
+  const refs={},existing=pqData(row).importImages||{},seen=new Set();
+  plan.pendingImages=plan.failedImages=0;
   for(const item of plan.items){
     const q=qz.questions.find(q=>q.id===item.qid);
     for(const id of item.images){
-      if(existing[id]){refs[id]=existing[id];continue;}
+      if(!scope.active())throw Error('Phiên đăng nhập đã thay đổi.');
       const src=pool[id];
-      if(!src||refs[id]||(q?.stemImages||[]).includes(src))continue;
-      if(currentUser?.id!==owner)throw Error('Phiên đăng nhập đã thay đổi.');
-      const m=src.match(/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/);
-      if(!m||!/^[a-f0-9]{64}$/.test(id))continue;
-      const path=qz.id+'/'+owner+'/'+id+'.'+(m[1]==='jpeg'?'jpg':m[1]);
-      if(!paiValidPath(path))throw Error('Mã hình ảnh không hợp lệ.');
-      const bytes=Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0));
-      const {error}=await getSbClient().storage.from('quiz-attempt-images').upload(path,new Blob([bytes],{type:'image/'+m[1]}),{upsert:false,contentType:'image/'+m[1],cacheControl:'3600'});
-      if(error&&!['409','Duplicate'].includes(String(error.statusCode||error.code))&&!/already exists|duplicate/i.test(error.message||''))throw Error('Chưa lưu được ảnh gốc. Bài làm chưa bị thay đổi; hãy thử lại sau khi cấu hình kho ảnh.');
-      refs[id]=path;
+      if(seen.has(id)||(q?.stemImages||[]).includes(src))continue;
+      seen.add(id);
+      const prefix=qz.id+'/'+owner+'/'+id+'.';
+      if(paiValidPath(existing[id])&&existing[id].startsWith(prefix)){refs[id]=existing[id];continue;}
+      try{
+        const m=src?.match(/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/);
+        if(!m||m[2].length>4*Math.ceil(PAI_MAX_IMAGE_BYTES/3))throw Error();
+        const path=prefix+(m[1]==='jpeg'?'jpg':m[1]);
+        if(!paiValidPath(path))throw Error();
+        const bytes=Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0));
+        if(!bytes.length||bytes.length>PAI_MAX_IMAGE_BYTES)throw Error();
+        const blob=new Blob([bytes],{type:'image/'+m[1]});
+        if(!await paiUpload(path,blob)){
+          if(!scope.active())throw Error();
+          await paiPending('readwrite',store=>store.put(blob,scope.prefix+path));
+          plan.pendingImages++;
+          plan.issues.push('Câu '+item.num+': ảnh đang chờ đồng bộ trên thiết bị này.');
+        }
+        refs[id]=path;
+      }catch{
+        plan.failedImages++;
+        plan.issues.push('Câu '+item.num+': chưa lưu được hình. Giữ tệp gốc để thử lại.');
+      }
     }
   }
   return refs;
@@ -251,44 +475,72 @@ function paiImageHtml(payload,ids){
 document.addEventListener('toggle',async ev=>{
   const el=ev.target,path=el?.dataset?.paiPath;
   if(!el?.open||!paiValidPath(path))return;
-  const host=el.querySelector('.pai-image-body'),owner=currentUser?.id;
+  const host=el.querySelector('.pai-image-body'),owner=currentUser?.id,scope=paiScope(owner);
   if(!host||host.dataset.loading||host.querySelector('img')||!owner)return;
   host.dataset.loading='1';host.textContent='Đang tải hình…';
   try{
-    const cacheKey=owner+':'+path;let url=paiUrls.get(cacheKey);
+    const cacheKey=scope.prefix+path;let url=paiUrls.get(cacheKey);
     if(!url){
-      const {data,error}=await getSbClient().storage.from('quiz-attempt-images').download(path);
+      const local=path.split('/')[1]===owner&&await paiPending('readonly',store=>store.get(scope.prefix+path)).catch(()=>null);
+      if(!scope.active())return;
+      const {data,error}=local?{data:local}:await getSbClient().storage.from('quiz-attempt-images').download(path);
       if(error||!data)throw Error('download failed');
-      if(currentUser?.id!==owner)return;
+      if(!scope.active())return;
       url=URL.createObjectURL(data);paiUrls.set(cacheKey,url);
       while(paiUrls.size>20){const k=paiUrls.keys().next().value;if(k===cacheKey)break;URL.revokeObjectURL(paiUrls.get(k));paiUrls.delete(k);}
     }
-    if(currentUser?.id!==owner||!host.isConnected)return;
+    if(!scope.active()||!host.isConnected)return;
     const img=document.createElement('img');img.alt='Ghi chú gốc';img.style.cssText='max-width:100%;max-height:420px;object-fit:contain';img.src=url;host.replaceChildren(img);
   }catch{host.textContent='Chưa tải được hình. Đóng và mở lại để thử.';}finally{delete host.dataset.loading;}
 },true);
+function paiNext(d,item){
+  const selected=item.selected||d.selected||'',same=selected===(d.selected||'');
+  return {selected,reason:item.reason||(same&&d.reason)||'',confidence:item.confidence||(same&&d.confidence)||'',
+    importImages:[...new Set([...(same?d.importImages||[]:[]),...item.images])]};
+}
+function paiPreview(plan,row,qz,baselines){
+  plan.items=plan.items.filter(item=>{
+    const q=qz.questions.find(q=>q.id===item.qid),d=pqData(row).drafts?.[q.id]||{};
+    item.before=paiState(d);
+    if(pqDraftNeedsReview(d,q)||(baselines&&baselines.get(q.id)!==item.before)){
+      plan.conflicts.push(item.num);plan.issues.push('Câu '+item.num+': bản nháp đã thay đổi hoặc cần xem lại.');return false;
+    }
+    if(!item.selected&&!item.reason&&!item.confidence&&!item.images.length)return false;
+    item.next=paiNext(d,item);
+    item.old={selected:d.selected,reason:d.reason,confidence:d.confidence,importImages:d.importImages};
+    item.changed=item.before!==paiState(item.next);
+    return true;
+  });
+}
 function paiApply(row,qz,plan,pool){
-  let changed=0;const p=pqData(row);p.importImages||={};p.importRevisions||={};
+  let changed=0;const p=pqData(row);
   for(const item of plan.items){
     const q=qz.questions.find(q=>q.id===item.qid);if(!q)continue;
-    const d=pqDraft(row,q),selected=item.selected||d.selected,reason=item.reason||(selected===d.selected?d.reason:''),confidence=item.confidence||(selected===d.selected?d.confidence:''),images=[...new Set([...(d.importImages||[]),...item.images.filter(id=>(pool[id]||p.importImages[id])&&!(q.stemImages||[]).includes(pool[id]))])];
-    if(!selected&&!reason&&!images.length)continue;
-    if(d.selected===selected&&d.reason===reason&&d.confidence===confidence&&JSON.stringify(d.importImages||[])===JSON.stringify(images))continue;
+    const old=p.drafts?.[q.id]||{};
+    if(item.ambiguous||pqDraftNeedsReview(old,q)||item.before&&item.before!==paiState(old)||
+       item.images.some(id=>!pool[id]&&!p.importImages?.[id])){
+      plan.skipped=(plan.skipped||0)+1;continue;
+    }
+    const next=paiNext(old,item);
+    if(paiState(old)===paiState(next))continue;
+    const d=pqDraft(row,q);
     pqRecord(row,q);
-    // Store only new content once across revisions. Do not copy existing question figures.
-    for(const id of item.images)if(pool[id]&&!p.importImages[id]&&!(q.stemImages||[]).includes(pool[id]))p.importImages[id]=pool[id];
-    const validImages=images.filter(id=>p.importImages[id]);
-    Object.assign(d,{selected,reason,confidence,importImages:validImages});
-    if(selected&&item.selected)d.question=pqSnapshot(q);
-    (p.importRevisions[q.id]||=[]).push({selected,reason,confidence,images:validImages,at:new Date().toISOString()});
+    p.importImages||={};p.importRevisions||={};
+    for(const id of item.images)p.importImages[id]||=pool[id];
+    Object.assign(d,next);
+    if(item.selected)d.question=pqSnapshot(q);
+    (p.importRevisions[q.id]||=[]).push({...next,images:next.importImages,base:item.meta?.base,at:new Date().toISOString()});
     pqRecord(row,q);changed++;
   }
   return changed;
 }
 function paiExport(qz){
+  const row=pqOwnAny(qz);
+  const metadata=qz.questions.map(q=>paiMetadata(qz,q,row));
   return paiZip().then(async Zip=>{
     const x=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-    const para=s=>'<w:p><w:r><w:t xml:space="preserve">'+x(s)+'</w:t></w:r></w:p>';
+    const tags=await Promise.all(metadata);
+    const para=(s,tag)=>'<w:p>'+(tag?'<w:r><w:rPr><w:vanish/></w:rPr><w:t>CBL1:'+encodeURIComponent(JSON.stringify(tag))+'</w:t></w:r>':'')+'<w:r><w:t xml:space="preserve">'+x(s)+'</w:t></w:r></w:p>';
     const z=new Zip(),rels=[],missing=[],dimensions=new Map();
     for(const src of new Set(qz.questions.flatMap(q=>q.stemImages||[]))){
       if(!/^data:image\/(png|jpeg|gif);base64,/i.test(src))continue;
@@ -304,7 +556,7 @@ function paiExport(qz){
     };
     z.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
     z.file('_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-    z.file('word/document.xml','<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+para(qz.title)+qz.questions.map(q=>para('Câu '+q.num+'. '+q.stem)+(q.stemImages||[]).map(src=>fig(src,q.num)).join('')+Object.entries(q.options||{}).filter(([,v])=>v).map(([k,v])=>para(k+'. '+v)).join('')+para('Đáp án: ')+para('Độ tự tin: ')+para('Giải thích: ')).join('')+'</w:body></w:document>');
+    z.file('word/document.xml','<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+para(qz.title)+qz.questions.map((q,i)=>para('Câu '+q.num+'. '+q.stem,tags[i])+(q.stemImages||[]).map(src=>fig(src,q.num)).join('')+Object.entries(q.options||{}).filter(([,v])=>v).map(([k,v])=>para(k+'. '+v)).join('')+para('Đáp án: ')+para('Độ tự tin: ')+para('Giải thích: ')).join('')+'</w:body></w:document>');
     z.file('word/_rels/document.xml.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels.join('')+'</Relationships>');
     if(missing.length)toast('Một số hình không thể nhúng. Xem hình gốc trên web: '+[...new Set(missing)].join(', '));
     const blob=await z.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),url=URL.createObjectURL(blob),a=document.createElement('a');
@@ -312,51 +564,73 @@ function paiExport(qz){
   });
 }
 function paiShow(qz,row,prepared){
-  const {owner,key,signature,plan,result}=prepared;
-  if(currentUser?.id!==owner||quizState.activeId!==qz.id||page!=='review')return;
-  const count=plan.items.filter(x=>x.selected||x.reason||x.images.length).length;
-  modal('Kiểm tra bài nhập','<p>Nhận diện '+count+'/'+qz.questions.length+' câu có nội dung. Các câu thiếu vẫn được giữ nguyên.</p>'+ (plan.issues.length?'<details open><summary>'+plan.issues.length+' lưu ý cần kiểm tra</summary><ul>'+plan.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'')+'<div style="max-height:45vh;overflow:auto">'+plan.items.filter(x=>x.selected||x.reason||x.images.length).map(x=>'<p><b>Câu '+x.num+' · '+esc(x.selected||'—')+'</b><br>'+esc(x.reason||'Chưa có giải thích')+(x.images.length?' · '+x.images.length+' ảnh':'')+'</p>'+paiImageHtml({importImages:result.pool},x.images)).join('')+'</div><button type="button" class="primary" id="paiApply">Xác nhận nhập bản nháp</button> <button type="button" id="paiDiscard">Bỏ kết quả nhập</button>');
+  const {scope,owner,key,signature,plan,result}=prepared;
+  if(!scope.active()||quizState.activeId!==qz.id||page!=='review')return;
+  const count=plan.items.filter(x=>x.changed).length;
+  const describe=d=>esc([d.selected||'—',d.confidence==='sure'?'chắc chắn':d.confidence==='unsure'?'không chắc':'chưa có độ tự tin',d.reason||'chưa giải thích',(d.importImages?.length||0)+' ảnh'].join(' · '));
+  const summary='<p>'+count+' câu thay đổi · '+(plan.items.length-count)+' câu giữ nguyên · '+plan.conflicts.length+' xung đột đã bỏ qua.</p>';
+  const issues=plan.issues.length?'<details open><summary>'+plan.issues.length+' lưu ý</summary><ul>'+plan.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'';
+  const choices=plan.items.map((x,i)=>{
+    const label='Câu '+esc(String(x.displayNum))+(x.num!==Number(x.displayNum)?' (trong tệp: '+x.num+')':'');
+    const check=x.changed?'<input type="checkbox" id="paiPick'+i+'" checked> ':'';
+    return '<p><label>'+check+'<b>'+label+'</b></label><br>'+describe(x.old)+(x.changed?'<br>→ '+describe(x.next):' · giữ nguyên')+'</p>'+paiImageHtml({importImages:result.pool},x.images);
+  }).join('');
+  const stats=result.stats?'<p>OCR: '+Number(result.stats.ocr||0)+' · Vision: '+Number(result.stats.vision||0)+'</p>':'';
+  modal('Kiểm tra bài nhập',summary+stats+'<div style="max-height:55vh;overflow:auto">'+issues+choices+'</div><button type="button" class="primary" id="paiApply" '+(count?'':'disabled')+'>Xác nhận nhập câu đã chọn</button> <button type="button" id="paiDiscard">Bỏ kết quả nhập</button>');
   document.getElementById('paiDiscard').onclick=()=>{paiPrepared.delete(key);dlg.close();};
   document.getElementById('paiApply').onclick=async()=>{
-    if(currentUser?.id!==owner||quizState.activeId!==qz.id)return;
+    if(!scope.active()||quizState.activeId!==qz.id||paiPrepared.get(key)!==prepared)return;
     const now=quizById(qz.id),target=now&&pqOwnAny(now);
-    if(!target||target.icon_id!==row.icon_id||signature!==JSON.stringify(now.questions.map(q=>[q.id,q.num,q.stem,q.options])))return toast('Bộ đề đã đổi. Nhập lại file.');
+    if(!target||target.icon_id!==row.icon_id||signature!==paiSignature(now))return toast('Bộ đề đã đổi. Nhập lại file.');
+    const picked={...plan,items:plan.items.filter((item,i)=>item.changed&&document.getElementById('paiPick'+i)?.checked)};
+    if(!picked.items.length)return toast('Hãy chọn câu muốn nhập.');
+    if(plan.requiresOrigin&&!confirm('Tệp ngoài có thể chứa đáp án tham khảo. Bạn xác nhận các câu đã chọn là bài làm của chính bạn?'))return;
     const button=document.getElementById('paiApply');button.disabled=true;
-    let refs;try{refs=await paiStoreImages(target,now,plan,result.pool,owner);}catch(e){button.disabled=false;toast(e.message);return;}
-    if(currentUser?.id!==owner||quizState.activeId!==qz.id)return;
+    let refs;try{refs=await paiStoreImages(target,now,picked,result.pool,owner,scope);}catch(e){button.disabled=false;toast(e.message);return;}
+    if(!scope.active()||quizState.activeId!==qz.id)return;
+    if(paiPrepared.get(key)!==prepared||!button.isConnected||page!=='review')return;
     const latest=quizById(qz.id),active=latest&&pqOwnAny(latest);
-    if(!active||active.icon_id!==row.icon_id||signature!==JSON.stringify(latest.questions.map(q=>[q.id,q.num,q.stem,q.options]))){button.disabled=false;toast('Bộ đề đã thay đổi, hãy nhập lại.');return;}
-    const changed=paiApply(active,latest,plan,refs);
+    if(!active||active.icon_id!==row.icon_id||signature!==paiSignature(latest)){button.disabled=false;toast('Bộ đề đã thay đổi, hãy nhập lại.');return;}
+    const changed=paiApply(active,latest,picked,refs);
     const synced=changed?await pqTouch(active,true):true;
+    if(paiPrepared.get(key)!==prepared)return;
     paiPrepared.delete(key);
-    if(currentUser?.id!==owner||quizState.activeId!==qz.id)return;
+    if(!scope.active()||quizState.activeId!==qz.id||page!=='review'||!button.isConnected)return;
     dlg.close();pqIcon=active.icon_id;quizState.mode='personal';render();
-    toast(changed?(synced?'Đã nhập '+changed+' câu vào bản nháp.':'Đã lưu bản nháp trên máy; hãy đồng bộ lại.'):'Không có thay đổi mới.');
+    const detail=(picked.skipped?' Bỏ qua '+picked.skipped+' câu đã đổi hoặc thiếu ảnh.':'')+
+      (picked.pendingImages?' '+picked.pendingImages+' ảnh sẽ đồng bộ khi có mạng.':'')+
+      (picked.failedImages?' '+picked.failedImages+' ảnh chưa lưu được. Hãy nhập lại.':'');
+    toast((changed?(synced?'Đã nhập '+changed+' câu vào bản nháp.':'Máy chủ chưa xác nhận. Giữ trang mở và kiểm tra trạng thái đồng bộ.'):'Không có thay đổi mới.')+detail);
   };
 }
 function paiOpen(qz,row){
-  const owner=currentUser?.id,key=owner+':'+qz.id;
+  const owner=currentUser?.id,scope=paiScope(owner),key=scope.prefix+scope.generation+':'+qz.id+':'+row.icon_id;
   if(paiJobs.has(key)){toast('Bài làm đang được phân tích.');return;}
   if(paiPrepared.has(key)){paiShow(qz,row,paiPrepared.get(key));return;}
-  const signature=JSON.stringify(qz.questions.map(q=>[q.id,q.num,q.stem,q.options]));
-  modal('Nhập bài làm','<p>Chọn Word, PDF hoặc ảnh bài làm. Cỏ Ba Lá tự nhận diện đáp án và ghi chú; không tự nộp bài.</p><input type="file" id="paiFile" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"><p class="muted">Ảnh và PDF scan được thử OCR trên thiết bị. Nếu quản trị viên đã bật Vision, tối đa 4 vùng ghi chú khó nhận diện có thể được gửi đến dịch vụ AI; không gửi cả file. Kiểm tra lại trước khi lưu.</p><p id="paiStatus" role="status"></p>');
+  const signature=paiSignature(qz);
+  modal('Nhập bài làm','<p>Chọn Word, PDF hoặc ảnh bài làm. Giữ nguyên câu hỏi, hình và các lựa chọn. Ghi “Đáp án: B”, “Chọn B” hoặc đặt ✓ trước lựa chọn. In đậm và đổi màu không được tính là đáp án. Bài chỉ lưu dưới dạng nháp.</p><input type="file" id="paiFile" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp"><p class="muted">Ảnh và PDF scan được thử OCR trên thiết bị. Nếu quản trị viên đã bật Vision, tối đa 4 vùng ghi chú khó nhận diện có thể được gửi đến dịch vụ AI; không gửi cả file. Kiểm tra lại trước khi lưu.</p><p id="paiStatus" role="status"></p>');
   document.getElementById('paiFile').onchange=async ev=>{
-    const file=ev.target.files[0];if(!file||paiJobs.has(key))return;
+    const file=ev.target.files[0];if(!scope.active()||!file||paiJobs.has(key))return;
+    const baselines=new Map(qz.questions.map(q=>[q.id,paiBaseline(row,q)]));
     paiJobs.set(key,true);ev.target.disabled=true;
     const status=document.getElementById('paiStatus');if(status)status.textContent='Đang phân tích bài làm…';
     try{
       const result=await paiRead(file),parsed=paiParse(result.records);parsed.issues.push(...(result.issues||[]));
-      if(currentUser?.id!==owner)return;
+      if(!scope.active())return;
       const fresh=quizById(qz.id),own=fresh&&pqOwnAny(fresh);
-      if(!own||own.icon_id!==row.icon_id||signature!==JSON.stringify(fresh.questions.map(q=>[q.id,q.num,q.stem,q.options])))throw Error('Bộ đề đã thay đổi. Vui lòng nhập lại.');
-      await paiVision(parsed,result,fresh,owner);
-      if(currentUser?.id!==owner)return;
-      const plan=paiPlan(parsed,fresh.questions);
-      const count=plan.items.filter(x=>x.selected||x.reason||x.images.length).length;
-      if(!count)throw Error('Chưa nhận diện được câu nào. Hãy kiểm tra định dạng hoặc nhập trực tiếp.');
-      const prepared={owner,key,signature,plan,result};paiPrepared.set(key,prepared);
+      if(!own||own.icon_id!==row.icon_id||signature!==paiSignature(fresh))throw Error('Bộ đề đã thay đổi. Vui lòng nhập lại.');
+      parsed.pool=result.pool;
+      await paiVerify(parsed,fresh,own);
+      await paiVision(parsed,result,fresh,owner,scope);
+      if(!scope.active())return;
+      const latest=quizById(qz.id),active=latest&&pqOwnAny(latest);
+      if(!active||active.icon_id!==row.icon_id||signature!==paiSignature(latest))throw Error('Bộ đề đã thay đổi. Vui lòng nhập lại.');
+      const plan=paiPlan(parsed,latest.questions,latest.id);
+      paiPreview(plan,active,latest,baselines);
+      if(!plan.items.length&&!plan.issues.length)throw Error('Chưa nhận diện được câu nào. Hãy kiểm tra định dạng hoặc nhập trực tiếp.');
+      const prepared={scope,owner,key,signature,plan,result};paiPrepared.set(key,prepared);
       if(quizState.activeId!==qz.id||page!=='review'||!status?.isConnected){toast('Đã phân tích. Bấm Nhập bài làm để kiểm tra và xác nhận.');return;}
-      paiShow(fresh,own,prepared);
-    }catch(e){if(currentUser?.id===owner){if(status?.isConnected)status.textContent=e.message;else toast(e.message);}}finally{paiJobs.delete(key);if(ev.target.isConnected)ev.target.disabled=false;}
+      paiShow(latest,active,prepared);
+    }catch(e){if(scope.active()){if(status?.isConnected)status.textContent=e.message;else toast(e.message);}}finally{paiJobs.delete(key);if(ev.target.isConnected)ev.target.disabled=false;}
   };
 }
