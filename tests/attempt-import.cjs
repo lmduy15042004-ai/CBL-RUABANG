@@ -46,3 +46,6 @@ console.log('PASS personal attempt import: explicit and marked choices, note-onl
   sent=null;await run('paiVision(visionParsed,visionFile,qz,"other")');assert.equal(sent,null);
   console.log('PASS mock Vision: only unresolved ink regions, never reprocess resolved data, account scope check');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+assert.equal(run("parse(['Câu 1 : Question','A. one','B. two','Đáp án: B']).items[0].selected"),'B');
+assert.equal(run("paiParse(Array.from({length:13},()=>({images:['img']}))).issues.length"),1);
