@@ -373,3 +373,20 @@ test('remote reorder while focused cannot move the explanation to another questi
   assert.equal(a.run('pqOwn(qz).payload.drafts.other.reason'),'');
   assert.equal(a.writes.length,0);
 });
+test('an ACK for text recovered by another tab cannot retire newer typing',async()=>{
+  const a=app();await a.run('pqFetch(qz)');
+  a.run("pqIcon='koi';pqWriteLocal(pqOwn(qz))");
+  const el={value:'first edit'};
+  a.ctx.document.getElementById=id=>id==='pqReason'?el:null;
+  a.ctx.pqReasonInput();
+  const b=app(a.storage);
+  const old=await b.run("pqRestore('quiz','koi')");
+  el.value='second edit';a.ctx.pqReasonInput();
+  a.cloud.rows[0].payload=old.payload;
+  a.cloud.rows[0].payload._syncId=old._pending.id;
+  a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';
+  await a.run('pqFetch(qz)');
+  assert.equal(a.run('pqOwn(qz).payload.drafts.q.reason'),'second edit');
+  assert.ok(a.run('pqOwn(qz)._pending'));
+  assert.equal(a.run("pqConflicts.has(pqKey('quiz','koi'))"),true);
+});

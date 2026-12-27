@@ -501,14 +501,17 @@ function pqReasonInput(ev){
   if(!burst){
     const parent=row._pending?.id;
     const base=parent?row._pending.base:(pqServer(row)?.updated_at||(row._confirmed?row.updated_at:null));
-    row._pending={id:crypto.randomUUID(),base};
-    burst={parent,queueKey:pqLocalKey(row.quiz_id,row.icon_id,row.user_id)};
+    burst={parent,base,queueKey:pqLocalKey(row.quiz_id,row.icon_id,row.user_id)};
   }
-  const {id,base}=row._pending;
+  // Another tab may already have recovered the previous text. An ACK for
+  // that version must never retire a later edit in the same typing burst.
+  const previous=pqNoteKeys.get(row);
+  const {id,base}=row._pending={id:crypto.randomUUID(),base:burst.base};
   const k=burst.queueKey+':note:'+id;
   try{
     localStorage.setItem(k,JSON.stringify({id,base,parent:burst.parent,q:q.id,text:d.reason,at:Math.max(Date.now(),(row._savedAt||0)+1)}));
     pqNoteKeys.set(row,k);
+    if(previous)localStorage.removeItem(previous);
   }catch{} // Full checkpoint below also supports IndexedDB-only storage.
   pqCancel(pqKey(row.quiz_id,row.icon_id));
   clearTimeout(burst.timer);
