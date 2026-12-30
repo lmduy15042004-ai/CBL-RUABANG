@@ -159,6 +159,36 @@ async function testGroup(browser,engine){
   assert.equal(await page.evaluate(()=>notices.length),0);
   assert.equal(await page.isEnabled('dialog button.primary'),true);
   console.log('PASS',engine,'mode conflict details, no overlay or stale saving message');
+  await page.evaluate(()=>{
+    dlg.close();
+    const target=quizById('pending');
+    target.questions=[1,2].map(num=>({id:'q'+num,num,options:{A:'a',D:'d'},selected:'A/D',multiSelect:true,explanationHtml:'note',groupHighlight:{marks:[num]}}));
+    window.server97={title:'Example',updated_at:'2026-01-04',payload:{extra:42,questions:target.questions.map(q=>({...q,selected:'D',multiSelect:false}))}};
+    window.writes97=0;window.markCloudRowDirty=()=>{};window.render=()=>{};
+    window.getSbClient=()=>({from:()=>({
+      select:()=>({eq:async()=>({data:[structuredClone(server97)]})}),
+      update:data=>({eq:()=>({eq:(key,value)=>({select:async()=>{
+        if(key!=='updated_at'||value!==server97.updated_at)return {data:[]};
+        writes97++;Object.assign(server97,data);return {data:[{updated_at:data.updated_at}]};
+      }})})})
+    })});
+    quizModeDialog('pending');dlg.querySelector('form').requestSubmit();
+  });
+  await page.waitForSelector('#modeDifferences input');
+  assert.equal(await page.locator('#modeDifferences input:checked').count(),0);
+  assert.equal(await page.locator('#modeDifferences fieldset').count(),2);
+  await page.locator('[name="keep0"][value="local"]').check();
+  await page.evaluate(()=>dlg.querySelector('form').requestSubmit());
+  assert.equal(await page.evaluate(()=>writes97),0);
+  await page.locator('[name="keep1"][value="group"]').check();
+  await page.evaluate(()=>dlg.querySelector('form').requestSubmit());
+  await page.waitForFunction(()=>!dlg.open);
+  assert.deepEqual(await page.evaluate(()=>{
+    const p=server97.payload;
+    return [writes97,p.personalFirst,p.extra,p.questions.map(q=>q.selected),p.questions[1].answerResolutions[0].local.selected,
+      p.questions[1].explanationHtml,p.questions[1].groupHighlight.marks,quizById('pending').questions[1].selected];
+  }),[1,true,42,['A/D','D'],'A/D','note',[2],'D']);
+  console.log('PASS',engine,'375px per-question answer choices and atomic mode update');
   await page.close();
 }
 
