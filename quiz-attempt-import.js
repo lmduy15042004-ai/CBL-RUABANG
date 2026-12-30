@@ -171,7 +171,7 @@ function paiIdentity(qz,row){
 // A digest detects content changes, never chronology or authorship.
 const paiOwner=row=>paiHash([pqProject(),row.user_id,row.icon_id]);
 async function paiManifest(qz,row){
-  return {schema:'2.0.0',exportId:crypto.randomUUID(),exported:new Date().toISOString(),
+  return {schema:'2.0.0',quizId:qz.id,exportId:crypto.randomUUID(),exported:new Date().toISOString(),
     owner:await paiOwner(row),revision:await paiHash(paiSignature(qz)),count:qz.questions.length};
 }
 // Keep low-entropy answer fingerprints outside the worksheet. Missing receipts
@@ -195,12 +195,20 @@ async function paiMetadata(qz,q,row,doc){
   const fields=doc?await Promise.all(JSON.parse(baseline).slice(0,3).map(paiHash)):[];
   return {...(doc?{doc,fields}:{}),version:doc?2:1,quiz:qz.id,id:q.id,content:await paiHash([q.stem,q.stemImages||[]]),options:await paiHash(paiOptions(q)),base:await paiHash(baseline)};
 }
+// Schema 2.0 patch releases share the same required fields. Future minor
+// versions must opt in explicitly here after compatibility testing.
+function paiCompatibleManifest(doc,quizId){
+  return typeof doc.schema==='string'&&/^2\.0\.(0|[1-9]\d*)$/.test(doc.schema)&&
+    (!('quizId' in doc)||doc.quizId===quizId)&&typeof doc.exportId==='string'&&!!doc.exportId&&
+    Number.isSafeInteger(doc.count)&&doc.count>0&&/^[a-f0-9]{64}$/.test(doc.revision)&&
+    typeof doc.exported==='string'&&Number.isFinite(Date.parse(doc.exported));
+}
 async function paiVerify(parsed,qz,row){
   const tags=parsed.rows.map(r=>r.meta).filter(m=>m?.quiz);
   const doc=tags.find(m=>m.doc)?.doc;
   if(tags.some(m=>m.quiz!==qz.id))parsed.blocked='Sai bộ đề. Mở đúng đề và nhập lại.';
   if(doc){
-    if(doc.schema!=='2.0.0'||!doc.exportId||doc.owner!==await paiOwner(row)||
+    if(!paiCompatibleManifest(doc,qz.id)||doc.owner!==await paiOwner(row)||
        tags.some(m=>m.version!==2||JSON.stringify(m.doc)!==JSON.stringify(doc)))
       parsed.blocked='Sai thành viên, khác bản xuất hoặc định dạng chưa hỗ trợ. Kiểm tra tệp gốc.';
     if(!parsed.blocked){
@@ -403,6 +411,29 @@ function paiWorksheet(rows){
   }
   return {records,issues,pool:{}};
 }
+// Optional redundant identity in OPC custom properties. Older CBL files
+// carry row tags only. Office can change property order and namespace prefixes.
+const paiPropertyNames=['quizId','schema','revision','exportId'];
+async function paiCheckProperties(zip,records,doc){
+  const raw=await zip.file('docProps/custom.xml')?.async('string');
+  const props=new Map();
+  if(raw)for(const p of paiNodes(paiXML(raw),'property')){
+    const name=paiAttr(p,'name');
+    if(!name.startsWith('CBL.'))continue;
+    if(props.has(name))throw Error('Trùng thuộc tính định danh Cỏ Ba Lá.');
+    props.set(name,p.textContent.trim());
+  }
+  const controls=paiNodes(doc,'tag').some(t=>/^cbl\d+:/i.test(paiAttr(t,'val')));
+  const tags=records.filter(r=>r.meta).map(r=>r.meta);
+  if(!tags.length&&(controls||props.size))throw Error('Thiếu mã câu trong tệp Cỏ Ba Lá. Tải lại mẫu Word để đối chiếu.');
+  if(!props.size)return;
+  for(const tag of tags){
+    const identity={...tag.doc,quizId:tag.quiz};
+    if(paiPropertyNames.some(k=>!props.has('CBL.'+k)||props.get('CBL.'+k)!==identity[k])){
+      throw Error('Thông tin bản xuất không khớp với mã câu. Hãy kiểm tra tệp Word gốc.');
+    }
+  }
+}
 async function paiDocx(file){
   const Zip=await paiZip(),zip=await Zip.loadAsync(await file.arrayBuffer());
   const xml=await zip.file('word/document.xml')?.async('string');
@@ -429,6 +460,7 @@ async function paiDocx(file){
     }).join('');
     const tag=runs.filter(hidden).map(runText).join('');
     let meta=null;
+    if(/CBL(?!1:)\d+:/.test(tag))throw Error('Phiên bản mã Word chưa được hỗ trợ. Hãy cập nhật Cỏ Ba Lá.');
     if(tag.includes('CBL1:')){
       try{meta=JSON.parse(decodeURIComponent(tag.split('CBL1:')[1]))||{};}catch{meta={};}
     }
@@ -472,6 +504,7 @@ async function paiDocx(file){
     byParagraph.set(p,record);records.push(record);
   }
   const pool={...inkPool,...Object.fromEntries([...cache.values()].filter(Boolean).map(x=>[x.id,x.src]))};
+  await paiCheckProperties(zip,records,doc);
   if(!records.some(r=>r.meta)){
     const table=await paiWordTables(doc,byParagraph,pool);
     if(table)return table;
@@ -846,7 +879,9 @@ function paiApply(row,qz,plan,pool){
     Object.assign(d,next);
     if(choiceLetters(item.selected).length>1)d.multiSelect=true;
     if(item.selected)d.question=pqSnapshot(q);
-    (p.importRevisions[q.id]||=[]).push({...next,...previous,images:next.importImages,base:item.meta?.base,exportId:item.meta?.doc?.exportId,operation:item.operation,at:new Date().toISOString()});
+    const origin=item.meta?.doc?{schema:item.meta.doc.schema,revision:item.meta.doc.revision}:
+      item.worksheet?{table:item.table,row:item.sourceRow}:{};
+    (p.importRevisions[q.id]||=[]).push({...next,...previous,...origin,images:next.importImages,base:item.meta?.base,exportId:item.meta?.doc?.exportId,operation:item.operation,at:new Date().toISOString()});
     pqRecord(row,q);changed++;
   }
   return changed;
@@ -876,8 +911,10 @@ async function paiExport(qz){
       rels.push('<Relationship Id="rId'+n+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/'+name+'"/>');
       return '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="'+cx+'" cy="'+cy+'"/><wp:docPr id="'+n+'" name="Image '+n+'"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+n+'" name="'+name+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId'+n+'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
     };
-    z.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
-    z.file('_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    const properties=paiPropertyNames.map((k,i)=>'<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="'+(i+2)+'" name="CBL.'+k+'"><vt:lpwstr>'+x(doc[k])+'</vt:lpwstr></property>').join('');
+    z.file('docProps/custom.xml','<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'+properties+'</Properties>');
+    z.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>');
+    z.file('_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>');
     z.file('word/document.xml','<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+para(qz.title)+para('Mã đề '+qz.id+' · '+doc.exported+' · '+doc.exportId)+qz.questions.map((q,i)=>para('Câu '+q.num+'. '+q.stem,tags[i])+(q.stemImages||[]).map(src=>fig(src,q.num)).join('')+Object.entries(q.options||{}).filter(([,v])=>v).map(([k,v])=>para(k+'. '+v)).join('')+control(i,'answer','Đáp án: ')+control(i,'confidence','Độ tự tin: ')+control(i,'note','Giải thích: ')).join('')+'</w:body></w:document>');
     z.file('word/_rels/document.xml.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels.join('')+'</Relationships>');
     if(missing.length)toast('Một số hình không thể nhúng. Xem hình gốc trên web: '+[...new Set(missing)].join(', '));

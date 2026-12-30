@@ -174,6 +174,17 @@ async function test(engine){
       }
       q.num=21;
       const filled=xml.replace('Đáp án: ','Đáp án: B').replace('Giải thích: ','Giải thích: sample');
+      const props=await zip.file('docProps/custom.xml').async('string');
+      const rels=await zip.file('_rels/.rels').async('string');
+      const types=await zip.file('[Content_Types].xml').async('string');
+      if(!rels.includes('docProps/custom.xml')||!types.includes('/docProps/custom.xml')||props.includes('SECRET'))throw Error('Invalid custom properties');
+      zip.file('docProps/custom.xml',props.replace('>quiz<','>different<'));
+      let blocked=false;
+      try{await read(filled);}catch(e){blocked=e.message.includes('bản xuất');}
+      if(!blocked)throw Error('Mixed identity accepted');
+      zip.remove('docProps/custom.xml');
+      if((await read(filled)).items[0]?.selected!=='B')throw Error('Legacy row-only identity failed');
+      zip.file('docProps/custom.xml',props);
       const good=await read(filled),wrong=await read(filled,{...qz,id:'other'});
       const styled=await read(xml.replace('<w:t xml:space="preserve">A.','<w:rPr><w:b/><w:color w:val="FF0000"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">A.'));
       const tampered=await read(filled.replace('B. Low','B. High'));
