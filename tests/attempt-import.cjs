@@ -52,3 +52,26 @@ assert.equal(run("paiParse(Array.from({length:13},()=>({images:['img']}))).issue
 
 assert.equal(run("parse(['Câu 1. Question','A. one','B. two','Đáp án: B/A']).items[0].selected"),'A/B');
 assert.equal(run("parse(['Câu 1. Question','A. one','B. two','Đáp án: A/F']).items.length"),0);
+
+// Reference answers and highlighted personal answers must remain separate.
+run(`{
+  const cell=(text,highlight)=>({text,runs:[{text,format:{highlight}}],rids:[]});
+  const fixture={table:1,sourceRow:2,sourceNum:1,stem:'Question',options:qs[0].options,issues:[],
+    headers:['câu hỏi','đáp án tham khảo','tên file','giải thích'],
+    cells:[[cell('A. one'),cell('B. two','yellow')],[cell('A')],[cell('Tài liệu A')],[cell('Ghi chú riêng')]]};
+  const read=()=>paiPlan(paiParse(paiFourColumns([fixture]).records),qs,qz.id);
+  const target={payload:{drafts:{},submittedIds:[]}};
+  const work=read();paiPreview(work,target,qz);paiApply(target,qz,work,{});
+  globalThis.fourResult=JSON.parse(JSON.stringify(target.payload));
+  fixture.cells[0][0]=cell('A. one','green');
+  globalThis.conflictingColors=read().conflicts.length;
+  fixture.cells[0]=[cell('A. one'),cell('B. two')];
+  globalThis.noColor=read().items[0].selected;
+}`);
+assert.equal(ctx.fourResult.drafts.q1.selected,'B');
+assert.equal(ctx.fourResult.drafts.q1.worksheetSource,'Tài liệu A');
+assert.equal(ctx.fourResult.drafts.q1.reason,'Ghi chú riêng');
+assert.equal(ctx.fourResult.submittedIds.length,0);
+assert.equal(ctx.conflictingColors,1);
+assert.equal(ctx.noColor,'');
+console.log('PASS four-column answer, explanation, source and ambiguous colors');

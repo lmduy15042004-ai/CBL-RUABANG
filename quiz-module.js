@@ -966,7 +966,7 @@ async function parseDocxParagraphQuiz(paragraphs, readImage, fileName, onProgres
 // 1. All 4 columns cleanly without needing an AI key
 // 2. Embedded CT/diagram images in BOTH Câu hỏi & Giải thích
 // 3. Preserve source answer hints without grading unverified or ambiguous choices
-async function parseDocxTableQuiz(file, onProgress) {
+async function parseDocxTableQuiz(file, onProgress, attemptRows=null) {
   if(file.size>50*1024*1024)throw Error('Tệp Word vượt quá giới hạn 50 MB.');
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', () => typeof window.JSZip !== 'undefined');
   const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
@@ -1174,7 +1174,7 @@ async function parseDocxTableQuiz(file, onProgress) {
       for (const row of rows.slice(1)) {
         const texts = directChildren(row, 'tc').map(tc => directChildren(tc, 'p').map(p => paraInfo(p).text).join(' ').trim().toLowerCase());
         if (texts.length === hdrCells.length && texts.every((text, i) => text === hdrCells[i])) continue;
-        quizRows.push({ row, colMap });
+        quizRows.push({ row, colMap, table:tables.indexOf(tbl)+1, sourceRow:rows.indexOf(row), headers:hdrCells });
       }
     }
   }
@@ -1250,6 +1250,13 @@ async function parseDocxTableQuiz(file, onProgress) {
       stem += '\n' + extraAfterOpts.join('\n');
     }
 
+    if(attemptRows){
+      attemptRows.push({stem,options,sourceNum,table:quizRows[i].table,sourceRow:quizRows[i].sourceRow,
+        headers:quizRows[i].headers,issues:importIssues,
+        cells:cells.map(c=>cellParagraphs(c).map(paraInfo)),
+        unsupported:['ins','del','moveFrom','moveTo','commentReference','drawing','pict','object'].some(k=>row.getElementsByTagNameNS(W_NS,k).length)});
+      continue;
+    }
     // 2. Reference Answer (Col 2, or fallback to highlighted options in Col 1)
     const refRaw = refCell
       ? cellParagraphs(refCell).map(p => paraInfo(p).text.trim()).filter(Boolean).join(' ').trim()
