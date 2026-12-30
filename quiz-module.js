@@ -1925,6 +1925,59 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
   };
 }
 
+function quizModeDialog(id){
+  const initial=quizById(id);
+  if(!initial)return;
+  const owner=currentUser?.id,project=quizProject(),stamp=initial.updatedAt;
+  const personal=!!initial.personalFirst;
+  const warning=personal?'Nhóm có thể giải ngay mà không cần chờ đủ ba thành viên. Bài cá nhân vẫn được giữ và lịch sử cá nhân sẽ tạm ẩn.':
+    'Bài chung vẫn được giữ. Cả ba thành viên cần hoàn thành bài cá nhân để tiếp tục giải chung.';
+  const blocked=q=>quizPendingLocal(q)||pendingQuizTimers.has(id)||pqOwnAny(q)?._pending||quizUploadJobs.has(owner+':'+id);
+  if(blocked(initial))return toast('Đang chờ đồng bộ. Vui lòng thử lại sau khi lưu xong.');
+  form('Đổi chế độ làm đề','<p><b>'+esc(initial.title)+'</b></p><p>Hiện tại · '+(personal?'Làm cá nhân trước':'Giải chung trực tiếp')+'</p><p>'+warning+'</p>',async()=>{
+    const latest=quizById(id);
+    if(!latest||owner!==currentUser?.id||project!==quizProject()||latest.updatedAt!==stamp||
+      !!latest.personalFirst!==personal||blocked(latest)||latest.shared&&!stamp){
+      throw Error('Bộ đề hoặc phiên làm việc đã thay đổi. Đồng bộ và mở lại cài đặt.');
+    }
+    let synced=false;
+    if(latest.shared){
+      // Read the stored payload at the expected revision. UI normalization must
+      // never rewrite explanations, choices or unknown fields during a mode edit.
+      const client=getSbClient();
+      if(!client||!owner)throw Error('Cần kết nối để đổi chế độ của đề nhóm.');
+      const stale='Đề đã thay đổi. Đồng bộ và mở lại cài đặt.';
+      const snapshot=await quizCloudRequest(client.from('shared_quizzes').select('payload').eq('id',id).eq('updated_at',stamp));
+      const payload=snapshot.data?.[0]?.payload;
+      const now=quizById(id);
+      if(snapshot.error||!payload||!Array.isArray(payload.questions)||!!payload.personalFirst!==personal||
+         !now||now.updatedAt!==stamp||blocked(now)||owner!==currentUser?.id||project!==quizProject()||!dlg.open)throw Error(stale);
+      const updated_at=new Date(Math.max(Date.now(),Date.parse(stamp)+1)).toISOString();
+      const result=await quizCloudRequest(client.from('shared_quizzes').update({
+        payload:{...payload,personalFirst:!personal},updated_at
+      }).eq('id',id).eq('updated_at',stamp).select('updated_at'));
+      if(owner!==currentUser?.id||project!==quizProject())return;
+      if(result.error||!result.data?.[0]?.updated_at)throw Error(stale);
+      synced=true;
+      for(const list of [sharedQuizzes,S.quizzes||[]]){
+        const item=list.find(q=>q.id===id);
+        if(item&&item.updatedAt===stamp&&!quizPendingLocal(item)){
+          item.personalFirst=!personal;item.updatedAt=result.data[0].updated_at;
+        }
+      }
+      invalidateQuizCache();
+      markCloudRowDirty('shared_quizzes',id);
+      await persist();
+    }else{
+      synced=await saveQuizSet({...latest,personalFirst:!personal,_explRepaired:true},true);
+    }
+    if(owner!==currentUser?.id||project!==quizProject())return;
+    if(quizState.activeId===id){quizState.mode='list';quizState.activeId='';pqGroupId='';}
+    dlg.close();render();
+    toast(synced?'Đã đổi chế độ làm đề.':'Đã lưu trên máy. Máy chủ chưa xác nhận đổi chế độ.');
+  },personal?'Chuyển sang giải chung':'Chuyển sang cá nhân trước');
+}
+
 function openEditQuizLinksModal(quizId) {
   const qz = quizById(quizId);
   if (!qz) return;
@@ -1934,8 +1987,7 @@ function openEditQuizLinksModal(quizId) {
     '<p class="muted" style="margin-bottom:8px"><b>' + esc(qz.title) + '</b> — có thể gắn cùng lúc nhiều bài học trong Thư viện.</p>' +
     select('Môn học', 'sid', pairs(S.subjects), curSid) +
     '<div role="group" aria-label="Liên kết nhiều bài học trong Thư viện"><b>Liên kết nhiều bài học trong Thư viện</b><div id="quizEditLinksHost"></div></div>' +
-    field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false) +
-    select('Chế độ làm đề', 'quizMode', [['group','Giải đề chung trực tiếp'],['personal','Làm đề cá nhân trước']], qz.personalFirst ? 'personal' : 'group'),
+    field('Nhãn / Tags (cách nhau bằng dấu phẩy)', 'tags', qz.tags || '', 'text', false),
     async v => {
       const nids = pickerApi.getSelected();
       const tids = pickerApi.getSelectedTopics();
@@ -1946,10 +1998,6 @@ function openEditQuizLinksModal(quizId) {
       qz.tids = tids;
       qz.tid = tids[0] || firstNote?.tid || '';
       qz.tags = String(v.tags || '').trim();
-      if (v.quizMode && Boolean(qz.personalFirst) !== (v.quizMode === 'personal')) {
-        if (!confirm('Đổi chế độ làm đề? Dữ liệu đã làm sẽ được giữ lại.')) return;
-        qz.personalFirst = v.quizMode === 'personal';
-      }
       const synced = await saveQuizSet(qz, true);
       dlg.close();
       render();
@@ -2920,7 +2968,7 @@ function renderQuizListScreen() {
             '<div class="row">' +
               btn(qz.personalFirst ? 'Vào bộ đề' : (qz.completed ? 'Làm lại' : (st.answered ? 'Tiếp tục' : 'Làm bài')), 'quizOpen', qz.id, 'primary') +
               '<button type="button" data-study-search="'+esc(qz.id)+'">Tìm trong đề</button>' +
-              btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
+              btn('Đổi chế độ', 'quizChangeMode', qz.id) + btn('Gắn bài', 'quizEditLinks', qz.id) +
               ((quizPendingLocal(qz) || (!qz.shared && qz.userId === currentUser?.id)) ? btn('↻ Đồng bộ lại', 'quizRetryUpload', qz.id) : '') +
               (qz.personalFirst ? '' : btn('✏️ Sửa câu hỏi', 'quizManageQs', qz.id) + btn('Kết quả', 'quizResult', qz.id)) +
               (canDeleteQuiz(qz) ? btn('Xóa', 'quizDelete', qz.id, 'link') : '') +
@@ -3020,7 +3068,7 @@ function renderQuizTakeScreen(qz) {
     '</div>' +
     '<div class="row">' +
       '<button type="button" data-study-search>Tìm câu hỏi</button>' +
-      btn('🔗 Gắn bài', 'quizEditLinks', qz.id) +
+      btn('Đổi chế độ', 'quizChangeMode', qz.id) + btn('Gắn bài', 'quizEditLinks', qz.id) +
       btn('📋 Quản lý bộ câu', 'quizManageQs', qz.id) +
       btn(quizState.showRef ? '🙈 Ẩn đáp án tham khảo' : '👁 Hiện đáp án tham khảo', 'quizToggleRef') +
       btn('Lưu & Hoàn thành', 'quizFinish', qz.id, 'primary') +
@@ -3028,15 +3076,16 @@ function renderQuizTakeScreen(qz) {
   '</div>' +
   '<div class="quiz-layout">' +
     '<aside class="card quiz-nav-card">' +
-      '<div class="spread"><h3>Bảng câu hỏi</h3><div class="row"><small><b>' + st.answered + '/' + st.total + '</b></small>' + btn('+ Thêm câu', 'quizAddQ', qz.id, 'chip') + '</div></div>' +
-      '<div class="q-grid">' + gridHtml + '</div>' +
+      quizPanel(qz,st.answered,false) +
+      '<div class="q-grid" id="quizPanelGrid" tabindex="0" role="region" aria-label="Danh sách câu chung">' + gridHtml + '</div>' +
+      btn('+ Thêm câu', 'quizAddQ', qz.id, 'chip') +
       '<div class="q-legend">' +
         '<span><i class="lg-dot q-sure"></i>Chắc chắn (' + st.sure + ')</span>' +
         '<span><i class="lg-dot q-unsure"></i>Không chắc (' + st.unsure + ')</span>' +
         '<span><i class="lg-dot q-disputed"></i>Còn tranh cãi (' + st.disputed + ')</span>' +
         '<span><i class="lg-dot q-cur-dot"></i>Đang mở</span>' +
       '</div>' +
-      '<small class="muted" style="display:block;margin-top:8px">Bấm một ô để nhảy tới câu đó. Mọi thay đổi tự động đồng bộ nhóm.</small>' +
+      '<small class="muted" style="display:block;margin-top:8px">Bấm một ô để nhảy tới câu đó. Mọi thay đổi tự động đồng bộ nhóm.</small></div>' +
     '</aside>' +
     '<div class="quiz-main-col">' +
       '<article class="card quiz-question-card">' +
@@ -3318,6 +3367,17 @@ async function handleQuizAction(a, id) {
       return true;
     case 'quizRetryUpload': {
       const target = quizById(id); if (target) await retryQuizUpload(target); render(); return true;
+    }
+    case 'quizChangeMode': {
+      const target=id||quizState.activeId;
+      if(target===quizState.activeId){
+        if(quizState.mode==='personal')pqFlushNotes();
+        if(quizState.mode==='take'&&qz&&flushCurrentExpl()){
+          if(qz.shared)qz.syncGuard=true;
+          scheduleQuizSave(qz);
+        }
+      }
+      quizModeDialog(target);return true;
     }
     case 'quizEditLinks':
       openEditQuizLinksModal(id || quizState.activeId);

@@ -51,6 +51,34 @@ async function testGroup(browser,engine){
   await page.evaluate(()=>handleQuizAction('quizSelectOpt','E'));
   assert.equal(await page.evaluate(()=>quizStats(quizById('group')).correct),0);
   console.log('PASS',engine,'group highlights, 10s idle autosave, read-only accent-free lookup and multiple answers');
+  await page.addStyleTag({path:'style.css'});
+  await page.addStyleTag({path:'quiz-personal.css'});
+  await page.evaluate(()=>{
+    const set=quizById('group'),seed=set.questions[0];
+    set.questions=Array.from({length:135},(_,i)=>({...seed,id:'q'+i,num:i+1}));
+    quizPanelState={};
+    document.addEventListener('click',e=>{
+      const el=e.target.closest('[data-a="quizJump"],[data-a="quizSelectOpt"]');
+      if(el)handleQuizAction(el.dataset.a,el.dataset.id);
+    });
+  });
+  for(const width of [320,375,768,1280]){
+    await page.setViewportSize({width,height:812});
+    await page.evaluate(()=>{quizPanelState={};draw()});
+    if(width<=900){
+      assert.equal(await page.isVisible('#quizPanelGrid'),false);
+      await page.click('.pq-nav-toggle');
+    }
+    assert.equal(await page.locator('#quizPanelGrid .q-pill').count(),135);
+    assert.ok(await page.locator('#quizPanelGrid').evaluate(el=>el.scrollHeight>el.clientHeight&&el.clientHeight<=450));
+    await page.locator('[data-quiz-jump]').selectOption('134');
+    await page.waitForFunction(()=>quizState.qIdx===134);
+    await page.locator('[data-quiz-jump]').selectOption('0');
+    await page.waitForFunction(()=>quizState.qIdx===0);
+  }
+  await page.locator('[data-quick-answer]').selectOption('E');
+  await page.waitForFunction(()=>quizById('group').questions[0].selected==='A/E');
+  console.log('PASS',engine,'135 questions, 4 viewports, scrolling, jump and multi-answer dropdown');
   await page.close();
 }
 
