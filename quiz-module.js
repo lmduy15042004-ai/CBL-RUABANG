@@ -1927,8 +1927,68 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
   };
 }
 
+// Only answer fields may be reconciled here. A changed stem, option, note
+// or annotation requires separate review, even when the question ID matches.
+function modeAnswerPairs(local,remote,equal){
+  if(local.length!==remote.length||new Set(local.map(q=>q.id)).size!==local.length)return null;
+  const pairs=[];
+  const split=({selected,confidence,multiSelect,updatedBy,groupAnswerNeedsReview,...rest})=>
+    ({answer:{selected,confidence,multiSelect,updatedBy},rest});
+  for(const [index,q] of local.entries()){
+    const other=remote[index];
+    if(!q.id||q.id!==other?.id)return null;
+    if(equal(q,other))continue;
+    const left=split(q),right=split(other);
+    if(q.groupAnswerNeedsReview||other.groupAnswerNeedsReview||!equal(left.rest,right.rest)||
+       [q,other].some(v=>v.selected&&!choiceValid(v,v.selected))||
+       (q.answerResolutions!=null&&!Array.isArray(q.answerResolutions)))return null;
+    pairs.push({index,id:q.id,num:q.num||index+1,local:left.answer,group:right.answer});
+  }
+  return pairs.length?pairs:null;
+}
+
+function modeAnswerPicker(review,decision){
+  const list=review.querySelector('ul');
+  list.replaceChildren();
+  for(const pair of decision.pairs){
+    const li=document.createElement('li'),box=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent='Câu '+pair.num;
+    box.append(legend);
+    for(const side of ['local','group']){
+      const label=document.createElement('label'),radio=document.createElement('input');
+      radio.type='radio';radio.name='keep'+pair.index;radio.value=side;radio.required=true;
+      const answer=pair[side],text=document.createElement('span');
+      const confidence=CONF_META[answer.confidence]?.label;
+      text.textContent=(side==='local'?'Máy này':'Nhóm')+' · '+(answer.selected||'Bỏ trống')+
+        (confidence?' · '+confidence:'')+(answer.updatedBy?' · '+answer.updatedBy:'');
+      label.append(radio,text);box.append(label);
+    }
+    li.append(box);list.append(li);
+  }
+  review.hidden=false;review.open=true;
+  const first=list.querySelector('input');
+  review.addEventListener('invalid',()=>{review.open=true},true);
+  first.focus();
+}
+
+function applyModeAnswers(server,decision,values){
+  const questions=server.payload.questions.slice();
+  for(const pair of decision.pairs){
+    const keep=values['keep'+pair.index];
+    if(keep!=='local'&&keep!=='group')throw Error('Chọn bản muốn giữ cho từng câu.');
+    const q={...questions[pair.index]};
+    for(const [key,value] of Object.entries(pair[keep])){
+      if(value===undefined)delete q[key];else q[key]=value;
+    }
+    q.answerResolutions=[...(q.answerResolutions||[]),{local:pair.local,group:pair.group,keep,
+      localAt:decision.localAt,groupAt:decision.groupAt,at:new Date().toISOString()}];
+    questions[pair.index]=q;
+  }
+  return {...server,resolved:true,payload:{...server.payload,questions}};
+}
+
 // A failed save can leave a durable pending flag with no active upload.
-async function syncModeDraft(qz,active){
+async function syncModeDraft(qz,active,decision,values){
   const client=getSbClient(),stamp=qz.updatedAt,base=qz.syncBaseAt;
   if(!client)throw Error('Chưa kết nối máy chủ. Thay đổi vẫn được giữ trên máy.');
   const {data,error}=await quizCloudRequest(client.from('shared_quizzes').select('updated_at,payload,title,review_date,sid,nid,tid,source_file_name').eq('id',qz.id));
@@ -1952,6 +2012,12 @@ async function syncModeDraft(qz,active){
     (qz.title||'')===(server.title||'')&&(qz.sid||'')===(server.sid||'')&&
     (qz.date||'')===(server.review_date||'')&&(qz.sourceFileName||'')===(server.source_file_name||'')&&
     sameContent(quizNoteIds(qz),quizNoteIds(links))&&sameContent(quizTopicIds(qz),quizTopicIds(links));
+  if(decision){
+    const pairs=sameSettings&&modeAnswerPairs(qz.questions,stored.questions,sameContent);
+    if(stamp!==decision.localAt||server.updated_at!==decision.groupAt||!sameContent(pairs,decision.pairs))
+      throw Error('Bài đã thay đổi trong lúc chọn. Mở lại để đối chiếu bản mới.');
+    return applyModeAnswers(server,decision,values);
+  }
   if(sameQuestions&&sameSettings)return server;
   if(!sameTime(base,server.updated_at)){
     const byId=new Map(stored.questions.map(q=>[q.id,q]));
@@ -1967,6 +2033,8 @@ async function syncModeDraft(qz,active){
     if(!sameSettings)differences.push('Khác thông tin hoặc trạng thái bộ đề');
     if(stored.questions.length!==qz.questions.length)differences.push('Số câu trên máy và nhóm khác nhau');
     const error=Error('Bài trên thiết bị khác có thay đổi. Đã giữ cả hai bản. Mở phần đối chiếu trước khi thử lại.');
+    const pairs=sameSettings&&modeAnswerPairs(qz.questions,stored.questions,sameContent);
+    if(pairs)error.decision={pairs,localAt:stamp,groupAt:server.updated_at};
     error.differences=differences.length?differences:['Thứ tự câu đã thay đổi'];
     throw error;
   }
@@ -1988,95 +2056,115 @@ function quizModeDialog(id){
   const changeError='Đề đã thay đổi. Mở lại cài đặt để kiểm tra bản mới.';
   const wasPending=!!blocked(initial);
   const notice=wasPending?'<p role="status">Bài đang chờ đồng bộ. Hệ thống sẽ kiểm tra trước khi chuyển.</p>':'';
-  form('Đổi chế độ làm đề','<p><b>'+esc(initial.title)+'</b></p><p>Hiện tại · '+(personal?'Làm cá nhân trước':'Giải chung trực tiếp')+'</p><p>'+warning+'</p>'+notice+'<p role="status" id="modeProgress" data-inline-error></p><details id="modeDifferences" style="max-height:28vh;overflow:auto" hidden><summary>Đối chiếu với nhóm</summary><ul></ul></details>',async(_,formEl)=>{
+  let decision=null;
+  form('Đổi chế độ làm đề','<p><b>'+esc(initial.title)+'</b></p><p>Hiện tại · '+(personal?'Làm cá nhân trước':'Giải chung trực tiếp')+'</p><p>'+warning+'</p>'+notice+'<p role="status" id="modeProgress" data-inline-error></p><details id="modeDifferences" hidden><summary>Đối chiếu với nhóm</summary><ul></ul></details>',async(values,formEl)=>{
     const status=formEl?.querySelector('#modeProgress');
     const review=formEl?.querySelector('#modeDifferences');
-    if(review)review.hidden=true;
+    if(review&&!decision)review.hidden=true;
     const active=()=>current()&&(!formEl||formEl.isConnected);
     if(!active())return;
-    if(status)status.textContent='Đang kiểm tra đồng bộ…';
-    const own=pqOwnAny(initial);
-    if(own?._pending){
-      if(!await pqDrain(own))throw Error('Bài cá nhân chưa lưu được. Mở tiến độ cá nhân để kiểm tra kết nối hoặc xử lý xung đột.');
-    }
-    // Wait for debounced edits and the entire save (including local acknowledgement).
-    for(let i=0;i<100&&active()&&busy();i++)await new Promise(resolve=>setTimeout(resolve,100));
-    if(!active())return;
-    let latest=quizById(id);
-    if(!latest||!!latest.personalFirst!==personal)throw Error(changeError);
-    if(busy())throw Error('Lượt lưu trước vẫn đang chạy. Hãy thử lại khi kết nối ổn định.');
-    let acknowledged;
-    if(quizPendingLocal(latest)){
-      if(status)status.textContent='Đang lưu thay đổi của nhóm…';
-      if(!latest.shared){
-        throw Error('Đề mới chỉ có trên máy. Chọn Đồng bộ lại trên thẻ đề để tải lên trước khi chuyển chế độ.');
-
-      }else{
-        try{
-          acknowledged=await syncModeDraft(latest,active);
-        }catch(error){
-          if(active()&&review&&error.differences){
-            review.querySelector('ul').replaceChildren(...error.differences.map(text=>{
-              const li=document.createElement('li');li.textContent=text;return li;
-            }));
-            review.hidden=false;review.open=true;
-          }
-          throw error;
-        }
+    try{
+      if(status)status.textContent='Đang kiểm tra đồng bộ…';
+      const own=pqOwnAny(initial);
+      if(own?._pending){
+        if(!await pqDrain(own))throw Error('Bài cá nhân chưa lưu được. Mở tiến độ cá nhân để kiểm tra kết nối hoặc xử lý xung đột.');
       }
+      // Wait for debounced edits and the entire save (including local acknowledgement).
+      for(let i=0;i<100&&active()&&busy();i++)await new Promise(resolve=>setTimeout(resolve,100));
       if(!active())return;
-      if(acknowledged&&latest!==quizById(id))throw Error(changeError);
-      latest=quizById(id);
-    }
-    if(!latest||!!latest.personalFirst!==personal||busy()||pqOwnAny(latest)?._pending||(!acknowledged&&quizPendingLocal(latest))||latest.shared&&!latest.updatedAt)throw Error(changeError);
-    if(!wasPending&&latest.updatedAt!==openingStamp)throw Error(changeError);
-    const stamp=latest.updatedAt;
-    if(status)status.textContent='Đang xác nhận chế độ mới…';
-    let synced=false;
-    if(latest.shared){
-      // Read the stored payload at the expected revision. UI normalization must
-      // never rewrite explanations, choices or unknown fields during a mode edit.
-      const client=getSbClient();
-      if(!client||!owner)throw Error('Cần kết nối để đổi chế độ của đề nhóm.');
-      const stale='Đề đã thay đổi. Đồng bộ và mở lại cài đặt.';
-      const snapshot=acknowledged?{data:[acknowledged]}:await quizCloudRequest(client.from('shared_quizzes').select('payload').eq('id',id).eq('updated_at',stamp));
-      const payload=snapshot.data?.[0]?.payload;
-      const now=quizById(id);
-      if(snapshot.error)throw Error(quizCloudError(snapshot.error));
-      if(!payload||!Array.isArray(payload.questions)||(!acknowledged&&!!payload.personalFirst!==personal)||
-         !now||now.updatedAt!==stamp||(!acknowledged&&blocked(now))||!active())throw Error(stale);
-      const expected=acknowledged?.updated_at||stamp;
-      const updated_at=new Date(Math.max(Date.now(),Date.parse(expected)+1)).toISOString();
-      const result=!!payload.personalFirst===!personal?{data:[acknowledged]}:await quizCloudRequest(client.from('shared_quizzes').update({
-        payload:{...payload,personalFirst:!personal},updated_at
-      }).eq('id',id).eq('updated_at',expected).select('updated_at'));
-      if(owner!==currentUser?.id||project!==quizProject())return;
-      if(result.error)throw Error(quizCloudError(result.error));
-      if(!result.data?.[0]?.updated_at)throw Error(stale);
-      if(acknowledged){
-        if(quizById(id)!==latest||latest.updatedAt!==stamp||busy()||!quizPendingLocal(latest))throw Error(changeError);
-        for(const k of ['syncProject','syncGuard','syncError','syncPendingUser','syncBaseAt'])delete latest[k];
-        const index=sharedQuizzes.findIndex(q=>q.id===id);
-        if(index>=0)sharedQuizzes[index]=structuredClone(latest);
-      }
-      synced=true;
-      for(const list of [sharedQuizzes,S.quizzes||[]]){
-        const item=list.find(q=>q.id===id);
-        if(item&&item.updatedAt===stamp&&!quizPendingLocal(item)){
-          item.personalFirst=!personal;item.updatedAt=result.data[0].updated_at;
+      let latest=quizById(id);
+      if(!latest||!!latest.personalFirst!==personal)throw Error(changeError);
+      if(busy())throw Error('Lượt lưu trước vẫn đang chạy. Hãy thử lại khi kết nối ổn định.');
+      let acknowledged;
+      if(decision&&!quizPendingLocal(latest))throw Error(changeError);
+      if(quizPendingLocal(latest)){
+        if(status)status.textContent='Đang lưu thay đổi của nhóm…';
+        if(!latest.shared){
+          throw Error('Đề mới chỉ có trên máy. Chọn Đồng bộ lại trên thẻ đề để tải lên trước khi chuyển chế độ.');
+
+        }else{
+          try{
+            if(decision){
+              if(decision.pairs.some(p=>!['local','group'].includes(values['keep'+p.index]))){
+                review.open=true;throw Error('Chọn bản muốn giữ cho từng câu.');
+              }
+              review.querySelectorAll('fieldset').forEach(el=>el.disabled=true);
+            }
+            acknowledged=await syncModeDraft(latest,active,decision,values);
+          }catch(error){
+            if(active()&&review&&error.decision){
+              decision=error.decision;
+              modeAnswerPicker(review,decision);
+              status.textContent='Chọn đáp án muốn giữ cho từng câu. Khi xác nhận, nhóm sẽ dùng các đáp án đã chọn. Lịch sử giữ cả hai bản.';
+              formEl.querySelector('button.primary').textContent='Lưu lựa chọn và đổi chế độ';
+              return;
+            }
+            if(active()&&review&&error.differences){
+              review.querySelector('ul').replaceChildren(...error.differences.map(text=>{
+                const li=document.createElement('li');li.textContent=text;return li;
+              }));
+              review.hidden=false;review.open=true;
+            }
+            throw error;
+          }
         }
+        if(!active())return;
+        if(acknowledged&&latest!==quizById(id))throw Error(changeError);
+        latest=quizById(id);
       }
-      invalidateQuizCache();
-      markCloudRowDirty('shared_quizzes',id);
-      await persist();
-    }else{
-      synced=await saveQuizSet({...latest,personalFirst:!personal,_explRepaired:true},true);
+      if(!latest||!!latest.personalFirst!==personal||busy()||pqOwnAny(latest)?._pending||(!acknowledged&&quizPendingLocal(latest))||latest.shared&&!latest.updatedAt)throw Error(changeError);
+      if(!wasPending&&latest.updatedAt!==openingStamp)throw Error(changeError);
+      const stamp=latest.updatedAt;
+      if(status)status.textContent='Đang xác nhận chế độ mới…';
+      let synced=false;
+      if(latest.shared){
+        // Read the stored payload at the expected revision. UI normalization must
+        // never rewrite explanations, choices or unknown fields during a mode edit.
+        const client=getSbClient();
+        if(!client||!owner)throw Error('Cần kết nối để đổi chế độ của đề nhóm.');
+        const stale='Đề đã thay đổi. Đồng bộ và mở lại cài đặt.';
+        const snapshot=acknowledged?{data:[acknowledged]}:await quizCloudRequest(client.from('shared_quizzes').select('payload').eq('id',id).eq('updated_at',stamp));
+        const payload=snapshot.data?.[0]?.payload;
+        const now=quizById(id);
+        if(snapshot.error)throw Error(quizCloudError(snapshot.error));
+        if(!payload||!Array.isArray(payload.questions)||(!acknowledged&&!!payload.personalFirst!==personal)||
+           !now||now.updatedAt!==stamp||(!acknowledged&&blocked(now))||!active())throw Error(stale);
+        const expected=acknowledged?.updated_at||stamp;
+        const updated_at=new Date(Math.max(Date.now(),Date.parse(expected)+1)).toISOString();
+        const result=!acknowledged?.resolved&&!!payload.personalFirst===!personal?{data:[acknowledged]}:await quizCloudRequest(client.from('shared_quizzes').update({
+          payload:{...payload,personalFirst:!personal},updated_at
+        }).eq('id',id).eq('updated_at',expected).select('updated_at'));
+        if(owner!==currentUser?.id||project!==quizProject())return;
+        if(result.error)throw Error(quizCloudError(result.error));
+        if(!result.data?.[0]?.updated_at)throw Error(stale);
+        if(acknowledged){
+          if(quizById(id)!==latest||latest.updatedAt!==stamp||busy()||!quizPendingLocal(latest))throw Error(changeError);
+          if(acknowledged.resolved)latest.questions=structuredClone(payload.questions);
+          for(const k of ['syncProject','syncGuard','syncError','syncPendingUser','syncBaseAt'])delete latest[k];
+          const index=sharedQuizzes.findIndex(q=>q.id===id);
+          if(index>=0)sharedQuizzes[index]=structuredClone(latest);
+        }
+        synced=true;
+        for(const list of [sharedQuizzes,S.quizzes||[]]){
+          const item=list.find(q=>q.id===id);
+          if(item&&item.updatedAt===stamp&&!quizPendingLocal(item)){
+            item.personalFirst=!personal;item.updatedAt=result.data[0].updated_at;
+          }
+        }
+        invalidateQuizCache();
+        markCloudRowDirty('shared_quizzes',id);
+        await persist();
+      }else{
+        synced=await saveQuizSet({...latest,personalFirst:!personal,_explRepaired:true},true);
+      }
+      if(owner!==currentUser?.id||project!==quizProject())return;
+      if(!active())return;
+      if(quizState.activeId===id){quizState.mode='list';quizState.activeId='';pqGroupId='';}
+      dlg.close();render();
+      toast(synced?'Đã đổi chế độ làm đề.':'Đã lưu trên máy. Máy chủ chưa xác nhận đổi chế độ.');
+    }finally{
+      if(review&&decision)review.querySelectorAll('fieldset').forEach(el=>el.disabled=false);
     }
-    if(owner!==currentUser?.id||project!==quizProject())return;
-    if(!active())return;
-    if(quizState.activeId===id){quizState.mode='list';quizState.activeId='';pqGroupId='';}
-    dlg.close();render();
-    toast(synced?'Đã đổi chế độ làm đề.':'Đã lưu trên máy. Máy chủ chưa xác nhận đổi chế độ.');
   },personal?'Chuyển sang giải chung':'Chuyển sang cá nhân trước');
 }
 
