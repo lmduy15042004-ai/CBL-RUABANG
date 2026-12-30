@@ -166,6 +166,7 @@ document.addEventListener('click',ev=>{
   const button=ev.target.closest?.('.pq-nav-toggle');
   if(!button)return;
   const body=button.closest('.quiz-nav-card').querySelector('#quizPanelBody');
+  quizPanelState.manual=true;
   quizPanelState.open=body.hidden;
   body.hidden=!quizPanelState.open;
   button.setAttribute('aria-expanded',String(quizPanelState.open));
@@ -188,3 +189,19 @@ document.addEventListener('change',ev=>{
     if(document.activeElement===document.body)document.querySelector(jump?'[data-quiz-jump]':'[data-quick-answer]')?.focus({preventScroll:true});
   });
 });
+
+// Follow the current viewport until the learner chooses a layout.
+if(typeof matchMedia==='function'){
+  const wideQuiz=matchMedia('(min-width:901px)');
+  const fitQuizPanel=()=>{
+    const body=document.getElementById('quizPanelBody');
+    if(!body||quizPanelState.manual)return;
+    const button=body.closest('.quiz-nav-card').querySelector('.pq-nav-toggle');
+    if(!wideQuiz.matches&&body.contains(document.activeElement))button.focus({preventScroll:true});
+    quizPanelState.open=wideQuiz.matches;
+    body.hidden=!wideQuiz.matches;
+    button.setAttribute('aria-expanded',String(wideQuiz.matches));
+  };
+  wideQuiz.addEventListener('change',fitQuizPanel);
+  window.addEventListener('resize',fitQuizPanel);
+}
