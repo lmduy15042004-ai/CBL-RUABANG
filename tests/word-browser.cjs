@@ -139,6 +139,9 @@ async function testGroup(browser,engine){
   });
   assert.deepEqual(worksheet,['B',139,2,109,22,0,0,8,true,true,0]);
   console.log('PASS',engine,'139 worksheet rows, reordered target, repeated numbers, no reference key import');
+  // Drain the preceding quiz before replacing the mock client and toast recorder.
+  await page.evaluate(()=>flushAllPendingQuizSaves());
+  await page.waitForFunction(()=>!pendingQuizTargets.size&&!quizUploadJobs.size&&!pendingQuizTimers.size);
   const app=fs.readFileSync('app.js','utf8');
   await page.addScriptTag({content:app.slice(app.indexOf('function form('),app.indexOf('function go(p)'))});
   await page.setViewportSize({width:375,height:812});
@@ -156,7 +159,7 @@ async function testGroup(browser,engine){
   await page.waitForSelector('#formError[role="alert"]');
   assert.match(await page.textContent('#modeDifferences'),/máy này A, nhóm B/);
   assert.equal(await page.textContent('#modeProgress'),'');
-  assert.equal(await page.evaluate(()=>notices.length),0);
+  assert.deepEqual(await page.evaluate(()=>notices),[]);
   assert.equal(await page.isEnabled('dialog button.primary'),true);
   console.log('PASS',engine,'mode conflict details, no overlay or stale saving message');
   await page.evaluate(()=>{
