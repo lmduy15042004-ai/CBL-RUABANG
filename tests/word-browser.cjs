@@ -78,6 +78,19 @@ async function testGroup(browser,engine){
   }
   await page.locator('[data-quick-answer]').selectOption('E');
   await page.waitForFunction(()=>quizById('group').questions[0].selected==='A/E');
+  await page.evaluate(()=>{
+    window.btn=(label,a,id,cls='')=>'<button class="'+cls+'" data-a="'+a+'">'+label+'</button>';
+    const set={id:'sample',shared:true,createdBy:'Tên thành viên hiển thị dài',syncPendingUser:'a'};
+    document.querySelector('main').innerHTML='<article class="card quiz-set-card">'+quizCardActions(set,{answered:10})+'</article>';
+  });
+  for(const width of [320,375,768,1280]){
+    await page.setViewportSize({width,height:812});
+    assert.ok(await page.locator('.quiz-actions').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  }
+  assert.equal(await page.locator('.quiz-actions [data-a="quizManageQs"]').count(),0);
+  assert.equal(await page.locator('.quiz-actions [data-a="quizResult"]').count(),1);
+  assert.equal(await page.locator('.quiz-actions [data-a="quizChangeMode"]').count(),1);
+  assert.equal(await page.locator('.quiz-actions [data-a="quizRetryUpload"]').count(),1);
   console.log('PASS',engine,'135 questions, 4 viewports, scrolling, jump and multi-answer dropdown');
   await page.close();
 }
