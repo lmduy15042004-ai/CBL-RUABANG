@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "check": "node scripts/check.cjs",
-    "test:unit": "node tests/egress-sync.cjs && node tests/session-model.cjs && node tests/quiz-import.cjs && node tests/attempt-import.cjs && node tests/media.cjs && node tests/word-safe.cjs && node tests/personal-sync.cjs && node tests/group-study.cjs",
+    "test:unit": "node tests/egress-sync.cjs && node tests/session-model.cjs && node tests/quiz-import.cjs && node tests/attempt-import.cjs && node tests/media.cjs && node tests/word-safe.cjs && node tests/personal-sync.cjs && node tests/group-study.cjs && node tests/recovery.cjs",
     "test:repeat": "node scripts/check.cjs --repeat",
     "test:browser": "node tests/session-study.cjs && node tests/quiz-import-browser.cjs && node tests/word-browser.cjs",
     "test": "npm run check && npm run test:unit && npm run test:browser"
