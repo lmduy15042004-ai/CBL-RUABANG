@@ -94,7 +94,7 @@ async function testGroup(browser,engine){
       return {y,width,height,border:parseFloat(css.borderTopWidth),background:css.backgroundColor};
     }));
     const [left,right]=sizes;
-    assert.ok(left.y===right.y&&left.height===right.height&&left.height>=44&&Math.abs(left.width-right.width)<1);
+    assert.ok(left.y===right.y&&left.height===right.height&&left.height>=44&&Math.abs(left.width-right.width)<1,JSON.stringify({width,sizes}));
     assert.ok(sizes.every(s=>s.border>=1&&s.background!=='rgba(0, 0, 0, 0)'));
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');

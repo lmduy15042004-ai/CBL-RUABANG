@@ -135,3 +135,7 @@ body.dark .quiz-option-panel [data-a="quizDelete"]{color:#ffabb5}
 .quiz-actions button:focus-visible,.quiz-source summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 @media(max-width:360px){.quiz-actions .quiz-secondary>button{font-size:13px;gap:4px;padding-inline:4px}}
 @media(prefers-reduced-motion:reduce){.quiz-secondary [data-quiz-options] svg{transition:none}}
+.quiz-actions .quiz-secondary>button{transform:none;align-self:stretch;transition:background-color .15s,border-color .15s}
+.quiz-actions .quiz-secondary>button:hover{border-color:currentColor}
+.quiz-actions .quiz-secondary>button:active{background:var(--line)}
+@media(prefers-reduced-motion:reduce){.quiz-actions .quiz-secondary>button{transition:none}}
