@@ -6,6 +6,15 @@ for(const n of [40,137]){
  const qs=Array.from({length:n},(_,i)=>({id:'id'+i,num:i+1,stem:'Ca chung β-hCG SpO₂ 10⁹/L −1,5 '+i,options:{A:'Có',B:'Không',C:'Khác'},stemImages:i%5?[]:['data:image/png;base64,AAAA']}));
  const quiz={id:'quiz',questions:qs},row={user_id:'owner',icon_id:'koi',payload:{drafts:{},histories:{},submittedIds:[]}};
  const doc=typeof paiManifest==='function'?await paiManifest(quiz,row):undefined;
+ const again=await paiManifest(quiz,row);
+ assert.equal(doc.revision,again.revision);
+ assert.notEqual(doc.exportId,again.exportId);
+ assert(paiCompatibleManifest({...doc,schema:'2.0.7'},quiz.id));
+ assert(!paiCompatibleManifest({...doc,schema:'2.1.0'},quiz.id));
+ assert(!paiCompatibleManifest({...doc,schema:'3.0.0'},quiz.id));
+ assert(!paiCompatibleManifest(doc,'wrong'));
+ const legacy={...doc};delete legacy.quizId;
+ assert(paiCompatibleManifest(legacy,quiz.id));
  const tags=await Promise.all(qs.map(q=>paiMetadata(quiz,q,row,doc)));
  if(doc)paiRemember(tags);
  const read=async(note='')=>{
@@ -22,6 +31,7 @@ for(const n of [40,137]){
  assert.equal(plan.items.length,n-1);
  assert.equal(paiApply(row,quiz,plan,{}),n-1);
  assert.equal(row.payload.drafts.id0.reason,'web note');
+ assert.equal(row.payload.importRevisions.id0[0].revision,doc.revision);
  assert.equal(row.payload.drafts.id1.selected,'B');
  const snap=JSON.stringify(row);assert.equal(paiApply(row,quiz,await read(),{}),0);assert.equal(JSON.stringify(row),snap);
  for(const note of ['first','later','first']){

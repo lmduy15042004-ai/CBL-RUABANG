@@ -109,6 +109,36 @@ async function testGroup(browser,engine){
   assert.equal(await page.locator('.quiz-actions [data-a="quizChangeMode"]').count(),1);
   assert.equal(await page.locator('.quiz-actions [data-a="quizRetryUpload"]').count(),1);
   console.log('PASS',engine,'135 questions, 4 viewports, scrolling, jump and multi-answer dropdown');
+  await page.addScriptTag({path:require.resolve('jszip/dist/jszip.min.js')});
+  await page.addScriptTag({path:'quiz-attempt-import.js'});
+  const worksheet=await page.evaluate(async()=>{
+    const para=(text,mark=false)=>'<w:p><w:r>'+(mark?'<w:rPr><w:highlight w:val="yellow"/></w:rPr>':'')+'<w:t>'+text+'</w:t></w:r></w:p>';
+    const line=(a,b)=>'<w:tr><w:tc>'+a+'</w:tc><w:tc>'+b+'</w:tc></w:tr>';
+    const table=(count,section)=>'<w:tbl>'+line(para('Câu hỏi'),para('Đáp án tham khảo'))+
+      Array.from({length:count},(_,i)=>{
+        const n=i+1,stem='Section '+section+' item '+(n===22?16:n);
+        return line(para('Câu '+n+'. '+stem)+para('A. one')+para('B. two',n<=8)+para('C. three')+para('D. four'),
+          para(n===6?'Ghi chú trang 12':'A'));
+      }).join('')+'</w:tbl>';
+    const zip=new JSZip();
+    zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
+      [9,30,60,40].map(table).join('')+'</w:body></w:document>');
+    const file=new File([await zip.generateAsync({type:'blob'})],'sections.docx');
+    const questions=(await parseDocxTableQuiz(file)).questions.slice(9,39).reverse();
+    const result=await paiRead(file),plan=paiPlan(paiParse(result.records),questions,'quiz');
+    const row={payload:{drafts:{},histories:{},submittedIds:[]}},quiz={id:'quiz',questions};
+    paiPreview(plan,row,quiz);
+    const before=Object.keys(row.payload.drafts).length;
+    const changed=paiApply(row,quiz,plan,{});
+    const personalXml=table(1,4).replace('Đáp án tham khảo','Trả lời').replace('>A<','>B<');
+    zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+personalXml+'</w:body></w:document>');
+    const other=await paiRead(new File([await zip.generateAsync({type:'blob'})],'other.docx'));
+    return [other.records[0].tableRow.personal,plan.source.length,plan.section?.table,plan.section?.skipped,plan.blank,plan.conflicts.length,before,changed,
+      questions.every(q=>q.sourceNum<=8?row.payload.drafts[q.id]?.selected==='B':!row.payload.drafts[q.id]),
+      row.payload.drafts[questions.find(q=>q.sourceNum===6).id]?.reason.includes('trang 12'),row.payload.submittedIds.length];
+  });
+  assert.deepEqual(worksheet,['B',139,2,109,22,0,0,8,true,true,0]);
+  console.log('PASS',engine,'139 worksheet rows, reordered target, repeated numbers, no reference key import');
   await page.close();
 }
 
@@ -144,6 +174,17 @@ async function test(engine){
       }
       q.num=21;
       const filled=xml.replace('Đáp án: ','Đáp án: B').replace('Giải thích: ','Giải thích: sample');
+      const props=await zip.file('docProps/custom.xml').async('string');
+      const rels=await zip.file('_rels/.rels').async('string');
+      const types=await zip.file('[Content_Types].xml').async('string');
+      if(!rels.includes('docProps/custom.xml')||!types.includes('/docProps/custom.xml')||props.includes('SECRET'))throw Error('Invalid custom properties');
+      zip.file('docProps/custom.xml',props.replace('>quiz<','>different<'));
+      let blocked=false;
+      try{await read(filled);}catch(e){blocked=e.message.includes('bản xuất');}
+      if(!blocked)throw Error('Mixed identity accepted');
+      zip.remove('docProps/custom.xml');
+      if((await read(filled)).items[0]?.selected!=='B')throw Error('Legacy row-only identity failed');
+      zip.file('docProps/custom.xml',props);
       const good=await read(filled),wrong=await read(filled,{...qz,id:'other'});
       const styled=await read(xml.replace('<w:t xml:space="preserve">A.','<w:rPr><w:b/><w:color w:val="FF0000"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">A.'));
       const tampered=await read(filled.replace('B. Low','B. High'));

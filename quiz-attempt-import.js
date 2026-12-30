@@ -71,13 +71,44 @@ function paiParse(records){
   }
   return {rows:[...rows.values()],issues,tagged};
 }
+// Compare multisets, including repeated questions. Never fill gaps in one
+// worksheet from a different section merely because one question matches.
+function paiWorksheetScope(rows,questions){
+  if(!questions.length||!rows.every(r=>r.worksheet))return null;
+  const tables=new Map();
+  for(const r of rows){
+    if(!tables.has(r.table))tables.set(r.table,[]);
+    tables.get(r.table).push(r);
+  }
+  if(tables.size<2)return null;
+  const key=q=>JSON.stringify([paiNorm(q.stem),paiOptions(q)]);
+  const keys=questions.map(key).sort();
+  const covers=group=>group.length===keys.length&&group.map(key).sort().every((k,i)=>k===keys[i]);
+  if(covers(rows))return null;
+  const complete=[...tables].filter(([,group])=>covers(group));
+  if(complete.length===1)return {table:complete[0][0],skipped:rows.length-keys.length};
+  const targets=new Set(keys);
+  const candidates=[...tables].filter(([,group])=>group.some(r=>targets.has(key(r))));
+  if(candidates.length===1){
+    const [table,group]=candidates[0];
+    return {table,skipped:rows.length-group.length};
+  }
+  return {blocked:true};
+}
 function paiPlan(parsed,questions,quizId){
   const items=[],issues=[...parsed.issues],conflicts=[],pool=parsed.pool||{};
   const rejected=[];
   const reject=(r,why)=>{rejected.push({...r,why});conflicts.push(r.num);issues.push((r.table?'Bảng '+r.table+', STT '+r.sourceNum:'Câu '+r.num)+': '+why);};
   const wrong=parsed.blocked||parsed.rows.some(r=>r.meta?.quiz&&r.meta.quiz!==quizId);
   const matches=new Map();
+  let blank=0;
+  const section=!wrong&&!parsed.tagged&&paiWorksheetScope(parsed.rows,questions);
+  if(section?.blocked){
+    issues.push('Không xác định được một bảng duy nhất. Tách riêng bảng của đề đang mở rồi nhập lại. Chưa lưu thay đổi.');
+    return {items,issues,conflicts:parsed.rows.map(r=>r.num),source:parsed.rows,rejected:parsed.rows,requiresOrigin:true};
+  }
   for(const r of parsed.rows){
+    if(section&&r.table!==section.table)continue;
     if(wrong){reject(r,parsed.blocked||'tệp thuộc bộ đề khác.');continue;}
     if(r.duplicate){reject(r,'trùng số.');continue;}
     if(parsed.tagged&&(!r.meta||!r.verified)){reject(r,r.problem||'thiếu mã hoặc phiên bản không khớp.');continue;}
@@ -88,7 +119,11 @@ function paiPlan(parsed,questions,quizId){
       (q.stemImages||[]).every(src=>r.images.some(id=>pool[id]===src)));
     // Repeated questions in different source sections require the original
     // table coordinates as well as matching text, choices and figures.
-    if(r.fourColumns&&found.length>1&&Number.isInteger(r.sourceNum)&&r.worksheetSource){
+    // Identical empty rows need no assignment. Never break ties by row order.
+    if(r.worksheet&&found.length>1&&!r.ambiguous&&!r.selected&&!r.reason&&!r.images.length){
+      blank++;continue;
+    }
+    if(r.worksheet&&found.length>1&&Number.isInteger(r.sourceNum)&&r.worksheetSource){
       const source=paiNorm(r.worksheetSource.split('\n').map(s=>s.trim()).filter(Boolean).join(' · '));
       found=found.filter(q=>q.sourceNum===r.sourceNum&&paiNorm(q.source)===source);
     }
@@ -107,13 +142,13 @@ function paiPlan(parsed,questions,quizId){
   for(const [q,rows] of matches){
     if(rows.length>1){for(const r of rows)reject(r,'nhiều dòng cùng trỏ đến một câu.');continue;}
     const r=rows[0];
-    if(r.ambiguous||r.selected&&!choiceValid(q,r.selected)){reject(r,r.fourColumns?'nhiều lựa chọn hoặc màu tô khác nhau. Hãy kiểm tra thủ công.':r.table?'ghi đáp án như A hoặc A/C, không kèm dấu * hay dấu chọn mâu thuẫn.':'đáp án hoặc độ tự tin không rõ.');continue;}
+    if(r.ambiguous||r.selected&&!choiceValid(q,r.selected)){reject(r,r.worksheet?'đáp án hoặc màu tô chưa rõ. Hãy kiểm tra thủ công.':r.table?'ghi đáp án như A hoặc A/C, không kèm dấu * hay dấu chọn mâu thuẫn.':'đáp án hoặc độ tự tin không rõ.');continue;}
 
     const images=r.images.filter(id=>!(q.stemImages||[]).includes(pool[id]));
     if(r.ink)issues.push('Câu '+r.num+': kiểm tra nét viết.');
     items.push({...r,qid:q.id,displayNum:q.num,images});
   }
-  return {items,issues,conflicts,source:parsed.rows,rejected,info:parsed.info,requiresOrigin:true};
+  return {items,issues,conflicts,blank,section,source:parsed.rows,rejected,info:parsed.info,requiresOrigin:true};
 }
 async function paiZip(){
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',()=>!!window.JSZip);
@@ -136,7 +171,7 @@ function paiIdentity(qz,row){
 // A digest detects content changes, never chronology or authorship.
 const paiOwner=row=>paiHash([pqProject(),row.user_id,row.icon_id]);
 async function paiManifest(qz,row){
-  return {schema:'2.0.0',exportId:crypto.randomUUID(),exported:new Date().toISOString(),
+  return {schema:'2.0.0',quizId:qz.id,exportId:crypto.randomUUID(),exported:new Date().toISOString(),
     owner:await paiOwner(row),revision:await paiHash(paiSignature(qz)),count:qz.questions.length};
 }
 // Keep low-entropy answer fingerprints outside the worksheet. Missing receipts
@@ -160,12 +195,20 @@ async function paiMetadata(qz,q,row,doc){
   const fields=doc?await Promise.all(JSON.parse(baseline).slice(0,3).map(paiHash)):[];
   return {...(doc?{doc,fields}:{}),version:doc?2:1,quiz:qz.id,id:q.id,content:await paiHash([q.stem,q.stemImages||[]]),options:await paiHash(paiOptions(q)),base:await paiHash(baseline)};
 }
+// Schema 2.0 patch releases share the same required fields. Future minor
+// versions must opt in explicitly here after compatibility testing.
+function paiCompatibleManifest(doc,quizId){
+  return typeof doc.schema==='string'&&/^2\.0\.(0|[1-9]\d*)$/.test(doc.schema)&&
+    (!('quizId' in doc)||doc.quizId===quizId)&&typeof doc.exportId==='string'&&!!doc.exportId&&
+    Number.isSafeInteger(doc.count)&&doc.count>0&&/^[a-f0-9]{64}$/.test(doc.revision)&&
+    typeof doc.exported==='string'&&Number.isFinite(Date.parse(doc.exported));
+}
 async function paiVerify(parsed,qz,row){
   const tags=parsed.rows.map(r=>r.meta).filter(m=>m?.quiz);
   const doc=tags.find(m=>m.doc)?.doc;
   if(tags.some(m=>m.quiz!==qz.id))parsed.blocked='Sai bộ đề. Mở đúng đề và nhập lại.';
   if(doc){
-    if(doc.schema!=='2.0.0'||!doc.exportId||doc.owner!==await paiOwner(row)||
+    if(!paiCompatibleManifest(doc,qz.id)||doc.owner!==await paiOwner(row)||
        tags.some(m=>m.version!==2||JSON.stringify(m.doc)!==JSON.stringify(doc)))
       parsed.blocked='Sai thành viên, khác bản xuất hoặc định dạng chưa hỗ trợ. Kiểm tra tệp gốc.';
     if(!parsed.blocked){
@@ -311,32 +354,85 @@ async function paiWordTables(doc,byParagraph,pool){
   return {records,issues,pool};
 }
 // Legacy four-column worksheets have reference keys, never personal choices in column two.
-function paiFourColumns(rows){
-  const records=[],issues=['Chỉ đề xuất lựa chọn tô vàng. Mã đáp án tham khảo không được tính là bài làm. Kiểm tra cả lời giải và nguồn trước khi chọn.'];
+function paiWorksheetColumns(headers){
+  const roles=headers.map(h=>({
+    'câu hỏi':'question','nội dung câu hỏi':'question','nội dung':'question',
+    'đáp án tham khảo':'reference','đáp án cá nhân':'personal','trả lời':'personal',
+    'tên file':'source','nguồn':'source','giải thích':'note','chú thích':'note'
+  })[paiNorm(h).toLowerCase()]);
+  if(!roles.includes('question')||!(roles.includes('reference')||roles.includes('personal'))||
+     roles.includes(undefined)||new Set(roles).size!==roles.length)return null;
+  return Object.fromEntries(roles.map((role,i)=>[role,i]));
+}
+// Word may split one option across runs or separate options with soft breaks.
+function paiWorksheetMarks(paragraphs){
+  const yellow=new Set(),other=new Set();
+  for(const p of paragraphs){
+    let line='',current='',colors=new Set();
+    const finish=()=>{
+      const option=line.trim().match(/^\(?([A-F])\s*[.):\-]/i);
+      if(option)current=option[1].toUpperCase();
+      else if(current==='D'||/^(\[|TH\d|Câu này|Diagnosis|On MRI)/i.test(line.trim()))current='';
+      if(current)for(const color of colors)(color==='yellow'?yellow:other).add(current);
+      line='';colors=new Set();
+    };
+    for(const run of p.runs){
+      const color=run.format.highlight;
+      run.text.split('\n').forEach((part,i)=>{
+        if(i)finish();
+        line+=part;
+        if(part.trim()&&color&&color!=='none')colors.add(color);
+      });
+    }
+    finish();
+  }
+  return {yellow,other};
+}
+function paiWorksheet(rows){
+  const records=[],issues=['Đề xuất từ phần tô vàng hoặc cột trả lời cá nhân. Mã đáp án tham khảo không được tính là bài làm. Kiểm tra cả lời giải và nguồn trước khi chọn.'];
   for(const r of rows){
     const {table,sourceRow,sourceNum,options,cells,headers}=r;
     const text=i=>(cells[i]||[]).map(p=>p.text).join('\n').trim();
-    const yellow=new Set(),other=new Set();
-    for(const p of cells[0]||[]){
-      const option=p.text.trim().match(/^\(?([A-F])\s*[.):\-]/i);
-      if(!option)continue;
-      for(const run of p.runs){
-        const color=run.format.highlight;
-        if(run.text.trim()&&color&&color!=='none')(color==='yellow'?yellow:other).add(option[1].toUpperCase());
-      }
-    }
-    const source=text(2),ref=text(1),notes=[text(3)];
+    const cols=paiWorksheetColumns(headers);
+    const {yellow,other}=paiWorksheetMarks(cells[cols?.question]||[]);
+    const source=text(cols?.source),ref=text(cols?.reference),notes=[text(cols?.note)];
     if(ref&&!choiceLetters(ref).length)notes.push('Ghi trong cột tham khảo: '+ref);
-    const selected=[...yellow].join('/');
+    const personal=text(cols?.personal),explicit=choiceLetters(personal).join('/');
+    const marked=[...yellow].sort().join('/');
+    const selected=explicit||marked;
     const reason=notes.filter(Boolean).join('\n');
-    const unsupported=r.unsupported||r.issues.length>0||cells.length!==4||
-      headers.join('|')!=='câu hỏi|đáp án tham khảo|tên file|giải thích'||cells.flat().some(p=>p.rids.length);
-    const ambiguous=yellow.size>1||(yellow.size>0&&other.size>0);
+    const unsupported=r.unsupported||r.issues.length>0||!cols||cells.length!==headers.length||
+      cells.flat().some(p=>p.rids.length);
+    const ambiguous=other.size>0||(!personal&&yellow.size>1)||
+      Boolean(personal&&(!explicit||(marked&&explicit!==marked)));
     records.push({tableRow:{num:records.length+1,table,sourceRow,sourceNum:sourceNum||('hàng '+sourceRow),
       stem:paiNorm(r.stem),options,images:[],figureIds:[],confidence:'',ambiguous,unsupported,
-      selected,reason,worksheetSource:source,marks:[...other],fourColumns:true}});
+      selected,reason,personal,marked,worksheetSource:source,marks:[...other],worksheet:true}});
   }
   return {records,issues,pool:{}};
+}
+// Optional redundant identity in OPC custom properties. Older CBL files
+// carry row tags only. Office can change property order and namespace prefixes.
+const paiPropertyNames=['quizId','schema','revision','exportId'];
+async function paiCheckProperties(zip,records,doc){
+  const raw=await zip.file('docProps/custom.xml')?.async('string');
+  const props=new Map();
+  if(raw)for(const p of paiNodes(paiXML(raw),'property')){
+    const name=paiAttr(p,'name');
+    if(!name.startsWith('CBL.'))continue;
+    if(props.has(name))throw Error('Trùng thuộc tính định danh Cỏ Ba Lá.');
+    props.set(name,p.textContent.trim());
+  }
+  const controls=paiNodes(doc,'tag').some(t=>/^cbl\d+:/i.test(paiAttr(t,'val')));
+  const tags=records.filter(r=>r.meta).map(r=>r.meta);
+  if(!tags.length&&(controls||props.size))throw Error('Thiếu mã câu trong tệp Cỏ Ba Lá. Tải lại mẫu Word để đối chiếu.');
+  if(!props.size)return;
+  for(const tag of tags){
+    const identity={...tag.doc,quizId:tag.quiz};
+    if(paiPropertyNames.some(k=>!props.has('CBL.'+k)||props.get('CBL.'+k)!==identity[k])){
+      throw Error('Thông tin bản xuất không khớp với mã câu. Hãy kiểm tra tệp Word gốc.');
+    }
+  }
 }
 async function paiDocx(file){
   const Zip=await paiZip(),zip=await Zip.loadAsync(await file.arrayBuffer());
@@ -364,6 +460,7 @@ async function paiDocx(file){
     }).join('');
     const tag=runs.filter(hidden).map(runText).join('');
     let meta=null;
+    if(/CBL(?!1:)\d+:/.test(tag))throw Error('Phiên bản mã Word chưa được hỗ trợ. Hãy cập nhật Cỏ Ba Lá.');
     if(tag.includes('CBL1:')){
       try{meta=JSON.parse(decodeURIComponent(tag.split('CBL1:')[1]))||{};}catch{meta={};}
     }
@@ -407,16 +504,17 @@ async function paiDocx(file){
     byParagraph.set(p,record);records.push(record);
   }
   const pool={...inkPool,...Object.fromEntries([...cache.values()].filter(Boolean).map(x=>[x.id,x.src]))};
+  await paiCheckProperties(zip,records,doc);
   if(!records.some(r=>r.meta)){
     const table=await paiWordTables(doc,byParagraph,pool);
     if(table)return table;
     const body=paiNodes(doc,'body')[0];
     if(body&&[...body.children].some(t=>t.localName==='tbl'&&
-      [...(paiNodes(t,'tr')[0]?.children||[])].filter(c=>c.localName==='tc').map(c=>paiNorm(c.textContent).toLowerCase()).join('|')==='câu hỏi|đáp án tham khảo|tên file|giải thích')){
+      paiWorksheetColumns([...(paiNodes(t,'tr')[0]?.children||[])].filter(c=>c.localName==='tc').map(c=>c.textContent)))){
       const rows=[];
-      await parseDocxTableQuiz(file,null,rows);
+      await parseDocxTableQuiz(file,null,rows,paiWorksheetColumns);
       if(!rows.length)throw Error('Không tách được hàng trong bảng. Kiểm tra tệp Word.');
-      return paiFourColumns(rows);
+      return paiWorksheet(rows);
     }
   }
   return {records,pool};
@@ -781,7 +879,9 @@ function paiApply(row,qz,plan,pool){
     Object.assign(d,next);
     if(choiceLetters(item.selected).length>1)d.multiSelect=true;
     if(item.selected)d.question=pqSnapshot(q);
-    (p.importRevisions[q.id]||=[]).push({...next,...previous,images:next.importImages,base:item.meta?.base,exportId:item.meta?.doc?.exportId,operation:item.operation,at:new Date().toISOString()});
+    const origin=item.meta?.doc?{schema:item.meta.doc.schema,revision:item.meta.doc.revision}:
+      item.worksheet?{table:item.table,row:item.sourceRow}:{};
+    (p.importRevisions[q.id]||=[]).push({...next,...previous,...origin,images:next.importImages,base:item.meta?.base,exportId:item.meta?.doc?.exportId,operation:item.operation,at:new Date().toISOString()});
     pqRecord(row,q);changed++;
   }
   return changed;
@@ -811,8 +911,10 @@ async function paiExport(qz){
       rels.push('<Relationship Id="rId'+n+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/'+name+'"/>');
       return '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="'+cx+'" cy="'+cy+'"/><wp:docPr id="'+n+'" name="Image '+n+'"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+n+'" name="'+name+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId'+n+'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
     };
-    z.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
-    z.file('_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    const properties=paiPropertyNames.map((k,i)=>'<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="'+(i+2)+'" name="CBL.'+k+'"><vt:lpwstr>'+x(doc[k])+'</vt:lpwstr></property>').join('');
+    z.file('docProps/custom.xml','<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'+properties+'</Properties>');
+    z.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>');
+    z.file('_rels/.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>');
     z.file('word/document.xml','<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+para(qz.title)+para('Mã đề '+qz.id+' · '+doc.exported+' · '+doc.exportId)+qz.questions.map((q,i)=>para('Câu '+q.num+'. '+q.stem,tags[i])+(q.stemImages||[]).map(src=>fig(src,q.num)).join('')+Object.entries(q.options||{}).filter(([,v])=>v).map(([k,v])=>para(k+'. '+v)).join('')+control(i,'answer','Đáp án: ')+control(i,'confidence','Độ tự tin: ')+control(i,'note','Giải thích: ')).join('')+'</w:body></w:document>');
     z.file('word/_rels/document.xml.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels.join('')+'</Relationships>');
     if(missing.length)toast('Một số hình không thể nhúng. Xem hình gốc trên web: '+[...new Set(missing)].join(', '));
@@ -827,7 +929,8 @@ function paiReviewRows(rows,pool){
   return '<details><summary>Kiểm tra '+rows.length+' câu trong tệp</summary>'+
     rows.map(r=>'<p><b>'+esc((r.table?'Bảng '+r.table+' · ':'')+'Câu '+(r.sourceNum||r.num))+'</b> · '+
       esc(r.why||'Kiểm tra lại trên web')+'</p><p>'+esc([r.stem,...Object.entries(r.options||{}).map(([k,v])=>k+'. '+v),
-        r.selected||[...(r.explicit||[]),...(r.marks||[])].join(' / '),r.fourColumns&&r.marks?.length?'Màu khác: '+r.marks.join('/'):null,r.reason,r.worksheetSource].filter(Boolean).join(' · '))+'</p>'+
+        r.worksheet?[r.personal&&'Cá nhân: '+r.personal,r.marked&&'Tô vàng: '+r.marked].filter(Boolean).join(' · '):
+        r.selected||[...(r.explicit||[]),...(r.marks||[])].join(' / '),r.worksheet&&r.marks?.length?'Màu khác: '+r.marks.join('/'):null,r.reason,r.worksheetSource].filter(Boolean).join(' · '))+'</p>'+
       paiImageHtml({importImages:pool},r.images||[])).join('')+'</details>';
 }
 function paiShow(qz,row,prepared){
@@ -841,7 +944,8 @@ function paiShow(qz,row,prepared){
   const summary='<p>'+esc(paiIdentity(qz,row))+'</p>'+
     (info?'<p>Xuất lúc '+esc(String(info.date))+' · '+esc(String(info.id))+
       (info.added===null?' · Chưa xác định số câu mới':' · '+info.added+' câu mới')+'</p>':'')+
-    '<p>Đã đọc '+plan.source.length+' câu · '+count+' thay đổi · '+(plan.items.length-count)+' giữ nguyên · '+
+    (plan.section?'<p>Đối chiếu bảng '+plan.section.table+' · '+plan.section.skipped+' câu ở các bảng khác không nhập.</p>':'')+
+    '<p>Đã đọc '+(plan.source.length-(plan.section?.skipped||0))+' câu · '+count+' thay đổi · '+(plan.items.length-count)+' giữ nguyên · '+
     (plan.blank||0)+' trống · '+(plan.replayed||0)+' đã nhập · '+unreadable+' khó đọc · '+retired+
     ' không còn trong đề · '+(plan.conflicts.length-retired-unreadable)+' cần đối chiếu.</p>'+
     '<p role="status" id="paiFeedback">Chưa lưu thay đổi. Chỉ chọn câu bạn tự làm.</p>';
