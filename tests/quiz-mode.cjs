@@ -3,7 +3,7 @@ const quiz={id:'quiz',title:'Test',shared:true,personalFirst:true,updatedAt:'202
 const payload={questions:structuredClone(quiz.questions),personalFirst:true,extra:{keep:true}};
 let remote=structuredClone(payload),stamp=quiz.updatedAt,submit,writes=0;
 const table={
- select:cols=>({eq:()=>cols==='updated_at,payload'?Promise.resolve({data:[{updated_at:stamp,payload:structuredClone(remote)}]}):({eq:async()=>({data:[{payload:structuredClone(remote)}]})})}),
+ select:cols=>({eq:()=>cols.startsWith('updated_at,payload')?Promise.resolve({data:[{title:quiz.title,updated_at:stamp,payload:structuredClone(remote)}]}):({eq:async()=>({data:[{payload:structuredClone(remote)}]})})}),
  update:data=>({eq:()=>({eq:(k,v)=>({select:async()=>{
    if(v!==stamp)return {data:[]};
    writes++;stamp=data.updated_at;remote=data.payload;return {data:[{updated_at:stamp}]};
@@ -30,7 +30,7 @@ const state=()=>JSON.stringify([pqRows.get('quiz'),pqServerRows.get('quiz')]);`)
  Object.assign(quiz,{syncPendingUser:'me',syncBaseAt:quiz.updatedAt,updatedAt:'2030-01-01T00:00:00Z'});
  quiz.questions[0].explanationHtml='pending note';
  submit=null;open();assert.equal(typeof submit,'function');
- await assert.rejects(submit(),/thiết bị khác/);
+ await assert.rejects(submit(),e=>/thiết bị khác/.test(e.message)&&e.differences[0].includes('khác lời giải'));
  assert.equal(writes,2);assert.equal(JSON.stringify(remote),unchanged);
  assert.equal(quiz.syncPendingUser,'me');
  stamp=quiz.syncBaseAt;
@@ -38,6 +38,35 @@ const state=()=>JSON.stringify([pqRows.get('quiz'),pqServerRows.get('quiz')]);`)
  assert.equal(remote.personalFirst,false);assert.equal(remote.questions[0].explanationHtml,'pending note');
  assert.equal(remote.extra.keep,true);assert.equal(ctx.quizById('quiz').syncPendingUser,undefined);
  assert.equal(run('state()'),before);
+ const pending=ctx.S.quizzes[0];
+ Object.assign(pending,{syncPendingUser:'me',syncBaseAt:pending.updatedAt,updatedAt:'2035-01-01T00:00:00Z'});
+ stamp='2036-01-01T00:00:00.123456+00:00';
+ const prior=writes;
+ open();await submit();
+ assert.equal(writes,prior+1);
+ assert.equal(remote.personalFirst,true);
+ assert.equal(remote.extra.keep,true);
+ assert.equal(ctx.quizById('quiz').syncPendingUser,undefined);
+ assert.equal(run('state()'),before);
+ Object.assign(pending,{syncPendingUser:'me',syncBaseAt:pending.updatedAt,updatedAt:'2037-01-01T00:00:00Z'});
+ stamp='2038-01-01T00:00:00Z';
+ remote.questions[0].selected='A';
+ open();await assert.rejects(submit(),e=>e.differences[0].includes('máy này B, nhóm A'));
+ assert.equal(pending.syncPendingUser,'me');assert.equal(writes,prior+1);
+ remote.questions[0].selected='B';
+ const update=table.update;
+ table.update=data=>{stamp='2040-01-01T00:00:00Z';return update(data)};
+ open();await assert.rejects(submit(),/Đề đã thay đổi/);
+ assert.equal(pending.syncPendingUser,'me');assert.equal(writes,prior+1);
+ table.update=update;
+ remote.personalFirst=false;
+ open();await submit();
+ assert.equal(writes,prior+1);
+ assert.equal(ctx.quizById('quiz').personalFirst,false);
+ assert.equal(pending.syncPendingUser,undefined);
+ assert.equal(run('state()'),before);
+ console.log('PASS conflicting choices, stale write race and already-switched server');
+ console.log('PASS same content, different timestamps: one guarded mode write');
  console.log('PASS pending draft resumes and preserves answers; newer remote stays intact');
  console.log('PASS mode switch, cancellation, three personal histories, unchanged group and stale write rejection');
 })().catch(e=>{console.error(e);process.exitCode=1});
