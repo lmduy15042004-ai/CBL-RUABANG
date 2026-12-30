@@ -139,6 +139,26 @@ async function testGroup(browser,engine){
   });
   assert.deepEqual(worksheet,['B',139,2,109,22,0,0,8,true,true,0]);
   console.log('PASS',engine,'139 worksheet rows, reordered target, repeated numbers, no reference key import');
+  const app=fs.readFileSync('app.js','utf8');
+  await page.addScriptTag({content:app.slice(app.indexOf('function form('),app.indexOf('function go(p)'))});
+  await page.setViewportSize({width:375,height:812});
+  await page.evaluate(()=>{
+    if(dlg.open)dlg.close();
+    const target={id:'pending',title:'Example',shared:true,syncPendingUser:'a',syncBaseAt:'2026-01-01',
+      updatedAt:'2026-01-02',questions:[{id:'q',num:1,selected:'A'}]};
+    S.quizzes.push(target);
+    window.notices=[];window.toast=t=>notices.push(t);
+    window.getSbClient=()=>({from:()=>({select:()=>({eq:async()=>({data:[{title:'Example',updated_at:'2026-01-03',
+      payload:{questions:[{id:'q',num:1,selected:'B'}]}}]})})})});
+    quizModeDialog('pending');
+    dlg.querySelector('form').requestSubmit();
+  });
+  await page.waitForSelector('#formError[role="alert"]');
+  assert.match(await page.textContent('#modeDifferences'),/máy này A, nhóm B/);
+  assert.equal(await page.textContent('#modeProgress'),'');
+  assert.equal(await page.evaluate(()=>notices.length),0);
+  assert.equal(await page.isEnabled('dialog button.primary'),true);
+  console.log('PASS',engine,'mode conflict details, no overlay or stale saving message');
   await page.close();
 }
 
