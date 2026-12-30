@@ -59,7 +59,7 @@ run(`{
   const fixture={table:1,sourceRow:2,sourceNum:1,stem:'Question',options:qs[0].options,issues:[],
     headers:['câu hỏi','đáp án tham khảo','tên file','giải thích'],
     cells:[[cell('A. one'),cell('B. two','yellow')],[cell('A')],[cell('Tài liệu A')],[cell('Ghi chú riêng')]]};
-  const read=()=>paiPlan(paiParse(paiFourColumns([fixture]).records),qs,qz.id);
+  const read=()=>paiPlan(paiParse(paiWorksheet([fixture]).records),qs,qz.id);
   const target={payload:{drafts:{},submittedIds:[]}};
   const work=read();paiPreview(work,target,qz);paiApply(target,qz,work,{});
   globalThis.fourResult=JSON.parse(JSON.stringify(target.payload));
@@ -75,3 +75,30 @@ assert.equal(ctx.fourResult.submittedIds.length,0);
 assert.equal(ctx.conflictingColors,1);
 assert.equal(ctx.noColor,'');
 console.log('PASS four-column answer, explanation, source and ambiguous colors');
+run(`{
+  const cell=(text,highlight)=>({text,runs:[{text,format:{highlight}}],rids:[]});
+  const fixture={table:2,sourceRow:1,sourceNum:1,stem:'Question',options:qs[0].options,issues:[],
+    headers:['đáp án tham khảo','câu hỏi','đáp án cá nhân'],
+    cells:[[cell('A')],[{...cell('A. one'),runs:[cell('A. one\\nB. ').runs[0],cell('two','yellow').runs[0]]}],[cell('B')]]};
+  const read=(rows,questions=qs)=>paiPlan(paiParse(paiWorksheet(rows).records),questions,qz.id);
+  globalThis.softBreak=read([fixture]).items[0].selected;
+  globalThis.collision=read([fixture,{...fixture,table:1}]).conflicts.length;
+  globalThis.tie=read([fixture],[qs[0],{...qs[0],id:'other'}]).conflicts.length;
+  fixture.cells[2]=[cell('A')];
+  globalThis.disagree=read([fixture]).conflicts.length;
+}`);
+assert.equal(ctx.softBreak,'B');
+assert.equal(ctx.collision,2);
+assert.equal(ctx.tie,1);
+assert.equal(ctx.disagree,1);
+console.log('PASS worksheet soft breaks, column order, conflicting evidence and duplicate targets');
+run(`{
+  const r={worksheet:true,table:1,stem:qs[0].stem,options:qs[0].options};
+  const other={...r,table:2,stem:qs[1].stem};
+  globalThis.partial=paiWorksheetScope([r,{...r,stem:'edited'},other],qs).blocked;
+  globalThis.unique=paiWorksheetScope([r,{...other,table:1},{...r,table:3}],qs).table;
+  globalThis.continued=paiWorksheetMarks([{runs:[{text:'A. one\\n',format:{}},{text:'continued',format:{highlight:'yellow'}}]}]).yellow.has('A');
+}`);
+assert.equal(ctx.partial,true);
+assert.equal(ctx.unique,1);
+assert.equal(ctx.continued,true);

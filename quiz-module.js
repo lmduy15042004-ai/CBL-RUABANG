@@ -967,7 +967,7 @@ async function parseDocxParagraphQuiz(paragraphs, readImage, fileName, onProgres
 // 1. All 4 columns cleanly without needing an AI key
 // 2. Embedded CT/diagram images in BOTH Câu hỏi & Giải thích
 // 3. Preserve source answer hints without grading unverified or ambiguous choices
-async function parseDocxTableQuiz(file, onProgress, attemptRows=null) {
+async function parseDocxTableQuiz(file, onProgress, attemptRows=null, worksheetColumns=null) {
   if(file.size>50*1024*1024)throw Error('Tệp Word vượt quá giới hạn 50 MB.');
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', () => typeof window.JSZip !== 'undefined');
   const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
@@ -1165,11 +1165,12 @@ async function parseDocxTableQuiz(file, onProgress, attemptRows=null) {
     const hdrCells = directChildren(rows[0], 'tc').map(tc =>
       directChildren(tc, 'p').map(p => paraInfo(p).text).join(' ').trim().toLowerCase()
     );
-    const hasQ = hdrCells.findIndex(h => h.includes('câu hỏi') || h.includes('nội dung'));
+    const worksheet=attemptRows&&worksheetColumns?.(hdrCells);
+    const hasQ = worksheet?.question ?? hdrCells.findIndex(h => h.includes('câu hỏi') || h.includes('nội dung'));
     const hasRef = hdrCells.findIndex(h => h.includes('đáp án'));
     const hasSrc = hdrCells.findIndex(h => h.includes('tên file') || h.includes('nguồn'));
     const hasExpl = hdrCells.findIndex(h => h.includes('giải thích') || h.includes('chú thích'));
-    if (hasQ >= 0 && (hasRef >= 0 || hasSrc >= 0 || hasExpl >= 0)) {
+    if (hasQ >= 0 && (worksheet || hasRef >= 0 || hasSrc >= 0 || hasExpl >= 0)) {
       const colMap = { q: hasQ, ref: hasRef, src: hasSrc, expl: hasExpl };
       // Ignore duplicate header rows, not data rows.
       for (const row of rows.slice(1)) {

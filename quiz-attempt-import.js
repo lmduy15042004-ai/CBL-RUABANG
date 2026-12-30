@@ -71,13 +71,44 @@ function paiParse(records){
   }
   return {rows:[...rows.values()],issues,tagged};
 }
+// Compare multisets, including repeated questions. Never fill gaps in one
+// worksheet from a different section merely because one question matches.
+function paiWorksheetScope(rows,questions){
+  if(!questions.length||!rows.every(r=>r.worksheet))return null;
+  const tables=new Map();
+  for(const r of rows){
+    if(!tables.has(r.table))tables.set(r.table,[]);
+    tables.get(r.table).push(r);
+  }
+  if(tables.size<2)return null;
+  const key=q=>JSON.stringify([paiNorm(q.stem),paiOptions(q)]);
+  const keys=questions.map(key).sort();
+  const covers=group=>group.length===keys.length&&group.map(key).sort().every((k,i)=>k===keys[i]);
+  if(covers(rows))return null;
+  const complete=[...tables].filter(([,group])=>covers(group));
+  if(complete.length===1)return {table:complete[0][0],skipped:rows.length-keys.length};
+  const targets=new Set(keys);
+  const candidates=[...tables].filter(([,group])=>group.some(r=>targets.has(key(r))));
+  if(candidates.length===1){
+    const [table,group]=candidates[0];
+    return {table,skipped:rows.length-group.length};
+  }
+  return {blocked:true};
+}
 function paiPlan(parsed,questions,quizId){
   const items=[],issues=[...parsed.issues],conflicts=[],pool=parsed.pool||{};
   const rejected=[];
   const reject=(r,why)=>{rejected.push({...r,why});conflicts.push(r.num);issues.push((r.table?'Bảng '+r.table+', STT '+r.sourceNum:'Câu '+r.num)+': '+why);};
   const wrong=parsed.blocked||parsed.rows.some(r=>r.meta?.quiz&&r.meta.quiz!==quizId);
   const matches=new Map();
+  let blank=0;
+  const section=!wrong&&!parsed.tagged&&paiWorksheetScope(parsed.rows,questions);
+  if(section?.blocked){
+    issues.push('Không xác định được một bảng duy nhất. Tách riêng bảng của đề đang mở rồi nhập lại. Chưa lưu thay đổi.');
+    return {items,issues,conflicts:parsed.rows.map(r=>r.num),source:parsed.rows,rejected:parsed.rows,requiresOrigin:true};
+  }
   for(const r of parsed.rows){
+    if(section&&r.table!==section.table)continue;
     if(wrong){reject(r,parsed.blocked||'tệp thuộc bộ đề khác.');continue;}
     if(r.duplicate){reject(r,'trùng số.');continue;}
     if(parsed.tagged&&(!r.meta||!r.verified)){reject(r,r.problem||'thiếu mã hoặc phiên bản không khớp.');continue;}
@@ -88,7 +119,11 @@ function paiPlan(parsed,questions,quizId){
       (q.stemImages||[]).every(src=>r.images.some(id=>pool[id]===src)));
     // Repeated questions in different source sections require the original
     // table coordinates as well as matching text, choices and figures.
-    if(r.fourColumns&&found.length>1&&Number.isInteger(r.sourceNum)&&r.worksheetSource){
+    // Identical empty rows need no assignment. Never break ties by row order.
+    if(r.worksheet&&found.length>1&&!r.ambiguous&&!r.selected&&!r.reason&&!r.images.length){
+      blank++;continue;
+    }
+    if(r.worksheet&&found.length>1&&Number.isInteger(r.sourceNum)&&r.worksheetSource){
       const source=paiNorm(r.worksheetSource.split('\n').map(s=>s.trim()).filter(Boolean).join(' · '));
       found=found.filter(q=>q.sourceNum===r.sourceNum&&paiNorm(q.source)===source);
     }
@@ -107,13 +142,13 @@ function paiPlan(parsed,questions,quizId){
   for(const [q,rows] of matches){
     if(rows.length>1){for(const r of rows)reject(r,'nhiều dòng cùng trỏ đến một câu.');continue;}
     const r=rows[0];
-    if(r.ambiguous||r.selected&&!choiceValid(q,r.selected)){reject(r,r.fourColumns?'nhiều lựa chọn hoặc màu tô khác nhau. Hãy kiểm tra thủ công.':r.table?'ghi đáp án như A hoặc A/C, không kèm dấu * hay dấu chọn mâu thuẫn.':'đáp án hoặc độ tự tin không rõ.');continue;}
+    if(r.ambiguous||r.selected&&!choiceValid(q,r.selected)){reject(r,r.worksheet?'đáp án hoặc màu tô chưa rõ. Hãy kiểm tra thủ công.':r.table?'ghi đáp án như A hoặc A/C, không kèm dấu * hay dấu chọn mâu thuẫn.':'đáp án hoặc độ tự tin không rõ.');continue;}
 
     const images=r.images.filter(id=>!(q.stemImages||[]).includes(pool[id]));
     if(r.ink)issues.push('Câu '+r.num+': kiểm tra nét viết.');
     items.push({...r,qid:q.id,displayNum:q.num,images});
   }
-  return {items,issues,conflicts,source:parsed.rows,rejected,info:parsed.info,requiresOrigin:true};
+  return {items,issues,conflicts,blank,section,source:parsed.rows,rejected,info:parsed.info,requiresOrigin:true};
 }
 async function paiZip(){
   await loadScriptOnce('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',()=>!!window.JSZip);
@@ -311,30 +346,60 @@ async function paiWordTables(doc,byParagraph,pool){
   return {records,issues,pool};
 }
 // Legacy four-column worksheets have reference keys, never personal choices in column two.
-function paiFourColumns(rows){
-  const records=[],issues=['Chỉ đề xuất lựa chọn tô vàng. Mã đáp án tham khảo không được tính là bài làm. Kiểm tra cả lời giải và nguồn trước khi chọn.'];
+function paiWorksheetColumns(headers){
+  const roles=headers.map(h=>({
+    'câu hỏi':'question','nội dung câu hỏi':'question','nội dung':'question',
+    'đáp án tham khảo':'reference','đáp án cá nhân':'personal','trả lời':'personal',
+    'tên file':'source','nguồn':'source','giải thích':'note','chú thích':'note'
+  })[paiNorm(h).toLowerCase()]);
+  if(!roles.includes('question')||!(roles.includes('reference')||roles.includes('personal'))||
+     roles.includes(undefined)||new Set(roles).size!==roles.length)return null;
+  return Object.fromEntries(roles.map((role,i)=>[role,i]));
+}
+// Word may split one option across runs or separate options with soft breaks.
+function paiWorksheetMarks(paragraphs){
+  const yellow=new Set(),other=new Set();
+  for(const p of paragraphs){
+    let line='',current='',colors=new Set();
+    const finish=()=>{
+      const option=line.trim().match(/^\(?([A-F])\s*[.):\-]/i);
+      if(option)current=option[1].toUpperCase();
+      else if(current==='D'||/^(\[|TH\d|Câu này|Diagnosis|On MRI)/i.test(line.trim()))current='';
+      if(current)for(const color of colors)(color==='yellow'?yellow:other).add(current);
+      line='';colors=new Set();
+    };
+    for(const run of p.runs){
+      const color=run.format.highlight;
+      run.text.split('\n').forEach((part,i)=>{
+        if(i)finish();
+        line+=part;
+        if(part.trim()&&color&&color!=='none')colors.add(color);
+      });
+    }
+    finish();
+  }
+  return {yellow,other};
+}
+function paiWorksheet(rows){
+  const records=[],issues=['Đề xuất từ phần tô vàng hoặc cột trả lời cá nhân. Mã đáp án tham khảo không được tính là bài làm. Kiểm tra cả lời giải và nguồn trước khi chọn.'];
   for(const r of rows){
     const {table,sourceRow,sourceNum,options,cells,headers}=r;
     const text=i=>(cells[i]||[]).map(p=>p.text).join('\n').trim();
-    const yellow=new Set(),other=new Set();
-    for(const p of cells[0]||[]){
-      const option=p.text.trim().match(/^\(?([A-F])\s*[.):\-]/i);
-      if(!option)continue;
-      for(const run of p.runs){
-        const color=run.format.highlight;
-        if(run.text.trim()&&color&&color!=='none')(color==='yellow'?yellow:other).add(option[1].toUpperCase());
-      }
-    }
-    const source=text(2),ref=text(1),notes=[text(3)];
+    const cols=paiWorksheetColumns(headers);
+    const {yellow,other}=paiWorksheetMarks(cells[cols?.question]||[]);
+    const source=text(cols?.source),ref=text(cols?.reference),notes=[text(cols?.note)];
     if(ref&&!choiceLetters(ref).length)notes.push('Ghi trong cột tham khảo: '+ref);
-    const selected=[...yellow].join('/');
+    const personal=text(cols?.personal),explicit=choiceLetters(personal).join('/');
+    const marked=[...yellow].sort().join('/');
+    const selected=explicit||marked;
     const reason=notes.filter(Boolean).join('\n');
-    const unsupported=r.unsupported||r.issues.length>0||cells.length!==4||
-      headers.join('|')!=='câu hỏi|đáp án tham khảo|tên file|giải thích'||cells.flat().some(p=>p.rids.length);
-    const ambiguous=yellow.size>1||(yellow.size>0&&other.size>0);
+    const unsupported=r.unsupported||r.issues.length>0||!cols||cells.length!==headers.length||
+      cells.flat().some(p=>p.rids.length);
+    const ambiguous=other.size>0||(!personal&&yellow.size>1)||
+      Boolean(personal&&(!explicit||(marked&&explicit!==marked)));
     records.push({tableRow:{num:records.length+1,table,sourceRow,sourceNum:sourceNum||('hàng '+sourceRow),
       stem:paiNorm(r.stem),options,images:[],figureIds:[],confidence:'',ambiguous,unsupported,
-      selected,reason,worksheetSource:source,marks:[...other],fourColumns:true}});
+      selected,reason,personal,marked,worksheetSource:source,marks:[...other],worksheet:true}});
   }
   return {records,issues,pool:{}};
 }
@@ -412,11 +477,11 @@ async function paiDocx(file){
     if(table)return table;
     const body=paiNodes(doc,'body')[0];
     if(body&&[...body.children].some(t=>t.localName==='tbl'&&
-      [...(paiNodes(t,'tr')[0]?.children||[])].filter(c=>c.localName==='tc').map(c=>paiNorm(c.textContent).toLowerCase()).join('|')==='câu hỏi|đáp án tham khảo|tên file|giải thích')){
+      paiWorksheetColumns([...(paiNodes(t,'tr')[0]?.children||[])].filter(c=>c.localName==='tc').map(c=>c.textContent)))){
       const rows=[];
-      await parseDocxTableQuiz(file,null,rows);
+      await parseDocxTableQuiz(file,null,rows,paiWorksheetColumns);
       if(!rows.length)throw Error('Không tách được hàng trong bảng. Kiểm tra tệp Word.');
-      return paiFourColumns(rows);
+      return paiWorksheet(rows);
     }
   }
   return {records,pool};
@@ -827,7 +892,8 @@ function paiReviewRows(rows,pool){
   return '<details><summary>Kiểm tra '+rows.length+' câu trong tệp</summary>'+
     rows.map(r=>'<p><b>'+esc((r.table?'Bảng '+r.table+' · ':'')+'Câu '+(r.sourceNum||r.num))+'</b> · '+
       esc(r.why||'Kiểm tra lại trên web')+'</p><p>'+esc([r.stem,...Object.entries(r.options||{}).map(([k,v])=>k+'. '+v),
-        r.selected||[...(r.explicit||[]),...(r.marks||[])].join(' / '),r.fourColumns&&r.marks?.length?'Màu khác: '+r.marks.join('/'):null,r.reason,r.worksheetSource].filter(Boolean).join(' · '))+'</p>'+
+        r.worksheet?[r.personal&&'Cá nhân: '+r.personal,r.marked&&'Tô vàng: '+r.marked].filter(Boolean).join(' · '):
+        r.selected||[...(r.explicit||[]),...(r.marks||[])].join(' / '),r.worksheet&&r.marks?.length?'Màu khác: '+r.marks.join('/'):null,r.reason,r.worksheetSource].filter(Boolean).join(' · '))+'</p>'+
       paiImageHtml({importImages:pool},r.images||[])).join('')+'</details>';
 }
 function paiShow(qz,row,prepared){
@@ -841,7 +907,8 @@ function paiShow(qz,row,prepared){
   const summary='<p>'+esc(paiIdentity(qz,row))+'</p>'+
     (info?'<p>Xuất lúc '+esc(String(info.date))+' · '+esc(String(info.id))+
       (info.added===null?' · Chưa xác định số câu mới':' · '+info.added+' câu mới')+'</p>':'')+
-    '<p>Đã đọc '+plan.source.length+' câu · '+count+' thay đổi · '+(plan.items.length-count)+' giữ nguyên · '+
+    (plan.section?'<p>Đối chiếu bảng '+plan.section.table+' · '+plan.section.skipped+' câu ở các bảng khác không nhập.</p>':'')+
+    '<p>Đã đọc '+(plan.source.length-(plan.section?.skipped||0))+' câu · '+count+' thay đổi · '+(plan.items.length-count)+' giữ nguyên · '+
     (plan.blank||0)+' trống · '+(plan.replayed||0)+' đã nhập · '+unreadable+' khó đọc · '+retired+
     ' không còn trong đề · '+(plan.conflicts.length-retired-unreadable)+' cần đối chiếu.</p>'+
     '<p role="status" id="paiFeedback">Chưa lưu thay đổi. Chỉ chọn câu bạn tự làm.</p>';
