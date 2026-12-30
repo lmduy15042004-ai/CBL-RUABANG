@@ -86,6 +86,23 @@ async function testGroup(browser,engine){
   for(const width of [320,375,768,1280]){
     await page.setViewportSize({width,height:812});
     assert.ok(await page.locator('.quiz-actions').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    const toggle=page.getByRole('button',{name:'Tùy chọn',exact:true});
+    const pair=page.locator('.quiz-secondary button');
+    assert.equal(await pair.count(),2);
+    const sizes=await pair.evaluateAll(nodes=>nodes.map(n=>{
+      const {y,width,height}=n.getBoundingClientRect(),css=getComputedStyle(n);
+      return {y,width,height,border:parseFloat(css.borderTopWidth),background:css.backgroundColor};
+    }));
+    const [left,right]=sizes;
+    assert.ok(left.y===right.y&&left.height===right.height&&left.height>=44&&Math.abs(left.width-right.width)<1,JSON.stringify({width,sizes}));
+    assert.ok(sizes.every(s=>s.border>=1&&s.background!=='rgba(0, 0, 0, 0)'));
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+    assert.ok(await page.isVisible('.quiz-option-panel [data-a="quizEditLinks"]'));
+    await page.locator('.quiz-option-panel [data-a="quizEditLinks"]').press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    assert.ok(await toggle.evaluate(n=>n===document.activeElement));
+    assert.equal(await page.isVisible('.quiz-option-panel'),false);
   }
   assert.equal(await page.locator('.quiz-actions [data-a="quizManageQs"]').count(),0);
   assert.equal(await page.locator('.quiz-actions [data-a="quizResult"]').count(),1);

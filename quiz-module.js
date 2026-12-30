@@ -2963,7 +2963,28 @@ function openManageQuizQuestionsModal(quizId, searchQuery = '') {
 }
 
 // --- Screen 1: Overview List of Shared Quizzes + Search & Multi-Lesson Filter ---
+if(typeof document!=='undefined'&&document.addEventListener){
+  document.addEventListener('click',event=>{
+    const button=event.target.closest?.('[data-quiz-options]');
+    if(!button)return;
+    const panel=button.closest('.quiz-actions').querySelector('.quiz-option-panel');
+    panel.hidden=!panel.hidden;
+    button.setAttribute('aria-expanded',String(!panel.hidden));
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape')return;
+    const card=event.target.closest?.('.quiz-actions');
+    const button=card?.querySelector('[data-quiz-options][aria-expanded="true"]');
+    if(!button)return;
+    event.preventDefault();
+    button.click();
+    button.focus({preventScroll:true});
+  });
+}
+
 function quizCardActions(qz,st){
+  const panelId='quiz-options-'+encodeURIComponent(qz.id);
+  const icon=path=>'<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
   const pending=quizPendingLocal(qz);
   const retry=pending||(!qz.shared&&qz.userId===currentUser?.id);
   const author=esc(qz.createdBy||'Thành viên');
@@ -2975,9 +2996,11 @@ function quizCardActions(qz,st){
       (pending?'Chờ đồng bộ':qz.shared?'Nhóm':'Trên máy')+' · '+author+'</small>'+
       (retry?btn('Đồng bộ lại','quizRetryUpload',qz.id,'link'):'')+'</div>'+
     '<div class="quiz-action-pair">'+btn(primary,'quizOpen',qz.id,'primary')+lookup+'</div>'+
-    '<div class="quiz-action-pair">'+btn('Đổi chế độ','quizChangeMode',qz.id,'link')+
-    '<details><summary>Tùy chọn</summary><div>'+btn('Gắn bài','quizEditLinks',qz.id)+
-      (canDeleteQuiz(qz)?btn('Xóa đề','quizDelete',qz.id,'link'):'')+'</div></details></div></footer>';
+    '<div class="quiz-action-pair quiz-secondary">'+
+      btn(icon('M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4')+'Đổi chế độ','quizChangeMode',qz.id)+
+      '<button type="button" data-quiz-options aria-expanded="false" aria-controls="'+panelId+'">Tùy chọn'+icon('M6 9l6 6 6-6')+'</button></div>'+
+    '<div class="quiz-option-panel" id="'+panelId+'" hidden>'+btn('Gắn bài','quizEditLinks',qz.id)+
+      (canDeleteQuiz(qz)?btn('Xóa đề','quizDelete',qz.id,'link'):'')+'</div></footer>';
 }
 
 function renderQuizListScreen() {
