@@ -1539,53 +1539,24 @@ function stopRecCleanup(){
   if(recState.stream){recState.stream.getTracks().forEach(t=>t.stop());recState.stream=null}
   recState.active=false;
 }
-let _autoAudioCleanRunning=false;
-async function cleanupSummarizedAudioAt22(){
-  if(_autoAudioCleanRunning||!Array.isArray(S?.events))return 0;
-  const now=new Date();
-  const isPast22=now.getHours()>=22;
-  const todayStr=today();
-  let cleaned=0;
-  _autoAudioCleanRunning=true;
-  try{
-    for(const e of S.events){
-      if(!e)continue;
-      const hasAudio=Boolean(e.audioData)||(Array.isArray(e.audioSegments)&&e.audioSegments.length>0);
-      if(!hasAudio)continue;
-      if(!(isPast22||(e.date&&e.date<todayStr)))continue;
-      if(recState.active&&recState.eventId===e.id)continue;
-      const hasSummary=Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
-      if(!hasSummary){
-        const ok=await aiSummarizeEvent(e.id,true);
-        if(!ok)continue;
-      }
-      if(Array.isArray(e.summaryRows)&&e.summaryRows.length>0&&String(e.transcript||'').trim()&&!e.transcript.startsWith('Đã lưu file ghi âm.')){
-        delete e.audioData;
-        delete e.audioMime;
-        delete e.audioSegments;
-        e.audioCleanedAt=now.toISOString();
-        cleaned++;
-        if(typeof pushUserEvent==='function')pushUserEvent(e).catch(()=>{});
-      }
-    }
-    if(cleaned>0){
-      try{await persist()}catch{}
-      toast('Đã tự động tóm tắt và xóa '+cleaned+' file ghi âm sau 22:00.');
-      if(!dlg.open&&(page==='cal'||page==='home'))render();
-    }
-  }finally{
-    _autoAudioCleanRunning=false;
-  }
-  return cleaned;
+let stoppingStudy=null,startingStudy=false;
+function captureStudy(e){
+  const ed=$('#eventStudyEditor'),script=$('#eventTranscriptInput');
+  if(ed)e.studyNote=clean(ed.innerHTML||'');
+  if(script)e.transcript=script.value;
 }
-if(typeof window!=='undefined'&&!window._cblAudioCleanBound){
-  window._cblAudioCleanBound=true;
-  setTimeout(()=>cleanupSummarizedAudioAt22(),1500);
-  setInterval(()=>cleanupSummarizedAudioAt22(),5*60*1000);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')cleanupSummarizedAudioAt22()});
+async function stopStudyRecording(id){
+  const state=recState;
+  if(state.eventId!==id||!state.active&&!stoppingStudy)return;
+  state.finishing=true;
+  if(state.recorder?.state!=='inactive')state.recorder.stop();
+  if(!await state.done)throw Error('Chưa lưu được đoạn cuối. Hãy kiểm tra bộ nhớ máy.');
 }
 async function toggleEventRec(id){
-  const e=eventBy(id);if(!e)return;
+  const e=eventBy(id);if(!e||startingStudy||stoppingStudy||studyAudioJobs.has(id))return;
+  const scope=studyScope();
+  guardStudy(e,scope);
+  captureStudy(e);
   if(recState.active){
     if(recState.eventId&&recState.eventId!==id){
       toast('Đang ghi âm ở một buổi học khác. Hãy dừng buổi đó trước khi ghi tiếp.');
@@ -1596,32 +1567,48 @@ async function toggleEventRec(id){
     return;
   }
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Trình duyệt không hỗ trợ ghi âm microphone.');
-  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  startingStudy=true;
+  let stream;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    guardStudy(e,scope);
+  }catch(err){stream?.getTracks().forEach(t=>t.stop());throw err}
+  finally{startingStudy=false}
   const priorSec=Array.isArray(e.audioSegments)?e.audioSegments.reduce((s,x)=>s+Number(x.seconds||0),0):0;
   recState={active:true,eventId:id,recorder:null,stream,chunks:[],recognition:null,timer:null,seconds:0,priorSeconds:priorSec,liveText:''};
   const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(m=>window.MediaRecorder?.isTypeSupported?.(m))||'';
-  const recorder=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
-  recState.recorder=recorder;
-  recorder.ondataavailable=ev=>{if(ev.data&&ev.data.size>0)recState.chunks.push(ev.data)};
+  let recorder;
+  try{recorder=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream)}
+  catch(err){stopRecCleanup();throw err}
+  const state=recState;
+  state.recorder=recorder;
+  let resolveStop;
+  state.done=new Promise(resolve=>{resolveStop=resolve});
+  recorder.ondataavailable=ev=>{if(ev.data?.size)state.chunks.push(ev.data)};
   recorder.onstop=async()=>{
-    const blob=new Blob(recState.chunks,{type:recorder.mimeType||'audio/webm'});
-    const live=recState.liveText.trim();
-    const segSec=recState.seconds;
+    stoppingStudy=state;
+    const blob=new Blob(state.chunks,{type:recorder.mimeType||'audio/webm'});
     stopRecCleanup();
+    let ok=false;
     try{
-      const dataUrl=await readFile(blob);
-      const mimeType=blob.type||'audio/webm';
-      if(!Array.isArray(e.audioSegments)){
-        e.audioSegments=e.audioData?[{data:e.audioData,mime:e.audioMime||'audio/webm',seconds:0}]:[];
+      if(!blob.size)throw Error('Đoạn ghi âm rỗng.');
+      const data=await readFile(blob);
+      const current=eventBy(id);
+      if(!current)throw Error('Không tìm thấy buổi học.');
+      guardStudy(current,scope);
+      if(!state.finishing&&dlg.open&&dlg.querySelector('[data-a="toggleRec"]')?.dataset.id===id)captureStudy(current);
+      current.audioSegments=[...studyClips(current),{data,mime:blob.type,seconds:state.seconds,scope}];
+      current.audioData=data;current.audioMime=blob.type;
+      if(state.liveText.trim())current.transcript=[current.transcript,state.liveText.trim()].filter(Boolean).join('\n');
+      await ensureDb();await persist();
+      ok=true;
+      state.chunks=[];state.recorder=null;state.liveText='';
+      if(!state.finishing&&scope===studyScope()){
+        toast('Đã lưu tạm đoạn '+current.audioSegments.length+' trên máy.');
+        if(dlg.open&&dlg.querySelector('[data-a="toggleRec"]')?.dataset.id===id)eventDetail(id);
       }
-      e.audioSegments.push({data:dataUrl,mime:mimeType,seconds:segSec});
-      e.audioData=dataUrl;
-      e.audioMime=mimeType;
-      if(live)e.transcript=e.transcript?(e.transcript.trim()+'\n'+live):live;
-      if(live)await syncEventStudy(e);else await persist();
-      toast('Đã lưu tạm đoạn ghi âm '+e.audioSegments.length+' ('+fmtSec(segSec)+') — sẽ tự xóa sau 22:00 khi đã tóm tắt.');
     }catch(err){toast('Không lưu được ghi âm: '+err.message)}
-    if(dlg.open&&eventBy(id))eventDetail(id);
+    finally{stoppingStudy=null;resolveStop(ok)}
   };
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(SR){
@@ -1633,6 +1620,7 @@ async function toggleEventRec(id){
         for(let i=0;i<ev.results.length;i++){
           finalTxt+=ev.results[i][0].transcript+(ev.results[i].isFinal?'\n':' ');
         }
+        if(recState!==state||!state.active||studyScope()!==scope)return;
         recState.liveText=finalTxt.trim();
         const box=$('#recLiveScript');
         if(box)box.textContent=recState.liveText;
@@ -1642,7 +1630,7 @@ async function toggleEventRec(id){
       recState.recognition=sr;
     }catch{}
   }
-  recorder.start(1000);
+  try{recorder.start(1000)}catch(err){stopRecCleanup();throw err}
   recState.timer=setInterval(()=>{
     recState.seconds++;
     const tEl=$('#recClock');
@@ -1666,28 +1654,18 @@ async function aiSummarizeEvent(id,silent=false){
   const btnEl=!silent?$('#aiSummarizeBtn'):null;
   if(btnEl){btnEl.disabled=true;btnEl.textContent='Đang phân tích bằng AI…'}
   try{
-    if(key&&e.audioData){
-      const comma=e.audioData.indexOf(',');
-      const b64=e.audioData.slice(comma+1);
-      const mime=(e.audioMime||e.audioData.slice(5,e.audioData.indexOf(';'))||'audio/webm').split(';')[0];
-      const prompt='Bạn là trợ lý y khoa. Hãy nghe đoạn ghi âm buổi học/buổi họp về chủ đề "'+e.name+'" và trả về DUY NHẤT một JSON hợp lệ (không bọc markdown) có cấu trúc: {"transcript":"toàn bộ lời thoại tiếng Việt rõ ràng theo từng đoạn","summaryRows":[{"topic":"Chủ đề/Mục","keyPoints":"Nội dung trọng tâm","action":"Việc cần làm/Cần ôn"}]}.';
-      const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(key),{
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          contents:[{parts:[{text:prompt},{inline_data:{mime_type:mime,data:b64}}]}],
-          generationConfig:{responseMimeType:'application/json'}
-        })
-      });
-      const data=await res.json();
-      if(!res.ok)throw new Error(data?.error?.message||'Lỗi gọi Gemini API');
-      const rawText=data?.candidates?.[0]?.content?.parts?.[0]?.text||'{}';
-      const parsed=JSON.parse(rawText);
-      if(parsed.transcript)e.transcript=parsed.transcript;
-      if(Array.isArray(parsed.summaryRows)&&parsed.summaryRows.length)e.summaryRows=parsed.summaryRows;
-      const {synced}=await syncEventStudy(e);
-      if(!silent){toast(synced?'AI đã tạo Script, tóm tắt & đồng bộ Thư viện!':'AI đã tạo Script và tóm tắt, lưu trên thiết bị.');eventDetail(id);}
-      return Array.isArray(e.summaryRows)&&e.summaryRows.length>0;
+    if(studyClips(e).length){
+      if(studyAudioJobs.has(id)||recState.active&&recState.eventId===id)return false;
+      captureStudy(e);
+      studyAudioJobs.add(id);
+      try{
+        const scope=studyScope();
+        await mergeStudyClips(e,scope);
+        guardStudy(e,scope);
+        const {synced}=await syncEventStudy(e);
+        if(!silent&&scope===studyScope()){toast(synced?'Đã đồng bộ bài soạn.':'Đã lưu bài soạn trên máy.');eventDetail(id)}
+        return true;
+      }finally{studyAudioJobs.delete(id)}
     }
     const baseText=(!silent?$('#eventTranscriptInput')?.value?.trim():'')||e.transcript||String(e.studyNote||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
     if(!baseText)throw new Error(e.audioData?'Cần Gemini API Key để gỡ băng ghi âm.':'Hãy ghi âm buổi học hoặc nhập nội dung trước.');
@@ -1865,8 +1843,9 @@ function eventDetail(id){
     '<div class="row" style="margin-top:8px">'+btn(isRec?'⏹ Dừng ghi âm':(hasAnyAudio?'🎙 Tiếp tục ghi âm':'🎙 Bắt đầu ghi âm'),'toggleRec',id,isRec?'primary':'')+(isRec?'<span class="rec-status"><i class="rec-dot"></i>Đang ghi <span id="recClock">'+fmtSec(recState.seconds)+'</span></span>':'')+(hasAnyAudio&&!isRec?'<button type="button" id="aiSummarizeBtn" class="primary" data-a="aiSummarize" data-id="'+esc(id)+'">✨ AI tạo Script &amp; Bảng tóm tắt</button>':'')+(!hasAnyAudio&&!isRec&&(e.transcript||e.studyNote)?'<button type="button" id="aiSummarizeBtn" data-a="aiSummarize" data-id="'+esc(id)+'">✨ Tạo bảng tóm tắt</button>':'')+'</div>'+
     (isRec?'<div id="recLiveScript" class="script-box">'+esc(recState.liveText||'Đang lắng nghe giọng nói tiếng Việt…')+'</div>':'')+
     audioPlayersHtml+
-    (hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Ghi âm chỉ lưu tạm trên máy (không đẩy lên cloud) · <b>22:00</b> tự động chuyển thành bảng tóm tắt rồi xóa ghi âm.</small>':'')+
-    (e.audioCleanedAt&&!hasAnyAudio?'<small class="muted" style="display:block;margin-top:6px">Đã tự động xóa file ghi âm sau khi tạo bảng tóm tắt (giữ lại Script &amp; tóm tắt).</small>':'')+
+    (hasAnyAudio||isRec?'<small class="muted" style="display:block;margin-top:6px">Ghi âm chỉ lưu tạm trên máy. Khi hoàn thành, Gemini xử lý từng đoạn. Chỉ xóa âm thanh sau khi lưu bài và xuất Word.</small>':'')+
+    (hasAnyAudio&&!isRec&&e.status==='Đã hoàn thành'?btn('Thử lại ghép bài và xuất Word','retryStudyWord',id):'')+
+    (e.audioCleanedAt&&!hasAnyAudio?btn('Tải lại bài soạn Word','studyWord',id):'')+
     (e.transcript?'<label style="margin-top:10px">Script buổi học<textarea id="eventTranscriptInput" rows="4">'+esc(e.transcript)+'</textarea></label><div class="row">'+btn('Lưu script','saveTranscript',id)+btn('Đồng bộ vào bài soạn thư viện','appendAiToNote',id,'link')+'</div>':'')+
     rowsHtml+'</div>';
   const linkedChipsHtml=linkedNotes.length?'<div class="event-linked-chips">'+linkedNotes.map(ln=>btn('📘 '+esc(ln.name),'note',ln.id,'chip')).join('')+'</div>':'';
@@ -2021,7 +2000,28 @@ function bindWordEditorShortcuts(el,onSave,onFmtSync){
     }
   });
 }
-function finish(id){let e=eventBy(id);form('Ghi nhận buổi học',field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});const {sn:savedSn,synced}=await syncEventStudy(e);const linked=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);linked.forEach(n=>{n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);n._progUpdatedAtMs=Date.now()});if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();await saved(savedSn?(synced?'Đã hoàn thành & đồng bộ bài soạn về Thư viện!':'Đã hoàn thành, bài soạn lưu trên thiết bị; chưa đồng bộ nhóm'):'Đã cập nhật tiến độ')})}
+async function finish(id){
+  if(startingStudy||studyAudioJobs.has(id))throw Error('Chờ ghi âm xử lý xong rồi thử lại.');
+  const scope=studyScope();
+  captureStudy(eventBy(id));
+  await stopStudyRecording(id);
+  const e=eventBy(id);
+  if(!e||scope!==studyScope())return;
+  const recorded=studyClips(e).length>0;
+  if(recorded)guardStudy(e,scope);
+  const info=recorded?'<p role="status">Khi lưu, âm thanh được gửi tới Gemini để ghép với ghi chú. Bài soạn được lưu vào Thư viện và xuất Word trước khi xóa ghi âm trên máy. Nếu có lỗi, mở buổi học để thử lại.</p>':'';
+  form('Ghi nhận buổi học',info+field('Thời gian học thực tế (phút)','minutes',60,'number',true)+select('Mức độ hiểu bài','understand',[1,2,3,4,5].map(x=>[x,x+'/5']),3)+field('Kết quả luyện tập (%)','score','','number')+field('Ghi chú sau buổi học','memo'),async v=>{if(+v.minutes<=0||+v.minutes>1440||v.score!==''&&(+v.score<0||+v.score>100))throw Error('Kiểm tra lại số phút và tỷ lệ phần trăm.');if(scope!==studyScope()||eventBy(id)!==e)throw Error('Buổi học đã thay đổi, hãy mở lại.');
+  let audioMessage='';
+  if(recorded){
+    const status=dlg.querySelector('[role=status]');
+    if(status)status.textContent='Đang ghép bài và xuất Word…';
+    try{
+      await finalizeStudyRecording(e);
+      audioMessage='Đã lưu bài, xuất Word và xóa ghi âm trên máy.';
+    }catch(err){audioMessage='Chưa xóa ghi âm. '+err.message+' Mở buổi học để thử lại.'}
+    guardStudy(e,scope);
+  }
+  e.status='Đã hoàn thành';e.result=v;S.sessions.push({id:uid(),eid:e.id,sid:e.sid,date:today(),minutes:+v.minutes,score:v.score,demo:e.demo});const {sn:savedSn,synced}=await syncEventStudy(e);const linked=eventNoteIds(e).map(nid=>note(nid)).filter(Boolean);linked.forEach(n=>{n.mastery=+v.understand*20;n.learned=true;if(!n.due)n.due=plus(today(),S.intervals[0]);n._progUpdatedAtMs=Date.now()});if(typeof scheduleStudyStateSync==='function')scheduleStudyStateSync();await saved(audioMessage?(audioMessage+(synced?'':' Chưa đồng bộ nhóm.')):savedSn?(synced?'Đã hoàn thành & đồng bộ bài soạn về Thư viện!':'Đã hoàn thành, bài soạn lưu trên thiết bị; chưa đồng bộ nhóm'):'Đã cập nhật tiến độ')},recorded?'Hoàn thành và xuất Word':'Lưu')}
 const allDocs=()=>[...sharedFiles.map(f=>({...f,shared:true})),...S.files,...S.notes.map(n=>({...n,kind:'Bài soạn'}))], normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
 function docCard(n){
   let s=sub(n.sid);
@@ -3085,6 +3085,16 @@ case 'close':return dlg.close();case 'toReview':return go('review');case 'toCal'
 case 'kind':kind=(id&&kind===id)?'':id;if(!id){onlyShared=false;libTag=''}pg=0;break;case 'libSub':libSub=(id&&libSub===id)?'':id;pg=0;break;case 'libTag':libTag=(id&&libTag===id)?'':id;pg=0;break;case 'clearLibFilters':onlyShared=false;kind='';libSub='';libTag='';query='';pg=0;break;case 'list':case 'grid':list=a==='list';break;case 'pagePrev':pg--;break;case 'pageNext':pg++;break;
 case 'upload':return upload();case 'uploadForNote':{const nn=note(id);return upload(nn?{sid:nn.sid,tid:nn.tid,nid:nn.id}:{})}case 'uploadForTopic':{const tt=S.topics.find(x=>x.id===id);return upload(tt?{sid:tt.sid,tid:tt.id,nid:''}:{})}case 'uploadForSub':return upload({sid:id,tid:'',nid:''});case 'toggleLibSub':{if(libCollapsedSubs.has(id))libCollapsedSubs.delete(id);else libCollapsedSubs.add(id);break}case 'toggleLibChap':{if(libCollapsedChaps.has(id))libCollapsedChaps.delete(id);else libCollapsedChaps.add(id);break}case 'libExpandAll':{libCollapsedSubs.clear();libCollapsedChaps.clear();break}case 'libCollapseAll':{const subs=libSub?S.subjects.filter(s=>s.id===libSub):S.subjects;subs.forEach(s=>{libCollapsedSubs.add(s.id);S.topics.filter(t=>t.sid===s.id).forEach(t=>libCollapsedChaps.add(t.id))});break}case 'toggleLibDue':{libDueCollapsed=!libDueCollapsed;break}case 'toggleLibRecent':{libRecentCollapsed=!libRecentCollapsed;break}case 'closeReviewNote':{reviewId='';showAnswer=false;break}case 'libTab':libTab=id;activeNote='';pg=0;break;case 'file':return fileDetail(id);case 'editFile':return editFileForm(id);case 'convertWordToNotion':return typeof convertStoredWordFileToNotion==='function'?convertStoredWordFileToNotion(id):toast('Chức năng đang tải.');case 'importWordNote':return typeof importLocalWordToNewNotionNote==='function'?importLocalWordToNewNotionNote():toast('Chức năng đang tải.');case 'delFile':return deleteLocalFileById(id);case 'delSharedFile':return deleteSharedFileById(id);case 'toggleShared':onlyShared=!onlyShared;pg=0;break;case 'syncShared':await pushLocalFilesToCloud(true);if(typeof syncSharedNotes==='function')await syncSharedNotes(true);if(typeof syncUserEvents==='function'){await syncUserEvents(false);await syncUserStudyState(false)}return syncSharedFiles(false);case 'pushLocalFiles':await pushLocalFilesToCloud(false);return syncSharedFiles(true);case 'openAuth':return authModal('login');case 'authTab':return authModal(id);case 'editDisplayName':return editDisplayNameForm();case 'logout':{const client=getSbClient();if(client)await client.auth.signOut();setUserFromSession(null);sharedFiles=[];sharedOnline=false;dlg.close();render();toast('Đã đăng xuất');return}case 'sbConfig':return sbConfigForm();case 'gdriveConfig':return typeof gdriveConfigForm==='function'?gdriveConfigForm():toast('Chưa tải mô-đun Google Drive.');
 case 'geminiConfig':return geminiConfigForm();
+case 'studyWord':return redownloadStudy(e);
+case 'retryStudyWord':{
+  captureStudy(e);
+  const scope=studyScope();
+  await finalizeStudyRecording(e);
+  guardStudy(e,scope);
+  const {synced}=await syncEventStudy(e);
+  if(scope===studyScope()){eventDetail(id);toast(synced?'Đã xuất Word và đồng bộ bài.':'Đã xuất Word, chưa đồng bộ nhóm.')}
+  return;
+}
 case 'toggleRec':return toggleEventRec(id);
 case 'aiSummarize':return aiSummarizeEvent(id);
 case 'saveEventNote':
