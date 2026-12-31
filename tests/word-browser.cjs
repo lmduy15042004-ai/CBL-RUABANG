@@ -56,6 +56,7 @@ async function testGroup(browser,engine){
   await page.evaluate(()=>{
     const set=quizById('group'),seed=set.questions[0];
     set.questions=Array.from({length:135},(_,i)=>({...seed,id:'q'+i,num:i+1}));
+    set.questions[2].selected='';
     quizPanelState={};
     document.addEventListener('click',e=>{
       const el=e.target.closest('[data-a="quizJump"],[data-a="quizSelectOpt"]');
@@ -71,6 +72,33 @@ async function testGroup(browser,engine){
     }
     assert.equal(await page.locator('#quizPanelGrid .q-pill').count(),135);
     assert.ok(await page.locator('#quizPanelGrid').evaluate(el=>el.scrollHeight>el.clientHeight&&el.clientHeight<=450));
+    const panel=page.locator('.quiz-nav-card');
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.locator('[data-quiz-jump]').selectOption('80');
+    await page.waitForFunction(()=>quizState.qIdx===80);
+    const inView=()=>page.waitForFunction(()=>{
+      const grid=document.querySelector('#quizPanelGrid'),cur=grid.querySelector('[aria-current="step"]');
+      const box=grid.getBoundingClientRect(),cell=cur.getBoundingClientRect();
+      return cur.dataset.id==='80'&&cell.height>=44&&cell.top>=box.top&&cell.bottom<=box.bottom+1&&grid.scrollWidth<=grid.clientWidth+1;
+    },null,{timeout:3500});
+    await inView();
+    await panel.evaluate(el=>el.style.inlineSize='220px');
+    await inView();
+    await panel.evaluate(el=>el.style.removeProperty('inline-size'));
+    await inView();
+    const filter=page.locator('[data-grid-filter]');
+    await filter.selectOption('blank');
+    assert.equal(await page.locator('#quizPanelGrid .q-pill:visible').count(),1);
+    await filter.press('Escape');
+    assert.equal(await filter.inputValue(),'all');
+    await inView();
+    await filter.selectOption('flag');
+    await page.click('[data-grid-current]');
+    await inView();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#quizPanelGrid'),false);
+    await page.click('.pq-nav-toggle');
+    await inView();
     await page.locator('[data-quiz-jump]').selectOption('134');
     await page.waitForFunction(()=>quizState.qIdx===134);
     await page.locator('[data-quiz-jump]').selectOption('0');

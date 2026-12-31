@@ -163,6 +163,13 @@ function pqZoom(src,num){
 }
 
 document.addEventListener('click',ev=>{
+  const locate=ev.target.closest?.('[data-grid-current]');
+  if(locate){
+    const grid=locate.closest('#quizPanelBody').querySelector('#quizPanelGrid');
+    quizFilterGrid(grid,'all');
+    grid.querySelector('.q-cur')?.focus({preventScroll:true});
+    return;
+  }
   const button=ev.target.closest?.('.pq-nav-toggle');
   if(!button)return;
   const body=button.closest('.quiz-nav-card').querySelector('#quizPanelBody');
@@ -170,20 +177,38 @@ document.addEventListener('click',ev=>{
   quizPanelState.open=body.hidden;
   body.hidden=!quizPanelState.open;
   button.setAttribute('aria-expanded',String(quizPanelState.open));
-  if(!body.hidden){
-    const grid=body.querySelector('.q-grid'),cur=grid.querySelector('.q-cur');
-    if(cur)grid.scrollTop+=cur.getBoundingClientRect().top-grid.getBoundingClientRect().top-(grid.clientHeight-cur.offsetHeight)/2;
+  if(!body.hidden)quizRevealCurrent(body.querySelector('.q-grid'));
+});
+document.addEventListener('keydown',ev=>{
+  if(ev.key!=='Escape'||ev.defaultPrevented)return;
+  const panel=ev.target.closest?.('.quiz-nav-card');
+  if(!panel||panel.querySelector('#quizPanelBody')?.hidden)return;
+  const filter=panel.querySelector('[data-grid-filter]');
+  if(!filter)return;
+  ev.preventDefault();
+  if(filter.value!=='all'){
+    quizFilterGrid(panel.querySelector('#quizPanelGrid'),'all');
+    filter.focus({preventScroll:true});
+  }else{
+    const button=panel.querySelector('.pq-nav-toggle');
+    button.click();
+    button.focus({preventScroll:true});
   }
 });
 document.addEventListener('change',ev=>{
   const select=ev.target;
+  if(select.matches?.('[data-grid-filter]')){
+    quizFilterGrid(select.closest('#quizPanelBody').querySelector('#quizPanelGrid'),select.value);
+    return;
+  }
   if(!select.matches?.('[data-quick-answer],[data-quiz-jump]')||!select.isConnected)return;
   const jump=select.hasAttribute('data-quiz-jump'),key=select.value;
   if(!(jump?/^\d+$/:/^[A-F]$/).test(key))return;
   const layout=select.closest('.quiz-layout');
   const target=layout?.querySelector((jump?'.q-pill':'.q-opt')+'[data-id="'+key+'"]');
   if(!target||target.disabled)return;
-  if(!jump)select.value='';
+  if(jump)quizPanelState.filter='all';
+  else select.value='';
   target.click();
   requestAnimationFrame(()=>{
     if(document.activeElement===document.body)document.querySelector(jump?'[data-quiz-jump]':'[data-quick-answer]')?.focus({preventScroll:true});

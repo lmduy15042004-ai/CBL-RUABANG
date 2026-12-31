@@ -3296,15 +3296,8 @@ function renderQuizTakeScreen(qz) {
   const linkedList = quizNoteIds(qz).map(id => note(id)).filter(Boolean);
   const refs = refLetters(q.refAnswer);
 
-  const gridHtml = qs.map((item, idx) => {
-    const cls = [
-      'q-pill',
-      item.confidence ? (CONF_META[item.confidence]?.cls || '') : (item.selected ? 'q-picked' : ''),
-      idx === quizState.qIdx ? 'q-cur' : '',
-      quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? 'q-import-flagged' : ''
-    ].filter(Boolean).join(' ');
-    return '<button type="button" class="' + cls + '" data-a="quizJump" data-id="' + idx + '">' + item.num + ' · ' + esc(item.selected || '–') + (quizQuestionIssues(item).length || item.groupAnswerNeedsReview ? ' ⚠' : '') + '</button>';
-  }).join('');
+  const gridHtml = qs.map((item,idx)=>quizPanelCell(item,idx,item,
+    quizQuestionIssues(item).length||item.groupAnswerNeedsReview,'quizJump')).join('');
 
   const stemImgsHtml = (q.stemImages && q.stemImages.length)
     ? '<div class="q-stem-imgs">' + q.stemImages.map((src, i) => '<img src="' + esc(src) + '" alt="Hình câu ' + q.num + '" data-a="quizZoomImg" data-id="' + i + '" title="Bấm để phóng to ảnh">').join('') + '</div>'

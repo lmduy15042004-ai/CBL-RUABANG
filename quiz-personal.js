@@ -629,7 +629,10 @@ function pqPersonal(qz,view=false) {
   pqRenderedQuestion=q;
   const displayAnswer=view?(pqData(row).histories?.[q.id]?.at(-1)?.selected||''):d.selected;
   const complete=qs.filter(item=>pqValid(pqData(row).drafts?.[item.id],item)&&!pqDraftNeedsReview(pqData(row).drafts?.[item.id],item)).length;
-  const grid=qs.map((item,i)=>{const dd=pqData(row).drafts?.[item.id]||{},flag=quizQuestionIssues(item).length||pqDraftNeedsReview(dd,item);return '<button class="q-pill '+(dd.confidence?CONF_META[dd.confidence]?.cls||'':'')+(i===quizState.qIdx?' q-cur':'')+(flag?' q-import-flagged':'')+'" data-a="pqJump" data-id="'+i+'">'+item.num+' · '+esc(dd.selected||'–')+(flag?' ⚠':'')+'</button>';}).join('');
+  const grid=qs.map((item,i)=>{
+    const draft=pqData(row).drafts?.[item.id]||{};
+    return quizPanelCell(item,i,draft,quizQuestionIssues(item).length||pqDraftNeedsReview(draft,item),'pqJump');
+  }).join('');
   const imgs=(q.stemImages||[]).map((src,i)=>'<img src="'+esc(src)+'" alt="Hình câu '+q.num+'" data-a="quizZoomImg" data-id="'+i+'">').join('');
   const opts=quizOptionKeys(q).map(letter=>q.options?.[letter]?'<button type="button" aria-pressed="'+choiceLetters(displayAnswer).includes(letter)+'" class="q-opt '+(choiceLetters(displayAnswer).includes(letter)?'on':'')+(view&&refLetters(q.refAnswer).includes(letter)?' is-ref':'')+'" '+(view?'disabled':'data-a="pqOption" data-id="'+letter+'"')+'><span class="q-letter">'+letter+'</span><span class="q-opt-text" data-pq-field="'+esc(letter)+'">'+pqMarkedText(q.options[letter],d,letter)+'</span>'+(view&&refLetters(q.refAnswer).includes(letter)?'<span class="q-ref-tag">Đáp án tham khảo</span>':'')+(view?pqBubbles(qz,q,letter):'')+'</button>':'').join('');
   return '<div class="quiz-topbar spread row pq-top">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+'<button type="button" data-study-search>Tìm câu hỏi</button>'+btn('Đổi chế độ','quizChangeMode',qz.id)+btn('Tải mẫu Word hiện tại','pqExportAttempt',qz.id)+btn('Nhập bài làm','pqImportAttempt',qz.id)+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
