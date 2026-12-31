@@ -137,7 +137,7 @@ async function testGroup(browser,engine){
     }
     const stale=paiPlan(paiParse(result.records),variant,'quiz');
     paiPreview(stale,row,{id:'quiz',questions:variant});
-    if(stale.rejected.length!==1||stale.rejected[0].sourceNum!==3||!stale.rejected[0].why.includes('bản nháp đã thay đổi'))throw Error('Stale web draft was not protected');
+    if(stale.rejected.length!==1||stale.rejected[0].sourceNum!==3||!stale.rejected[0].why.includes('Bản nháp đã thay đổi'))throw Error('Stale web draft was not protected');
     const copy=structuredClone(result.records);
     for(const {tableRow:r} of copy){
       if(r.table!==2)continue;
