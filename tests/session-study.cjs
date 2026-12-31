@@ -8,6 +8,8 @@ const between=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)+1));
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
+  await page.route('https://study.invalid/',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
+  await page.goto('https://study.invalid/');
   const results=await page.evaluate(async ({appCode,editorCode})=>{
    const tests=[];
    const assert=(v,label)=>{if(!v)throw Error(label);tests.push(label)};
@@ -56,9 +58,31 @@ const between=(s,a,b)=>s.slice(s.indexOf(a),s.indexOf(b,s.indexOf(a)+1));
    online=false;
    const offline=await syncEventStudy(other);
    assert(!offline.synced&&offline.sn.body.includes('Chỉ có script')&&noteCalls===eventCalls,'offline reports unsynced without losing local note');
+   const currentUser={id:'owner'},getSbConfig=()=>({url:'fixture'}),getGeminiKey=()=>'mock';
+   const eventBy=id=>id===e.id?e:null,recState={active:false};
+   const db=await new Promise((ok,no)=>{
+     const req=indexedDB.open('session-audio-test',1);
+     req.onupgradeneeded=()=>req.result.createObjectStore('workspace');
+     req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error);
+   });
+   const ensureDb=async()=>db;
+   let requests=0;
+   const fetch=async()=>{
+     const text=JSON.stringify({transcript:'Đoạn ghi âm '+(++requests),summaryRows:[{topic:'Bài',keyPoints:'Ý số '+requests}]});
+     return {ok:true,json:async()=>({candidates:[{finishReason:'STOP',content:{parts:[{text}]}}]})};
+   };
+   e.audioSegments=['YQ==','Yg=='].map(s=>({data:'data:audio/webm;base64,'+s}));
+   e.audioData=e.audioSegments[1].data;
+   await finalizeStudyRecording(e);
+   const file=await studyWordFile(studyScope(),e.id);
+   const word=await file.text();
+   assert(requests===2&&!e.audioSegments&&!e.audioData&&word.includes('Đoạn ghi âm 1')&&word.includes('Đoạn ghi âm 2')&&
+     word.includes('Ý số 2')&&!word.includes('data:audio')&&word.includes('Ghi tay'),'export includes manual note and all clips, no audio');
+   assert(!await studyWordFile('another-owner',e.id),'Word archive is account scoped');
+   db.close();
    return tests;
    `+'})()');
-  },{appCode:[between(app,'function eventNoteIds(','function to12h('),between(app,'function parseSessionNoteId(','function sessionNoteForLesson('),between(app,'function hasWrittenNote(','\n'),between(app,'function clean(html)','\n'),between(app,'function renderUnifiedOutlineSection(','\nfunction ')].join('\n'),editorCode:between(editor,'function nbUid(','function formatLegacyFrameHtml(')});
+  },{appCode:[fs.readFileSync(path.join(__dirname,"../session-audio.js"),"utf8"),between(app,'function eventNoteIds(','function to12h('),between(app,'function parseSessionNoteId(','function sessionNoteForLesson('),between(app,'function hasWrittenNote(','\n'),between(app,'function clean(html)','\n'),between(app,'function renderUnifiedOutlineSection(','\nfunction ')].join('\n'),editorCode:between(editor,'function nbUid(','function formatLegacyFrameHtml(')});
   console.log(results.map((t,i)=>'PASS '+(i+1)+' '+t).join('\n'));
  }finally{await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});
