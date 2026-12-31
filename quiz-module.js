@@ -1253,7 +1253,7 @@ async function parseDocxTableQuiz(file, onProgress, attemptRows=null, worksheetC
     }
 
     if(attemptRows){
-      attemptRows.push({stem,options,sourceNum,table:quizRows[i].table,sourceRow:quizRows[i].sourceRow,
+      attemptRows.push({stem,afterOptions:extraAfterOpts.join('\n'),options,sourceNum,table:quizRows[i].table,sourceRow:quizRows[i].sourceRow,
         headers:quizRows[i].headers,issues:importIssues,
         cells:cells.map(c=>cellParagraphs(c).map(paraInfo)),
         unsupported:['ins','del','moveFrom','moveTo','commentReference','drawing','pict','object'].some(k=>row.getElementsByTagNameNS(W_NS,k).length)});

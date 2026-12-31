@@ -77,7 +77,7 @@ function paiParse(records){
 // case, negatives and letter-to-option mappings intact.
 const paiWordText=s=>paiNorm(s).replace(/[\u200b\ufeff]/gu,'').replace(/ +([,;:?!])/gu,'$1');
 const paiInlineNote=/\n\s*((?:giải thích|ghi chú|chú thích|lời giải|lý do)\s*:[\s\S]*)$/iu;
-const paiWordStem=q=>paiWordText(String(q.stem||'').replace(paiInlineNote,'')).replace(/^(?:(?:câu|question)\s*\d{1,5}\s*[.):]\s*)+/iu,'');
+const paiWordStem=q=>paiWordText(q.stem||'').replace(/^(?:(?:câu|question)\s*\d{1,5}\s*[.):]\s*)+/iu,'');
 const paiWordKey=q=>JSON.stringify([paiWordStem(q),paiOptions(q).map(([k,v])=>[k,paiWordText(v)])]);
 function paiBlankWorksheetRow(r){
   return r.worksheet&&r.selected===''&&!r.ambiguous&&!r.unsupported&&!r.reason&&!r.images?.length&&!r.confidence;
@@ -95,13 +95,14 @@ function paiWorksheetScope(rows,questions){
   const covers=group=>group.length===keys.length&&group.map(key).sort().every((k,i)=>k===keys[i]);
   if(covers(rows))return null;
   const complete=[...tables].filter(([,group])=>covers(group));
+  if(complete.length>1)return {blocked:true};
   if(complete.length===1)return {table:complete[0][0],skipped:rows.length-keys.length};
   const targets=new Set(keys);
   const candidates=[...tables].filter(([,group])=>group.some(r=>targets.has(key(r))));
   // A repeated but entirely blank question in a different section is not
   // competing evidence. Never import from two partial sections.
   const relevant=candidates.length>1?candidates.filter(([,group])=>
-    group.some(r=>targets.has(key(r))&&!paiBlankWorksheetRow(r))):candidates;
+    group.some(r=>!paiBlankWorksheetRow(r))):candidates;
   if(relevant.length===1){
     const [table,group]=relevant[0];
     return {table,skipped:rows.length-group.length};
@@ -316,7 +317,8 @@ function paiCellAnswer(value){
   const match=raw.match(/^([A-F](?:[ \t]*[,;/+&][ \t]*[A-F])*)(?:[ \t]*(?:\r?\n|[:–—]|-[ \t]+|[ \t]+(?=(?:giải thích|ghi chú|lý do)\s*:))[ \t]*([\s\S]+))?$/iu);
   const note=paiText(match?.[2]);
   const ambiguous=!!raw&&(!match||note.split(/\r?\n/).some(line=>
-    choiceLetters(line).length||/^(?:chọn|đáp án|answer)\b|^[A-F]\s*[.):–—-]/iu.test(line.trim())));
+    choiceLetters(line).length||/[✓✔☑✅Ⓐ-Ⓕⓐ-ⓕ]/u.test(line)||
+    /^(?:chọn|đáp án|answer)(?=\s|[:=]|$)|^\(?[A-F](?:\s|[.):–—-])/iu.test(line.trim())));
   return {answer:ambiguous?'':choiceLetters(match?.[1]).join('/'),note:ambiguous?'':note,ambiguous};
 }
 // STT restarts in each Word table. Keep physical rows together and let the
@@ -440,7 +442,8 @@ function paiWorksheet(rows){
     const cols=paiWorksheetColumns(headers);
     const {yellow,other}=paiWorksheetMarks(cells[cols?.question]||[]);
     const source=text(cols?.source),ref=text(cols?.reference),notes=[text(cols?.note)];
-    const inline=r.stem.match(paiInlineNote);
+    // Only text physically after the options can be a detachable note.
+    const inline=('\n'+(r.afterOptions||'')).match(paiInlineNote);
     if(inline)notes.push(inline[1]);
     if(ref&&!choiceLetters(ref).length)notes.push('Ghi trong cột tham khảo: '+ref);
     const personal=text(cols?.personal),choice=paiCellAnswer(personal),explicit=choice.answer;
@@ -452,7 +455,7 @@ function paiWorksheet(rows){
       cells.flat().some(p=>p.rids.length);
     const ambiguous=other.size>0||(!explicit&&yellow.size>1)||choice.ambiguous||Boolean(explicit&&marked&&explicit!==marked);
     records.push({tableRow:{num:records.length+1,table,sourceRow,sourceNum:sourceNum||('hàng '+sourceRow),
-      stem:paiNorm(r.stem.replace(paiInlineNote,'')),options,images:[],figureIds:[],confidence:'',ambiguous,unsupported,
+      stem:paiNorm(inline&&r.stem.endsWith(inline[0])?r.stem.slice(0,-inline[0].length):r.stem),options,images:[],figureIds:[],confidence:'',ambiguous,unsupported,
       selected,reason,personal,marked,worksheetSource:source,marks:[...other],worksheet:true}});
   }
   return {records,issues,pool:{}};

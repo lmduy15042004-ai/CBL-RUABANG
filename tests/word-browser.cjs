@@ -155,6 +155,16 @@ async function testGroup(browser,engine){
     const combined=await paiRead(new File([await zip.generateAsync({type:'blob'})],'combined.docx'));
     const answer=combined.records[0].tableRow;
     if(answer.selected!=='B'||answer.reason!=='vì phù hợp'||answer.ambiguous)throw Error('Combined answer and note');
+    const probe=async xml=>{
+      zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+xml+'</w:body></w:document>');
+      return (await paiRead(new File([await zip.generateAsync({type:'blob'})],'probe.docx'))).records[0].tableRow;
+    };
+    const clinical=await probe(personalXml.replace(para('A. one'),para('Ghi chú: không dị ứng')+para('A. one')));
+    if(!clinical.stem.includes('không dị ứng')||clinical.reason)throw Error('Clinical qualifier lost');
+    const note=await probe(personalXml.replace(para('D. four'),para('D. four')+para('Ghi chú: trang 2')));
+    if(note.stem.includes('trang 2')||!note.reason.includes('trang 2'))throw Error('Post-option note lost');
+    const clash=await probe(personalXml.replace(para('B'),para('B')+para('✓ A')));
+    if(!clash.ambiguous)throw Error('Conflicting checkmark accepted');
     return [other.records[0].tableRow.personal,plan.source.length,plan.section?.table,plan.section?.skipped,plan.blank,plan.conflicts.length,before,changed,
       questions.every(q=>q.sourceNum<=8?row.payload.drafts[q.id]?.selected==='B':!row.payload.drafts[q.id]),
       row.payload.drafts[questions.find(q=>q.sourceNum===6).id]?.reason.includes('trang 12'),row.payload.submittedIds.length];

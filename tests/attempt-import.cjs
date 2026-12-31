@@ -153,11 +153,11 @@ assert.equal(ctx.twoMarked.items.length,0);
 run(`{
  const cell=(text,highlight)=>({text,runs:[{text,format:{highlight}}],rids:[]});
  const q={...qs[0],stem:'Question',options:{A:'one',B:'two',C:'three',D:'four'}};
- const f={table:1,sourceNum:1,sourceRow:1,stem:'Question\\nGiải thích: note',options:q.options,issues:[],
+ const f={table:1,sourceNum:1,sourceRow:1,stem:'Question\\nGiải thích: note',afterOptions:'Giải thích: note',options:q.options,issues:[],
    headers:['câu hỏi','đáp án'],cells:[[cell('B. two','yellow'),cell('Giải thích: note')],[cell('A')]]};
  const read=()=>paiPlan(paiParse(paiWorksheet([f]).records),[q],qz.id);
  globalThis.inline=read().items[0];
- f.stem='Question';f.cells[0]=[cell('B. two','yellow')];f.cells[1]=[cell('Lý do: thêm')];
+ f.stem='Question';f.afterOptions='';f.cells[0]=[cell('B. two','yellow')];f.cells[1]=[cell('Lý do: thêm')];
  globalThis.adjacent=read().items[0];
  f.options={...q.options,E:'new'};
  globalThis.drift=read().rejected[0]?.why;
@@ -174,3 +174,18 @@ run(`{
 }`);
 assert.equal(ctx.noteBeside?.selected,'B');
 assert.match(ctx.noteBeside.reason,/vì sao/);
+run(`{
+ const cell=text=>({text,runs:[{text,format:{}}],rids:[]});
+ const check=(stem,answer,target)=>{
+   const f={stem,table:1,sourceRow:1,sourceNum:1,options:qs[0].options,issues:[],
+     headers:['câu hỏi','trả lời'],cells:[[cell(stem),cell('A. one'),cell('B. two')],[cell(answer)]]};
+   return paiPlan(paiParse(paiWorksheet([f]).records),[{...qs[0],stem:target}],qz.id).conflicts.length;
+ };
+ globalThis.guard=[check('Case\\nGhi chú: không dị ứng\\nChọn thuốc','B','Case\\nGhi chú: dị ứng\\nChọn thuốc'),
+ ...['✓ B','☑ B','B vì đúng','✅ B','Ⓑ'].map(v=>check('Question','A\\n'+v,'Question'))];
+ const a={...qs[0],worksheet:true,num:1,table:1,selected:'',images:[],figureIds:[]};
+ const b={...a,table:2,num:2,selected:'B'};
+ globalThis.guard.push(...[[a,b],[a,{...a,num:3,stem:'Old',selected:'A'},b,{...b,num:4,stem:'Other',selected:''}]]
+   .map((rows,i)=>Number(!paiPlan({rows,issues:[]},i?qs:[qs[0]],qz.id).items.length)));
+}`);
+assert.deepEqual([...ctx.guard],Array(8).fill(1));

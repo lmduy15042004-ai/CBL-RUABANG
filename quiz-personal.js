@@ -42,6 +42,45 @@ function pqGroupReady(qz) {
 }
 function pqCanReview(qz) { const own=(pqServerRows.get(qz.id)||[]).find(r=>r.user_id===currentUser?.id);return pqProgress(qz,own).done; }
 function pqLocalKey(qid,icon,user) { return 'cbl-personal-quiz-v1:'+(pqProject()?pqProject()+':':'')+user+':'+qid+':'+icon; }
+// Only localStorage needs a JSON codec. Never send references to the RPC,
+// exports or IndexedDB. Older readers skip the envelope rather than replay
+// a history with missing questions. Original unwrapped rows remain readable.
+function pqEncodeLocal(row){
+  const histories=row.payload?.histories;
+  if(!histories)return JSON.stringify(row);
+  const refs=[],packed={...histories};
+  for(const [id,list] of Object.entries(histories)){
+    if(!Array.isArray(list))continue;
+    const seen=new Map(),draft=row.payload.drafts?.[id]?.question;
+    if(draft?.stemImages?.length)seen.set(JSON.stringify(draft),-1);
+    for(const [i,item] of list.entries()){
+      if(!item?.question?.stemImages?.length)continue;
+      const key=JSON.stringify(item.question);
+      if(key.length<1024)continue;
+      if(!seen.has(key)){seen.set(key,i);continue;}
+      if(packed[id]===list)packed[id]=list.slice();
+      const {question,...entry}=item;
+      packed[id][i]=entry;
+      refs.push([id,i,seen.get(key)]);
+    }
+  }
+  if(!refs.length)return JSON.stringify(row);
+  return JSON.stringify({cblSnapshots:1,refs,row:{...row,payload:{...row.payload,histories:packed}}});
+}
+function pqDecodeLocal(value){
+  const data=JSON.parse(value||'null');
+  if(data?.cblSnapshots!==1||data.payload)return data;
+  const {row,refs}=data,{histories,drafts}=row.payload;
+  for(const [id,i,source] of refs){
+    const list=histories[id];
+    if(!Array.isArray(list)||!Number.isInteger(i)||!Number.isInteger(source)||source>=i||
+       !list[i]||Object.hasOwn(list[i],'question'))throw Error('Invalid local history');
+    const question=source===-1?drafts?.[id]?.question:list[source]?.question;
+    if(!question)throw Error('Missing local snapshot');
+    list[i].question=structuredClone(question);
+  }
+  return row;
+}
 const pqDeclined=new Set();
 function pqReadLocal(qid,icon,allowLegacy=false) {
   try {
@@ -59,7 +98,7 @@ function pqReadLocal(qid,icon,allowLegacy=false) {
         try{localStorage.setItem(legacy+':project',pqProject());}catch{}
       }
     }
-    const raw=JSON.parse(value||'null');
+    const raw=pqDecodeLocal(value);
     return raw && raw.user_id===currentUser?.id && raw.quiz_id===qid && raw.icon_id===icon && raw.payload ? raw:null;
   }catch{return null;}
 }
@@ -112,7 +151,7 @@ async function pqRestore(qid,icon){
     for(let i=0;i<localStorage.length;i++){
       const k=localStorage.key(i);
       if(k?.startsWith(notePrefix))notes.push([k,JSON.parse(localStorage.getItem(k))]);
-      if(k?.startsWith(prefix))collect(JSON.parse(localStorage.getItem(k)),k);
+      if(k?.startsWith(prefix))collect(pqDecodeLocal(localStorage.getItem(k)),k);
     }
   }catch{}
   if(typeof ensureDb==='function')try{
@@ -156,7 +195,7 @@ function pqWriteLocal(row,previous=row){
   row._confirmed=!row._pending;
   let saved=false;
   try {
-    localStorage.setItem(storageKey,JSON.stringify(row));
+    localStorage.setItem(storageKey,pqEncodeLocal(row));
     saved=true;clearNote();
     pqStorageErrors.delete(key);
     if(retire)localStorage.removeItem(retire);

@@ -447,3 +447,15 @@ test('unexplained changes preserve the original answer across devices and block 
  assert.equal(a.writes.length,0);
  assert.equal(a.run('pqCanReview(qz)'),false);
 });
+test('repeated choices keep every image revision without duplicating local snapshots',async()=>{
+ const a=app(),q=a.ctx.qz.questions[0];
+ q.stemImages=['data:image/png;base64,'+'A'.repeat(262144)];
+ q.options.D='delta';a.cloud.rows[0].payload.drafts={};
+ await a.run('pqFetch(qz)');a.run("pqIcon='koi'");
+ for(let i=0;i<21;i++)await a.run("pqHandle('pqOption','"+(i%2?'D':'A')+"')");
+ assert.ok([...a.storage.values()].reduce((n,s)=>n+Buffer.byteLength(s),0)<300000);
+ const b=app(a.storage),saved=await b.run("pqRestore(qz.id,'koi')");
+ assert.deepEqual(JSON.parse(JSON.stringify(saved.payload)),JSON.parse(JSON.stringify(a.run('pqOwn(qz).payload'))));
+ assert.equal(saved.payload.histories.q.length,20);
+ assert.notEqual(saved.payload.histories.q[0].question,saved.payload.drafts.q.question);
+});
