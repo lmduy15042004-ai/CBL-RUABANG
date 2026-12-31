@@ -42,6 +42,45 @@ function pqGroupReady(qz) {
 }
 function pqCanReview(qz) { const own=(pqServerRows.get(qz.id)||[]).find(r=>r.user_id===currentUser?.id);return pqProgress(qz,own).done; }
 function pqLocalKey(qid,icon,user) { return 'cbl-personal-quiz-v1:'+(pqProject()?pqProject()+':':'')+user+':'+qid+':'+icon; }
+// Only localStorage needs a JSON codec. Never send references to the RPC,
+// exports or IndexedDB. Older readers skip the envelope rather than replay
+// a history with missing questions. Original unwrapped rows remain readable.
+function pqEncodeLocal(row){
+  const histories=row.payload?.histories;
+  if(!histories)return JSON.stringify(row);
+  const refs=[],packed={...histories};
+  for(const [id,list] of Object.entries(histories)){
+    if(!Array.isArray(list))continue;
+    const seen=new Map(),draft=row.payload.drafts?.[id]?.question;
+    if(draft?.stemImages?.length)seen.set(JSON.stringify(draft),-1);
+    for(const [i,item] of list.entries()){
+      if(!item?.question?.stemImages?.length)continue;
+      const key=JSON.stringify(item.question);
+      if(key.length<1024)continue;
+      if(!seen.has(key)){seen.set(key,i);continue;}
+      if(packed[id]===list)packed[id]=list.slice();
+      const {question,...entry}=item;
+      packed[id][i]=entry;
+      refs.push([id,i,seen.get(key)]);
+    }
+  }
+  if(!refs.length)return JSON.stringify(row);
+  return JSON.stringify({cblSnapshots:1,refs,row:{...row,payload:{...row.payload,histories:packed}}});
+}
+function pqDecodeLocal(value){
+  const data=JSON.parse(value||'null');
+  if(data?.cblSnapshots!==1||data.payload)return data;
+  const {row,refs}=data,{histories,drafts}=row.payload;
+  for(const [id,i,source] of refs){
+    const list=histories[id];
+    if(!Array.isArray(list)||!Number.isInteger(i)||!Number.isInteger(source)||source>=i||
+       !list[i]||Object.hasOwn(list[i],'question'))throw Error('Invalid local history');
+    const question=source===-1?drafts?.[id]?.question:list[source]?.question;
+    if(!question)throw Error('Missing local snapshot');
+    list[i].question=structuredClone(question);
+  }
+  return row;
+}
 const pqDeclined=new Set();
 function pqReadLocal(qid,icon,allowLegacy=false) {
   try {
@@ -59,7 +98,7 @@ function pqReadLocal(qid,icon,allowLegacy=false) {
         try{localStorage.setItem(legacy+':project',pqProject());}catch{}
       }
     }
-    const raw=JSON.parse(value||'null');
+    const raw=pqDecodeLocal(value);
     return raw && raw.user_id===currentUser?.id && raw.quiz_id===qid && raw.icon_id===icon && raw.payload ? raw:null;
   }catch{return null;}
 }
@@ -112,7 +151,7 @@ async function pqRestore(qid,icon){
     for(let i=0;i<localStorage.length;i++){
       const k=localStorage.key(i);
       if(k?.startsWith(notePrefix))notes.push([k,JSON.parse(localStorage.getItem(k))]);
-      if(k?.startsWith(prefix))collect(JSON.parse(localStorage.getItem(k)),k);
+      if(k?.startsWith(prefix))collect(pqDecodeLocal(localStorage.getItem(k)),k);
     }
   }catch{}
   if(typeof ensureDb==='function')try{
@@ -156,7 +195,7 @@ function pqWriteLocal(row,previous=row){
   row._confirmed=!row._pending;
   let saved=false;
   try {
-    localStorage.setItem(storageKey,JSON.stringify(row));
+    localStorage.setItem(storageKey,pqEncodeLocal(row));
     saved=true;clearNote();
     pqStorageErrors.delete(key);
     if(retire)localStorage.removeItem(retire);
@@ -447,7 +486,7 @@ function pqDraft(row,q) {
   return p.drafts[q.id] ||= {selected:'',confidence:'',reason:''};
 }
 function pqValid(d,q) {
-  return !!d && choiceValid(q,d.selected) && ['sure','unsure'].includes(d.confidence) && !!String(d.reason||'').trim();
+  return !!d && choiceValid(q,d.selected);
 }
 function pqSnapshot(q) {
   return {stem:q.stem||'',options:structuredClone(q.options||{}),num:q.num,source:q.source||'',stemImages:structuredClone(q.stemImages||[])};
@@ -457,7 +496,7 @@ function pqQuestionContentChanged(snapshot,q) {
   return (snapshot.stem||'')!==(q.stem||'') || quizOptionKeys({options:{...snapshot.options,...q.options}}).some(letter=>(snapshot.options?.[letter]||'')!==(q.options?.[letter]||'')) || JSON.stringify(snapshot.stemImages||[])!==JSON.stringify(q.stemImages||[]);
 }
 function pqDraftNeedsReview(d,q) { return !!d?.selected && pqQuestionContentChanged(d.question,q); }
-// A revision is recorded when a fully explained answer is left, changed, or submitted.
+// A revision is recorded when a valid answer is left, changed, or submitted.
 function pqRecord(row,q) {
   const d=pqDraft(row,q);
   // Old drafts must be recorded against their original version, even when a choice has since been removed.
@@ -576,7 +615,7 @@ function pqDetails(qz,q) {
   return '<details class="card pq-details"><summary>💬 Lời giải thích và lịch sử thành viên ('+h.length+')</summary>'+
     (h.length?'<div class="pq-table-wrap"><table class="pq-table"><thead><tr><th>Thành viên / Lần</th><th>Đáp án</th><th>Độ tự tin</th><th>Giải thích</th></tr></thead><tbody>'+h.map(x=>{
       const changed=pqQuestionContentChanged(x.question,q);
-      return '<tr><td><span class="pq-bubble">'+pqIconHtml(x.icon)+' L'+x.number+'</span><small>'+esc(pqMember(x.icon)?.name||x.icon)+'</small>'+(x.latest?'<small>Gần nhất</small>':'')+'<small>'+esc(new Date(x.at).toLocaleString('vi-VN'))+'</small></td><td><b>'+esc(x.selected)+'</b><small>'+esc(choiceText(x.question,x.selected))+'</small></td><td><span class="q-badge '+(x.confidence==='sure'?'q-sure':'q-unsure')+'">'+(x.confidence==='sure'?'Chắc chắn':'Không chắc')+'</span></td><td><div class="pq-reason-text">'+esc(x.reason)+'</div>'+(x.worksheetSource?'<small>Nguồn: '+esc(x.worksheetSource)+'</small>':'')+paiImageHtml(x.importPool,x.importImages)+(changed?'<details><summary>Phiên bản câu hỏi khi trả lời</summary><p>'+esc(x.question.stem)+'</p>'+Object.entries(x.question.options||{}).map(([k,v])=>'<p>'+esc(k+'. '+v)+'</p>').join('')+'</details>':'')+'</td></tr>';
+      return '<tr><td><span class="pq-bubble">'+pqIconHtml(x.icon)+' L'+x.number+'</span><small>'+esc(pqMember(x.icon)?.name||x.icon)+'</small>'+(x.latest?'<small>Gần nhất</small>':'')+'<small>'+esc(new Date(x.at).toLocaleString('vi-VN'))+'</small></td><td><b>'+esc(x.selected)+'</b><small>'+esc(choiceText(x.question,x.selected))+'</small></td><td>'+(['sure','unsure'].includes(x.confidence)?'<span class="q-badge '+CONF_META[x.confidence].cls+'">'+CONF_META[x.confidence].label+'</span>':'—')+'</td><td><div class="pq-reason-text">'+esc(x.reason||'')+'</div>'+(x.worksheetSource?'<small>Nguồn: '+esc(x.worksheetSource)+'</small>':'')+paiImageHtml(x.importPool,x.importImages)+(changed?'<details><summary>Phiên bản câu hỏi khi trả lời</summary><p>'+esc(x.question.stem)+'</p>'+Object.entries(x.question.options||{}).map(([k,v])=>'<p>'+esc(k+'. '+v)+'</p>').join('')+'</details>':'')+'</td></tr>';
     }).join('')+'</tbody></table></div>':'<p class="muted">Chưa có lịch sử trả lời.</p>')+'</details>';
 }
 function pqPersonal(qz,view=false) {
@@ -596,8 +635,8 @@ function pqPersonal(qz,view=false) {
   return '<div class="quiz-topbar spread row pq-top">'+btn('‹ Tiến độ bộ đề','pqHub','','link')+'<b>'+esc(qz.title)+'</b><span class="pq-bubble">'+pqIconHtml(row.icon_id)+esc(pqMember(row.icon_id)?.name||'')+'</span><div class="row">'+(view?btn('Làm lại / sửa đáp án','pqResume',qz.id,'primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+'<button type="button" data-study-search>Tìm câu hỏi</button>'+btn('Đổi chế độ','quizChangeMode',qz.id)+btn('Tải mẫu Word hiện tại','pqExportAttempt',qz.id)+btn('Nhập bài làm','pqImportAttempt',qz.id)+(pqGroupReady(qz)?btn('Giải đề chung','pqGroup',qz.id):'')+'</div></div>'+
   pqSyncHtml(qz,true)+(pqError?'<p class="pq-warning">'+esc(pqError)+'</p>':'')+
   '<div class="quiz-layout pq-layout"><aside class="card quiz-nav-card">'+quizPanel(qz,complete,true)+'<div class="q-grid" id="quizPanelGrid" tabindex="0" role="region" aria-label="Danh sách câu cá nhân">'+grid+'</div><small class="muted">Đã nộp hợp lệ: '+p.count+'/'+p.total+'. Tiến độ tự động lưu theo tài khoản & biểu tượng.</small></div></aside>'+
-  '<div class="quiz-main-col"><article class="card quiz-question-card"><div class="q-eyebrow">Câu '+q.num+'/'+qs.length+quizSourceNumber(q)+(view?' · Đối chiếu đáp án':' · Làm đề cá nhân')+'</div>'+(view?'':'<div class="pq-marker"><button type="button" data-pq-mark="add">Tô sáng</button><button type="button" data-pq-mark="clear">Xóa tô sáng</button></div>')+'<h3 class="q-stem" data-pq-field="stem">'+pqMarkedText(q.stem,d,'stem')+'</h3>'+quizQuestionIssueNotice(q,quizState.qIdx,true)+(stale?'<div class="q-import-warning" role="status"><b>Nội dung câu đã được sửa sau lần bạn chọn đáp án.</b><p>Lịch sử cũ được giữ nguyên. '+(view?'Bấm Làm lại / sửa đáp án để xác nhận lại.':'Chọn lại một phương án (kể cả phương án cũ), độ tự tin và giải thích cho phiên bản mới.')+'</p></div>':'')+(imgs?'<div class="q-stem-imgs">'+imgs+'</div>':'')+(view?'':choiceControl(q,d,'pqMulti'))+'<div class="q-opts">'+opts+'</div>'+
-  (view?'<p><b>Đáp án cá nhân gần nhất:</b> '+esc(displayAnswer||'–')+'</p>':'<div class="q-conf-row"><small>Mức độ tự tin:</small>'+['sure','unsure'].map(k=>'<button class="q-conf-btn '+CONF_META[k].cls+(d.confidence===k?' active':'')+'" data-a="pqConfidence" data-id="'+k+'"'+(stale?' disabled':'')+'>'+CONF_META[k].label+'</button>').join('')+'</div><label for="pqReason"><b>Chú thích / Lời giải thích *</b></label><textarea id="pqReason" rows="5" placeholder="Giải thích vì sao chọn đáp án này…"'+(stale?' readonly':'')+'>'+esc(d.reason||'')+'</textarea>'+pqNoteTools(row,d,stale)+'<small class="muted">Mỗi câu đã chọn phải có mức độ tự tin và lời giải thích trước khi nộp.</small>')+
+  '<div class="quiz-main-col"><article class="card quiz-question-card"><div class="q-eyebrow">Câu '+q.num+'/'+qs.length+quizSourceNumber(q)+(view?' · Đối chiếu đáp án':' · Làm đề cá nhân')+'</div>'+(view?'':'<div class="pq-marker"><button type="button" data-pq-mark="add">Tô sáng</button><button type="button" data-pq-mark="clear">Xóa tô sáng</button></div>')+'<h3 class="q-stem" data-pq-field="stem">'+pqMarkedText(q.stem,d,'stem')+'</h3>'+quizQuestionIssueNotice(q,quizState.qIdx,true)+(stale?'<div class="q-import-warning" role="status"><b>Nội dung câu đã được sửa sau lần bạn chọn đáp án.</b><p>Lịch sử cũ được giữ nguyên. '+(view?'Bấm Làm lại / sửa đáp án để xác nhận lại.':'Chọn lại đáp án cho phiên bản mới.')+'</p></div>':'')+(imgs?'<div class="q-stem-imgs">'+imgs+'</div>':'')+(view?'':choiceControl(q,d,'pqMulti'))+'<div class="q-opts">'+opts+'</div>'+
+  (view?'<p><b>Đáp án cá nhân gần nhất:</b> '+esc(displayAnswer||'–')+'</p>':'<div class="q-conf-row"><small>Mức độ tự tin (tùy chọn)</small>'+['sure','unsure'].map(k=>'<button class="q-conf-btn '+CONF_META[k].cls+(d.confidence===k?' active':'')+'" data-a="pqConfidence" data-id="'+k+'"'+(stale?' disabled':'')+'>'+CONF_META[k].label+'</button>').join('')+'</div><label for="pqReason"><b>Lời giải thích (tùy chọn)</b></label><textarea id="pqReason" rows="5" placeholder="Giải thích vì sao chọn đáp án này…"'+(stale?' readonly':'')+'>'+esc(d.reason||'')+'</textarea>'+pqNoteTools(row,d,stale)+'<small class="muted">Chỉ cần chọn đáp án để nộp bài.</small>')+
   (!view&&d.worksheetSource?'<details><summary>Nguồn từ bài làm Word</summary><p style="white-space:pre-wrap">'+esc(d.worksheetSource)+'</p></details>':'')+
   '<div class="quiz-nav-footer">'+btn('‹ Câu trước','pqPrev','',quizState.qIdx===0?'disabled':'')+'<small>'+ (quizState.qIdx+1)+'/'+qs.length+'</small>'+(quizState.qIdx<qs.length-1?btn('Câu sau ›','pqNext','','primary'):view?btn('Về tiến độ','pqHub','','primary'):btn('Nộp bài','pqSubmit',qz.id,'primary'))+'</div></article>'+
   (view?pqDetails(qz,q)+'<article class="card"><h3>Đáp án và giải thích tham khảo</h3><p>'+esc(q.refAnswer||'Chưa có')+'</p>'+renderExplHtmlForView(q.explanationHtml||'')+'</article>':'')+'</div></div>';
@@ -704,7 +743,7 @@ async function pqHandle(a,id){
         pqTouch(row);render();
       }
       }return true;
-    case 'pqConfidence': if(row&&q&&quizState.mode==='personal'&&['sure','unsure'].includes(id)&&!pqDraftNeedsReview(pqDraft(row,q),q)){pqDraft(row,q).confidence=id;pqTouch(row);render();}return true;
+    case 'pqConfidence': if(row&&q&&quizState.mode==='personal'&&['sure','unsure'].includes(id)&&!pqDraftNeedsReview(pqDraft(row,q),q)){const draft=pqDraft(row,q);draft.confidence=draft.confidence===id?'':id;pqTouch(row);render();}return true;
     case 'pqJump':case 'pqPrev':case 'pqNext': {
       if(quizState.mode==='personal')pqLeave(qz,row);
       quizState.qIdx=Math.max(0,Math.min(qz.questions.length-1,a==='pqJump'?Number(id):quizState.qIdx+(a==='pqNext'?1:-1)));
@@ -715,14 +754,10 @@ async function pqHandle(a,id){
       if(typeof pqUploading!=='undefined'&&[...pqUploading].some(t=>t.row===row)){toast('Chờ đính ảnh xong rồi nộp bài.');return true;}
       if(!row||quizState.mode!=='personal'||pqBusy)return true;
       const selected=qz.questions.filter(item=>pqData(row).drafts?.[item.id]?.selected);
-      const noReason=selected.filter(item=>!String(pqData(row).drafts[item.id].reason||'').trim());
-      const noConf=selected.filter(item=>!['sure','unsure'].includes(pqData(row).drafts[item.id].confidence));
       const invalid=selected.filter(item=>!choiceValid(item,pqData(row).drafts[item.id].selected));
       const staleQuestions=selected.filter(item=>pqDraftNeedsReview(pqData(row).drafts[item.id],item));
-      if(noReason.length||noConf.length||invalid.length||staleQuestions.length){
+      if(invalid.length||staleQuestions.length){
         modal('Chưa thể nộp bài','<p>Vui lòng bổ sung các câu sau:</p>'+
-        (noReason.length?'<p><b>Thiếu giải thích:</b> '+esc(noReason.map(x=>x.num).join(', '))+'</p>':'')+
-        (noConf.length?'<p><b>Thiếu độ tự tin:</b> '+esc(noConf.map(x=>x.num).join(', '))+'</p>':'')+
         (invalid.length?'<p><b>Đáp án đã được sửa:</b> '+esc(invalid.map(x=>x.num).join(', '))+'</p>':'')+
         (staleQuestions.length?'<p><b>Nội dung câu đã sửa, cần chọn lại:</b> '+esc(staleQuestions.map(x=>x.num).join(', '))+'</p>':'')+
         btn('Quay lại làm bài','close','','primary'));return true;

@@ -130,9 +130,41 @@ async function testGroup(browser,engine){
     paiPreview(plan,row,quiz);
     const before=Object.keys(row.payload.drafts).length;
     const changed=paiApply(row,quiz,plan,{});
+    const variant=structuredClone(questions);
+    for(const q of variant){
+      if(q.sourceNum===3)q.stem='Câu 19. '+q.stem;
+      if(q.sourceNum===10)q.options.D='changed blank';
+    }
+    const stale=paiPlan(paiParse(result.records),variant,'quiz');
+    paiPreview(stale,row,{id:'quiz',questions:variant});
+    if(stale.rejected.length!==1||stale.rejected[0].sourceNum!==3||!stale.rejected[0].why.includes('Bản nháp đã thay đổi'))throw Error('Stale web draft was not protected');
+    const copy=structuredClone(result.records);
+    for(const {tableRow:r} of copy){
+      if(r.table!==2)continue;
+      if(r.sourceNum===3)r.stem='Câu 19. '+r.stem;
+      if(r.sourceNum===10)r.options.D='changed blank';
+    }
+    const safe=paiPlan(paiParse(copy),questions,'quiz');
+    paiPreview(safe,row,quiz);
+    if(safe.conflicts.length||safe.blank!==22||safe.items.length!==8||safe.items.some(i=>i.changed))throw Error('Repeat, number prefix or empty row regression');
+    if(Object.keys(row.payload.histories).length!==8)throw Error('Missing answer-only history');
     const personalXml=table(1,4).replace('Đáp án tham khảo','Trả lời').replace('>A<','>B<');
     zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+personalXml+'</w:body></w:document>');
     const other=await paiRead(new File([await zip.generateAsync({type:'blob'})],'other.docx'));
+    zip.file('word/document.xml',(await zip.file('word/document.xml').async('string')).replace('>B<','>B — vì phù hợp<'));
+    const combined=await paiRead(new File([await zip.generateAsync({type:'blob'})],'combined.docx'));
+    const answer=combined.records[0].tableRow;
+    if(answer.selected!=='B'||answer.reason!=='vì phù hợp'||answer.ambiguous)throw Error('Combined answer and note');
+    const probe=async xml=>{
+      zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+xml+'</w:body></w:document>');
+      return (await paiRead(new File([await zip.generateAsync({type:'blob'})],'probe.docx'))).records[0].tableRow;
+    };
+    const clinical=await probe(personalXml.replace(para('A. one'),para('Ghi chú: không dị ứng')+para('A. one')));
+    if(!clinical.stem.includes('không dị ứng')||clinical.reason)throw Error('Clinical qualifier lost');
+    const note=await probe(personalXml.replace(para('D. four'),para('D. four')+para('Ghi chú: trang 2')));
+    if(note.stem.includes('trang 2')||!note.reason.includes('trang 2'))throw Error('Post-option note lost');
+    const clash=await probe(personalXml.replace(para('B'),para('B')+para('✓ A')));
+    if(!clash.ambiguous)throw Error('Conflicting checkmark accepted');
     return [other.records[0].tableRow.personal,plan.source.length,plan.section?.table,plan.section?.skipped,plan.blank,plan.conflicts.length,before,changed,
       questions.every(q=>q.sourceNum<=8?row.payload.drafts[q.id]?.selected==='B':!row.payload.drafts[q.id]),
       row.payload.drafts[questions.find(q=>q.sourceNum===6).id]?.reason.includes('trang 12'),row.payload.submittedIds.length];
