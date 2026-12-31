@@ -139,6 +139,9 @@ async function testGroup(browser,engine){
   });
   assert.deepEqual(worksheet,['B',139,2,109,22,0,0,8,true,true,0]);
   console.log('PASS',engine,'139 worksheet rows, reordered target, repeated numbers, no reference key import');
+  // Drain the preceding quiz before replacing the mock client and toast recorder.
+  await page.evaluate(()=>flushAllPendingQuizSaves());
+  await page.waitForFunction(()=>!pendingQuizTargets.size&&!quizUploadJobs.size&&!pendingQuizTimers.size);
   const app=fs.readFileSync('app.js','utf8');
   await page.addScriptTag({content:app.slice(app.indexOf('function form('),app.indexOf('function go(p)'))});
   await page.setViewportSize({width:375,height:812});
@@ -156,7 +159,7 @@ async function testGroup(browser,engine){
   await page.waitForSelector('#formError[role="alert"]');
   assert.match(await page.textContent('#modeDifferences'),/máy này A, nhóm B/);
   assert.equal(await page.textContent('#modeProgress'),'');
-  assert.equal(await page.evaluate(()=>notices.length),0);
+  assert.deepEqual(await page.evaluate(()=>notices),[]);
   assert.equal(await page.isEnabled('dialog button.primary'),true);
   console.log('PASS',engine,'mode conflict details, no overlay or stale saving message');
   await page.evaluate(()=>{
@@ -189,6 +192,30 @@ async function testGroup(browser,engine){
       p.questions[1].explanationHtml,p.questions[1].groupHighlight.marks,quizById('pending').questions[1].selected];
   }),[1,true,42,['A/D','D'],'A/D','note',[2],'D']);
   console.log('PASS',engine,'375px per-question answer choices and atomic mode update');
+  await page.evaluate(()=>{
+    const target=S.quizzes.find(q=>q.id==='pending');
+    Object.assign(target,{syncPendingUser:'a',syncBaseAt:target.updatedAt,updatedAt:'2035-01-01'});
+    target.questions[0].groupHighlight={marks:[{field:'A',start:0,text:'alpha'}]};
+    server97.updated_at='2036-01-01';
+    server97.payload.questions[0].groupHighlight={marks:[]};
+    server97.payload.questions[0].explanationHtml='<p>Explanation</p>';
+    server97.payload.questions[0].source='Book 12';
+    quizModeDialog('pending');dlg.querySelector('form').requestSubmit();
+  });
+  await page.waitForSelector('#modeDifferences input');
+  assert.equal(await page.locator('#modeDifferences input:checked').count(),0);
+  assert.equal(await page.locator('#modeDifferences fieldset').count(),2);
+  assert.match(await page.textContent('#modeDifferences'),/alpha/);
+  assert.match(await page.textContent('#modeDifferences'),/Book 12/);
+  await page.locator('[name="highlight0"][value="local"]').check();
+  await page.locator('[name="note0"][value="group"]').check();
+  await page.evaluate(()=>dlg.querySelector('form').requestSubmit());
+  await page.waitForFunction(()=>!dlg.open);
+  assert.deepEqual(await page.evaluate(()=>{
+    const q=server97.payload.questions[0];
+    return [writes97,server97.payload.personalFirst,q.selected,q.source,q.explanationHtml,q.groupHighlight.marks[0].text,q.answerResolutions.length];
+  }),[2,false,'A/D','Book 12','<p>Explanation</p>','alpha',3]);
+  console.log('PASS',engine,'same answer with conflicting highlight and explanation, independent 375px choices');
   await page.close();
 }
 

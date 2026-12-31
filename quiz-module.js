@@ -1927,40 +1927,84 @@ function setupQuizMultiNotePicker(hostEl, initialSid, initialNids = [], initialT
   };
 }
 
-// Only answer fields may be reconciled here. A changed stem, option, note
-// or annotation requires separate review, even when the question ID matches.
+// Merge only the fields the user actually compared. Keep source with its
+// explanation. Never transfer answers across changed stems or options.
+const modeFields={
+  keep:{label:'Đáp án',keys:['selected','confidence','multiSelect']},
+  note:{label:'Lời giải và nguồn',keys:['explanationHtml','source']},
+  highlight:{label:'Tô sáng',keys:['groupHighlight']}
+};
 function modeAnswerPairs(local,remote,equal){
   if(local.length!==remote.length||new Set(local.map(q=>q.id)).size!==local.length)return null;
   const pairs=[];
-  const split=({selected,confidence,multiSelect,updatedBy,groupAnswerNeedsReview,...rest})=>
-    ({answer:{selected,confidence,multiSelect,updatedBy},rest});
   for(const [index,q] of local.entries()){
     const other=remote[index];
     if(!q.id||q.id!==other?.id)return null;
     if(equal(q,other))continue;
-    const left=split(q),right=split(other);
-    if(q.groupAnswerNeedsReview||other.groupAnswerNeedsReview||!equal(left.rest,right.rest)||
-       [q,other].some(v=>v.selected&&!choiceValid(v,v.selected))||
-       (q.answerResolutions!=null&&!Array.isArray(q.answerResolutions)))return null;
-    pairs.push({index,id:q.id,num:q.num||index+1,local:left.answer,group:right.answer});
+    if(q.groupAnswerNeedsReview||other.groupAnswerNeedsReview||
+       [q,other].some(v=>v.answerResolutions!=null&&!Array.isArray(v.answerResolutions)))return null;
+    const left={...q},right={...other};
+    const fields=[];
+    for(const [field,{keys}] of Object.entries(modeFields)){
+      const take=obj=>Object.fromEntries(keys.map(k=>{
+        const value=obj[k];delete obj[k];return [k,value];
+      }));
+      const a=take(left),b=take(right);
+      if(equal(a,b))continue;
+      if(field==='keep'&&[q,other].some(v=>v.selected&&!choiceValid(v,v.selected)))return null;
+      fields.push({field,local:a,group:b});
+    }
+    // A stale device may not yet know about earlier conflict resolutions.
+    // Retain both logs without including a complete log inside a new entry.
+    const missing=(left.answerResolutions||[]).filter(entry=>
+      !(right.answerResolutions||[]).some(saved=>equal(entry,saved)));
+    delete left.answerResolutions;delete right.answerResolutions;
+    delete left.updatedBy;delete right.updatedBy;
+    delete left.groupAnswerNeedsReview;delete right.groupAnswerNeedsReview;
+    if(!equal(left,right))return null;
+    if(!fields.length&&q.updatedBy!==other.updatedBy)fields.push({field:'author',local:{},group:{}});
+    if(!fields.length)fields.push({field:'history'});
+    fields[0].missing=missing;
+    fields[0].firstForQuestion=true;
+    for(const part of fields){
+      pairs.push({...part,index,id:q.id,num:q.num||index+1,name:part.field+index,
+        localBy:q.updatedBy,groupBy:other.updatedBy});
+    }
   }
   return pairs.length?pairs:null;
+}
+
+function modePreview(field,value){
+  if(field==='note'){
+    // Inert template: never render imported HTML, links or remote media.
+    const t=document.createElement('template');
+    t.innerHTML=value.explanationHtml||'';
+    t.content.querySelectorAll('br,p,div').forEach(n=>n.after(' '));
+    const count=t.content.querySelectorAll('img').length;
+    return [t.content.textContent.trim()||'Không có chữ',count&&count+' ảnh',value.source&&'Nguồn · '+value.source].filter(Boolean).join(' · ');
+  }
+  if(field==='highlight'){
+    return value.groupHighlight?.marks?.map(m=>(m.field==='stem'?'Đề bài':m.field)+' · “'+m.text+'”').join(' / ')||'Không tô sáng';
+  }
+  if(field==='author')return '';
+  return [value.selected||'Bỏ trống',CONF_META[value.confidence]?.label,value.multiSelect&&'Chọn nhiều'].filter(Boolean).join(' · ');
 }
 
 function modeAnswerPicker(review,decision){
   const list=review.querySelector('ul');
   list.replaceChildren();
   for(const pair of decision.pairs){
+    if(pair.field==='history')continue;
     const li=document.createElement('li'),box=document.createElement('fieldset'),legend=document.createElement('legend');
-    legend.textContent='Câu '+pair.num;
+    legend.textContent='Câu '+pair.num+' · '+(modeFields[pair.field]?.label||'Người cập nhật');
     box.append(legend);
     for(const side of ['local','group']){
       const label=document.createElement('label'),radio=document.createElement('input');
-      radio.type='radio';radio.name='keep'+pair.index;radio.value=side;radio.required=true;
+      radio.type='radio';radio.name=pair.name;radio.value=side;radio.required=true;
       const answer=pair[side],text=document.createElement('span');
-      const confidence=CONF_META[answer.confidence]?.label;
-      text.textContent=(side==='local'?'Máy này':'Nhóm')+' · '+(answer.selected||'Bỏ trống')+
-        (confidence?' · '+confidence:'')+(answer.updatedBy?' · '+answer.updatedBy:'');
+      const author=pair[side+'By'];
+      text.textContent=[side==='local'?'Máy này':'Nhóm',modePreview(pair.field,answer),author||
+        (pair.field==='author'?'Chưa ghi tên':'')].filter(Boolean).join(' · ');
       label.append(radio,text);box.append(label);
     }
     li.append(box);list.append(li);
@@ -1974,13 +2018,19 @@ function modeAnswerPicker(review,decision){
 function applyModeAnswers(server,decision,values){
   const questions=server.payload.questions.slice();
   for(const pair of decision.pairs){
-    const keep=values['keep'+pair.index];
-    if(keep!=='local'&&keep!=='group')throw Error('Chọn bản muốn giữ cho từng câu.');
     const q={...questions[pair.index]};
+    if(pair.missing?.length)q.answerResolutions=[...(q.answerResolutions||[]),...pair.missing];
+    if(pair.field==='history'){questions[pair.index]=q;continue;}
+    const keep=values[pair.name];
+    if(keep!=='local'&&keep!=='group')throw Error('Chọn bản muốn giữ cho từng mục.');
     for(const [key,value] of Object.entries(pair[keep])){
       if(value===undefined)delete q[key];else q[key]=value;
     }
-    q.answerResolutions=[...(q.answerResolutions||[]),{local:pair.local,group:pair.group,keep,
+    if(pair.firstForQuestion){
+      if(pair[keep+'By']===undefined)delete q.updatedBy;else q.updatedBy=pair[keep+'By'];
+    }
+    q.answerResolutions=[...(q.answerResolutions||[]),{field:pair.field,local:pair.local,group:pair.group,keep,
+      localBy:pair.localBy,groupBy:pair.groupBy,
       localAt:decision.localAt,groupAt:decision.groupAt,at:new Date().toISOString()}];
     questions[pair.index]=q;
   }
@@ -2025,16 +2075,25 @@ async function syncModeDraft(qz,active,decision,values){
       const other=byId.get(q.id);
       if(sameContent(q,other))return [];
       const choice=x=>String(x?.selected||'–').slice(0,20);
-      const detail=!other?'thiếu trên máy chủ':choice(q)!==choice(other)?
+      const detail=!other?'thiếu trên máy chủ':q.stem!==other.stem?'khác nội dung câu hỏi':
+        !sameContent(q.options,other.options)?'khác phương án trả lời':
+        !sameContent(q.stemImages,other.stemImages)?'khác hình trong đề':
+        choice(q)!==choice(other)?
         'máy này '+choice(q)+', nhóm '+choice(other):
-        q.explanationHtml!==other.explanationHtml?'khác lời giải':'khác nội dung hoặc ghi chú';
+        q.explanationHtml!==other.explanationHtml?'khác lời giải':
+        q.source!==other.source?'khác nguồn':
+        !sameContent(q.groupHighlight,other.groupHighlight)?'khác phần tô sáng':
+        'khác dữ liệu · '+[...new Set([...Object.keys(q),...Object.keys(other)])].filter(k=>!sameContent(q[k],other[k])).join(', ');
       return ['Câu '+(q.num||i+1)+' · '+detail];
     });
     if(!sameSettings)differences.push('Khác thông tin hoặc trạng thái bộ đề');
     if(stored.questions.length!==qz.questions.length)differences.push('Số câu trên máy và nhóm khác nhau');
     const error=Error('Bài trên thiết bị khác có thay đổi. Đã giữ cả hai bản. Mở phần đối chiếu trước khi thử lại.');
     const pairs=sameSettings&&modeAnswerPairs(qz.questions,stored.questions,sameContent);
-    if(pairs)error.decision={pairs,localAt:stamp,groupAt:server.updated_at};
+    if(pairs){
+      error.decision={pairs,localAt:stamp,groupAt:server.updated_at};
+      if(pairs.every(pair=>pair.field==='history'))return applyModeAnswers(server,error.decision,{});
+    }
     error.differences=differences.length?differences:['Thứ tự câu đã thay đổi'];
     throw error;
   }
@@ -2085,8 +2144,8 @@ function quizModeDialog(id){
         }else{
           try{
             if(decision){
-              if(decision.pairs.some(p=>!['local','group'].includes(values['keep'+p.index]))){
-                review.open=true;throw Error('Chọn bản muốn giữ cho từng câu.');
+              if(decision.pairs.some(p=>p.field!=='history'&&!['local','group'].includes(values[p.name]))){
+                review.open=true;throw Error('Chọn bản muốn giữ cho từng mục.');
               }
               review.querySelectorAll('fieldset').forEach(el=>el.disabled=true);
             }
@@ -2095,7 +2154,7 @@ function quizModeDialog(id){
             if(active()&&review&&error.decision){
               decision=error.decision;
               modeAnswerPicker(review,decision);
-              status.textContent='Chọn đáp án muốn giữ cho từng câu. Khi xác nhận, nhóm sẽ dùng các đáp án đã chọn. Lịch sử giữ cả hai bản.';
+              status.textContent='Chọn bản muốn giữ cho từng mục. Phần giống nhau được giữ nguyên. Cả hai bản được lưu trong lịch sử.';
               formEl.querySelector('button.primary').textContent='Lưu lựa chọn và đổi chế độ';
               return;
             }
