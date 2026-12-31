@@ -135,8 +135,17 @@ async function testGroup(browser,engine){
       if(q.sourceNum===3)q.stem='Câu 19. '+q.stem;
       if(q.sourceNum===10)q.options.D='changed blank';
     }
-    const safe=paiPlan(paiParse(result.records),variant,'quiz');
-    paiPreview(safe,row,{id:'quiz',questions:variant});
+    const stale=paiPlan(paiParse(result.records),variant,'quiz');
+    paiPreview(stale,row,{id:'quiz',questions:variant});
+    if(stale.rejected.length!==1||stale.rejected[0].sourceNum!==3||!stale.rejected[0].why.includes('bản nháp đã thay đổi'))throw Error('Stale web draft was not protected');
+    const copy=structuredClone(result.records);
+    for(const {tableRow:r} of copy){
+      if(r.table!==2)continue;
+      if(r.sourceNum===3)r.stem='Câu 19. '+r.stem;
+      if(r.sourceNum===10)r.options.D='changed blank';
+    }
+    const safe=paiPlan(paiParse(copy),questions,'quiz');
+    paiPreview(safe,row,quiz);
     if(safe.conflicts.length||safe.blank!==22||safe.items.length!==8||safe.items.some(i=>i.changed))throw Error('Repeat, number prefix or empty row regression');
     if(Object.keys(row.payload.histories).length!==8)throw Error('Missing answer-only history');
     const personalXml=table(1,4).replace('Đáp án tham khảo','Trả lời').replace('>A<','>B<');
