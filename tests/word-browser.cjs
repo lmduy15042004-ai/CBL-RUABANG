@@ -130,9 +130,22 @@ async function testGroup(browser,engine){
     paiPreview(plan,row,quiz);
     const before=Object.keys(row.payload.drafts).length;
     const changed=paiApply(row,quiz,plan,{});
+    const variant=structuredClone(questions);
+    for(const q of variant){
+      if(q.sourceNum===3)q.stem='Câu 19. '+q.stem;
+      if(q.sourceNum===10)q.options.D='changed blank';
+    }
+    const safe=paiPlan(paiParse(result.records),variant,'quiz');
+    paiPreview(safe,row,{id:'quiz',questions:variant});
+    if(safe.conflicts.length||safe.blank!==22||safe.items.length!==8||safe.items.some(i=>i.changed))throw Error('Repeat, number prefix or empty row regression');
+    if(Object.keys(row.payload.histories).length!==8)throw Error('Missing answer-only history');
     const personalXml=table(1,4).replace('Đáp án tham khảo','Trả lời').replace('>A<','>B<');
     zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+personalXml+'</w:body></w:document>');
     const other=await paiRead(new File([await zip.generateAsync({type:'blob'})],'other.docx'));
+    zip.file('word/document.xml',(await zip.file('word/document.xml').async('string')).replace('>B<','>B — vì phù hợp<'));
+    const combined=await paiRead(new File([await zip.generateAsync({type:'blob'})],'combined.docx'));
+    const answer=combined.records[0].tableRow;
+    if(answer.selected!=='B'||answer.reason!=='vì phù hợp'||answer.ambiguous)throw Error('Combined answer and note');
     return [other.records[0].tableRow.personal,plan.source.length,plan.section?.table,plan.section?.skipped,plan.blank,plan.conflicts.length,before,changed,
       questions.every(q=>q.sourceNum<=8?row.payload.drafts[q.id]?.selected==='B':!row.payload.drafts[q.id]),
       row.payload.drafts[questions.find(q=>q.sourceNum===6).id]?.reason.includes('trang 12'),row.payload.submittedIds.length];
