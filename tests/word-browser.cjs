@@ -251,10 +251,60 @@ async function testGroup(browser,engine){
   await page.close();
 }
 
+async function testImportSelection(browser,engine){
+  const page=await browser.newPage({viewport:{width:320,height:700}});
+  await page.route('https://selection.invalid/',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><dialog></dialog>'}));
+  await page.goto('https://selection.invalid/');
+  await page.addStyleTag({path:'style.css'});
+  await page.addStyleTag({path:'quiz-personal.css'});
+  for(const path of ['quiz-choices.js','quiz-personal.js','quiz-attempt-import.js'])await page.addScriptTag({path});
+  await page.evaluate(()=>{
+    const qz={id:'quiz',title:'Đề thử nghiệm — '+('Chủ đề '.repeat(20)),personalFirst:true,
+      questions:Array.from({length:135},(_,i)=>({id:'q'+i,num:i+1,stem:'Câu '+i,options:{A:'one',B:'two'}}))};
+    const row={quiz_id:qz.id,user_id:'owner',icon_id:'koi',payload:{drafts:{},histories:{},submittedIds:[]}};
+    for(let i=85;i<98;i++)row.payload.drafts['q'+i]={selected:'B'};
+    Object.assign(window,{currentUser:{id:'owner'},quizOptionKeys:q=>Object.keys(q.options),esc:String,quizState:{activeId:qz.id},page:'review',dlg:document.querySelector('dialog'),quizById:()=>qz,render(){},toast(){},writes:0,originChecks:0,allowOrigin:false,failImages:false,
+      modal:(title,html)=>{dlg.innerHTML='<div class="spread"><h2>'+title+'</h2></div>'+html;if(!dlg.open)dlg.showModal()},
+      confirm:()=>{originChecks++;return allowOrigin}});
+    pqRows.set(qz.id,[row]);pqTouch=async()=>{writes++;return true};
+    paiStoreImages=async()=>{if(failImages)throw Error('Ảnh chưa lưu');return {}};
+    const plan={items:qz.questions.slice(0,98).map((q,i)=>({qid:q.id,num:i+1,displayNum:i+1,table:1,sourceNum:i+1,selected:'B',images:[],reason:i===5?'Giải thích '+('dài '.repeat(40)):'',worksheetSource:i===5?'Sách 12':''})),source:qz.questions,rejected:qz.questions.slice(113).map(q=>({...q,unsupported:true,why:'khó đọc',images:[]})),conflicts:Array(22).fill(1),issues:['Đối chiếu nguồn'],blank:15,requiresOrigin:true};
+    paiPreview(plan,row,qz);
+    const prepared={scope:{active:()=>true},owner:'owner',key:'key',signature:paiSignature(qz),plan,result:{pool:{},stats:{ocr:0,vision:0}}};
+    paiPrepared.set('key',prepared);paiShow(qz,row,prepared);
+    window.testRow=row;
+  });
+  const apply=page.locator('#paiApply'),all=page.locator('#paiSelectAll'),none=page.locator('#paiClearAll');
+  assert.ok(await apply.isDisabled());
+  assert.equal(await page.locator('input[id^=paiPick]').count(),85);
+  await all.click();
+  assert.equal(await page.locator('input[id^=paiPick]:checked').count(),85);
+  assert.match(await apply.textContent(),/85/);
+  assert.equal(await page.evaluate(()=>writes),0);
+  await page.locator('#paiPick0').uncheck();assert.match(await apply.textContent(),/84/);
+  await all.click();await none.click();assert.ok(await apply.isDisabled());
+  await all.focus();await page.keyboard.press('Space');assert.match(await apply.textContent(),/85/);
+  for(const width of [320,375,768,1280]){
+    await page.setViewportSize({width,height:700});
+    assert.ok(await page.locator('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+    assert.ok(await apply.evaluate(b=>{const r=b.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1&&r.width>0}));
+  }
+  await apply.click();assert.equal(await page.evaluate(()=>writes),0);
+  await page.evaluate(()=>{allowOrigin=true;failImages=true});
+  await apply.click();await page.waitForFunction(()=>document.querySelector('#paiFeedback').textContent.includes('Ảnh chưa lưu'));
+  assert.match(await apply.textContent(),/85/);
+  await page.locator('#paiPick0').uncheck();await page.evaluate(()=>failImages=false);
+  await apply.click();await page.waitForFunction(()=>writes===1);
+  assert.deepEqual(await page.evaluate(()=>[Object.keys(testRow.payload.drafts).length,!!testRow.payload.drafts.q0,testRow.payload.drafts.q5.reason.startsWith('Giải thích'),testRow.payload.drafts.q5.worksheetSource,testRow.payload.submittedIds.length,originChecks]),[97,false,true,'Sách 12',0,3]);
+  console.log('PASS',engine,'bulk selection 85/135, 4 widths, origin, failure retry and notes');
+  await page.close();
+}
+
 async function test(engine){
   const browser=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH}:{});
   try{
     await testGroup(browser,engine);
+    await testImportSelection(browser,engine);
     const page=await browser.newPage();
     await page.route('https://test.invalid/',route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));
     await page.goto('https://test.invalid/');
