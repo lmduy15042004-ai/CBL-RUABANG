@@ -323,9 +323,9 @@ async function testQuestionPalette(browser,engine){
             return {bg:rgb(s.backgroundColor),edge:rgb(s.borderTopColor),fg:rgb(s.color),ring:s.boxShadow,outline:s.outlineStyle,h:n.getBoundingClientRect().height,text:n.textContent};
           }));
           const [sure,unsure,disputed,picked,blank,current,flag]=cells;
-          assert.ok(cells.every(c=>contrast(c.fg,c.bg)>=4.5&&c.h>=42),'readable text and touch target');
+          assert.ok(cells.every(c=>contrast(c.fg,c.bg)>=4.5&&c.h>=42),JSON.stringify({check:'readable text and touch target',mode,dark,width,cells}));
           for(const s of [sure,unsure,disputed,picked]){
-            assert.ok(contrast(s.edge,s.bg)>=3,'status edge contrast');
+            assert.ok(contrast(s.edge,s.bg)>=3,JSON.stringify({check:'status edge contrast',mode,dark,width,cell:s}));
             assert.ok(dark?Math.max(...s.bg)<100:Math.min(...s.bg)>220,'soft surface, not solid status fill');
           }
           assert.equal(new Set([sure,unsure,disputed,picked,blank].map(c=>c.edge.join(','))).size,5);
