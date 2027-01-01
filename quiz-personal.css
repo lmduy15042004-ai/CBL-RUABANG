@@ -150,3 +150,39 @@ body.dark .quiz-option-panel [data-a="quizDelete"]{color:#ffabb5}
 #modeDifferences input[type=radio] { width:20px; height:20px; margin:0; flex:none; accent-color:#315eb0; }
 #modeDifferences label:has(:checked) { background:#5085eb1a; border-color:#5085eb; font-weight:700; }
 #modeDifferences label:focus-within { outline:2px solid currentColor; }
+
+/* Personal import review. Keep controls outside the scrollable question list. */
+dialog:has(.pai-review){
+  --pai-gap:clamp(8px,1.6vw,14px);
+  width:min(760px,96vw);max-width:96vw;max-height:94dvh;
+  padding:clamp(12px,2.4vw,24px);overflow:auto
+}
+dialog[open]:has(.pai-review){display:flex;flex-direction:column}
+dialog:has(.pai-review)>.spread{flex:none;margin-block-end:8px;gap:8px;align-items:start}
+dialog:has(.pai-review) h2{font-size:clamp(18px,3vw,23px);line-height:1.3}
+.pai-review{min-inline-size:0;min-block-size:0;display:flex;flex-direction:column;gap:var(--pai-gap);overflow-wrap:anywhere}
+.pai-summary{flex:none;font-size:13px;line-height:1.4;max-block-size:27dvh;overflow-y:auto}
+.pai-summary p{margin:0 0 4px}
+.pai-origin{color:var(--muted)}
+.pai-bulk{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-block:6px;border-block:1px solid var(--line)}
+.pai-bulk button,.pai-actions button{min-block-size:44px;white-space:normal;font-size:clamp(12px,2vw,14px);line-height:1.25}
+.pai-bulk button{padding:6px 10px}
+.pai-bulk #paiCount{flex:1 1 8rem;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pai-list{min-inline-size:0;min-block-size:50px;flex:1 1 auto;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-block-end:1px solid var(--line);padding:3px;max-block-size:48dvh}
+.pai-list details{padding:8px 10px;margin-block-end:6px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+.pai-list img{max-inline-size:100%;height:auto}
+.pai-choice{padding:8px;border-block-end:1px solid var(--line);line-height:1.4}
+.pai-choice label{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:start;gap:9px;margin:0;min-block-size:44px;cursor:pointer;font-weight:400}
+.pai-review input[type=checkbox]{inline-size:18px;block-size:18px;padding:0;margin:3px 0 0;accent-color:var(--blue)}
+.pai-choice-text{min-inline-size:0;display:grid;gap:3px;font-size:13px}
+.pai-choice-text b{font-size:14px}
+.pai-previous{color:var(--muted)}
+.pai-next{color:var(--ink);font-weight:600}
+.pai-choice:nth-child(even){background:var(--pale);border-radius:6px}
+.pai-choice:has(input:checked){background:color-mix(in srgb,var(--blue) 10%,var(--panel));box-shadow:inset 3px 0 var(--blue)}
+.pai-review :is(button,input,[tabindex]):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.pai-choice:focus-within{box-shadow:inset 3px 0 var(--blue)}
+.pai-actions{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.pai-actions #paiApply{grid-column:1/-1}
+@media(min-width:680px){.pai-actions{grid-template-columns:1fr auto auto}.pai-actions #paiApply{grid-column:auto}}
+@media(max-height:500px){.pai-summary{max-block-size:20dvh}}

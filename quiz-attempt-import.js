@@ -999,20 +999,42 @@ function paiShow(qz,row,prepared){
     ' không còn trong đề · '+(plan.conflicts.length-retired-unreadable)+' cần đối chiếu.</p>'+
     '<p role="status" id="paiFeedback">Chưa lưu thay đổi. Chỉ chọn câu bạn tự làm.</p>';
   const evidence=paiReviewRows(plan.rejected,result.pool);
-  const issues=plan.issues.length?'<details open><summary>'+plan.issues.length+' lưu ý</summary><ul>'+plan.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'';
+  const issues=plan.issues.length?'<details><summary>'+plan.issues.length+' lưu ý</summary><ul>'+plan.issues.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'';
   const choices=plan.items.map((x,i)=>{
-    const label='Câu '+esc(String(x.displayNum))+(x.table?' (bảng '+x.table+', STT '+x.sourceNum+')':x.num!==Number(x.displayNum)?' (trong tệp: '+x.num+')':'');
-    const check=x.changed?'<input type="checkbox" id="paiPick'+i+'"> ':'';
-    return '<p><label>'+check+'<b>'+label+'</b></label><br>'+describe(x.old)+(x.changed?'<br>→ '+describe(x.next):' · giữ nguyên')+'</p>'+paiImageHtml({importImages:result.pool},x.images);
+    const label='Câu '+esc(String(x.displayNum))+(x.table?' (bảng '+esc(String(x.table))+', STT '+esc(String(x.sourceNum))+')':x.num!==Number(x.displayNum)?' (trong tệp: '+esc(String(x.num))+')':'');
+    const content='<span class="pai-choice-text"><b>'+label+'</b><span class="pai-previous">'+describe(x.old)+'</span>'+
+      (x.changed?'<span class="pai-next">→ '+describe(x.next)+'</span>':'<small>Giữ nguyên</small>')+'</span>';
+    return '<div class="pai-choice">'+(x.changed?'<label><input type="checkbox" id="paiPick'+i+'">'+content+'</label>':content)+paiImageHtml({importImages:result.pool},x.images)+'</div>';
   }).join('');
-  const stats=result.stats?'<p>OCR: '+Number(result.stats.ocr||0)+' · Vision: '+Number(result.stats.vision||0)+'</p>':'';
-  modal(info?.changed?'Tệp khác phiên bản đề hiện tại':'Kiểm tra bài nhập',summary+stats+(plan.items.some(x=>x.table)?'<p>Bảng Word có thể chứa đáp án tham khảo. Chỉ tích những hàng do bạn tự làm.</p>':'')+'<div style="max-height:55vh;overflow:auto">'+evidence+issues+choices+'</div><button type="button" class="primary" id="paiApply" '+(count?'':'disabled')+'>Xác nhận nhập câu đã chọn</button> <button type="button" id="paiDiscard">Bỏ kết quả nhập</button> <button type="button" id="paiLatest">Tải mẫu Word hiện tại</button>');
+  const stats=result.stats?'<p class="muted">OCR: '+Number(result.stats.ocr||0)+' · Vision: '+Number(result.stats.vision||0)+'</p>':'';
+  modal(info?.changed?'Tệp khác phiên bản đề hiện tại':'Kiểm tra bài nhập','<section class="pai-review"><div class="pai-summary">'+summary+stats+
+    (plan.items.some(x=>x.table)?'<p class="pai-origin">Bảng Word có thể chứa đáp án tham khảo. Chỉ chọn các hàng do bạn tự làm.</p>':'')+'</div>'+
+    '<div class="pai-bulk"><button type="button" id="paiSelectAll">Chọn tất cả</button><button type="button" id="paiClearAll">Bỏ chọn tất cả</button><span id="paiCount" role="status" aria-atomic="true"></span></div>'+
+    '<div class="pai-list" role="region" aria-label="Danh sách đối chiếu câu hỏi" tabindex="0">'+evidence+issues+choices+'</div>'+
+    '<div class="pai-actions"><button type="button" class="primary" id="paiApply" disabled>Nhập 0 câu vào bản nháp</button><button type="button" id="paiDiscard">Bỏ kết quả nhập</button><button type="button" id="paiLatest">Tải mẫu Word hiện tại</button></div></section>');
+  const review=dlg.querySelector('.pai-review');
+  const checks=[...review.querySelectorAll('input[id^="paiPick"]')];
+  const all=review.querySelector('#paiSelectAll'),none=review.querySelector('#paiClearAll'),apply=review.querySelector('#paiApply');
+  let busy=false;
   const updateCount=()=>{
-    const n=dlg.querySelectorAll('input[id^="paiPick"]:checked').length;
-    const button=document.getElementById('paiApply');
-    button.textContent='Nhập '+n+' câu vào bản nháp';button.disabled=!n;
+    const n=checks.filter(el=>el.checked).length;
+    review.querySelector('#paiCount').textContent=n+'/'+checks.length+' câu có thay đổi được chọn';
+    apply.textContent='Nhập '+n+' câu vào bản nháp';
+    apply.disabled=busy||!n;
+    all.disabled=busy||n===checks.length;
+    none.disabled=busy||!n;
   };
-  dlg.querySelectorAll('input[id^="paiPick"]').forEach(el=>el.onchange=updateCount);
+  const setBusy=value=>{
+    busy=value;for(const el of checks)el.disabled=value;
+    updateCount();
+  };
+  const select=value=>{
+    if(busy)return;
+    for(const el of checks)if(!el.disabled)el.checked=value;
+    updateCount();
+  };
+  all.onclick=()=>select(true);none.onclick=()=>select(false);
+  checks.forEach(el=>el.onchange=updateCount);
   updateCount();
   document.getElementById('paiLatest').onclick=()=>{
     const latest=quizById(qz.id);
@@ -1023,22 +1045,20 @@ function paiShow(qz,row,prepared){
     paiPrepared.delete(key);dlg.close();
   };
   document.getElementById('paiApply').onclick=async()=>{
-    if(!scope.active()||quizState.activeId!==qz.id||paiPrepared.get(key)!==prepared)return;
+    if(busy||!scope.active()||quizState.activeId!==qz.id||paiPrepared.get(key)!==prepared)return;
     const now=quizById(qz.id),target=now&&pqOwnAny(now);
     if(!now?.personalFirst||!target||target.icon_id!==row.icon_id||signature!==paiSignature(now))return toast('Bộ đề đã đổi. Nhập lại file.');
     const picked={...plan,items:plan.items.filter((item,i)=>item.changed&&document.getElementById('paiPick'+i)?.checked)};
     if(!picked.items.length)return toast('Hãy chọn câu muốn nhập.');
     if(plan.requiresOrigin&&!confirm('Tệp có thể chứa đáp án tham khảo. Bạn xác nhận các câu đã chọn là bài làm của chính bạn?'))return;
-    const button=document.getElementById('paiApply');button.disabled=true;
+    const button=apply;setBusy(true);
     const feedback=document.getElementById('paiFeedback');
     feedback.textContent='Đang lưu bản nháp…';
-    dlg.querySelectorAll('input[id^="paiPick"]').forEach(el=>el.disabled=true);
-    let refs;try{refs=await paiStoreImages(target,now,picked,result.pool,owner,scope);}catch(e){if(scope.active()&&button.isConnected){feedback.textContent=e.message;button.disabled=false;
-      dlg.querySelectorAll('input[id^="paiPick"]').forEach(el=>el.disabled=false);}return;}
+    let refs;try{refs=await paiStoreImages(target,now,picked,result.pool,owner,scope);}catch(e){if(scope.active()&&button.isConnected){feedback.textContent=e.message;setBusy(false);}return;}
     if(!scope.active()||quizState.activeId!==qz.id)return;
     if(paiPrepared.get(key)!==prepared||!button.isConnected||page!=='review')return;
     const latest=quizById(qz.id),active=latest&&pqOwnAny(latest);
-    if(!latest?.personalFirst||!active||active.icon_id!==row.icon_id||signature!==paiSignature(latest)){button.disabled=false;toast('Bộ đề đã thay đổi, hãy nhập lại.');return;}
+    if(!latest?.personalFirst||!active||active.icon_id!==row.icon_id||signature!==paiSignature(latest)){feedback.textContent='Bộ đề đã thay đổi. Bỏ kết quả và nhập lại tệp.';return;}
     const remaining=[...plan.rejected,...plan.items.filter(i=>i.changed&&!picked.items.includes(i))];
     if(picked.items.some(item=>item.before!==paiState(pqData(active).drafts?.[item.qid]))){
       feedback.textContent='Bản nháp vừa thay đổi. Chưa nhập câu nào. Bỏ kết quả và mở lại tệp để đối chiếu.';return;
