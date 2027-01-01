@@ -300,9 +300,57 @@ async function testImportSelection(browser,engine){
   await page.close();
 }
 
+async function testQuestionPalette(browser,engine){
+  const page=await browser.newPage({viewport:{width:375,height:812}});
+  try{
+    await page.route('https://palette.invalid/',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><main></main>'}));
+    await page.goto('https://palette.invalid/');
+    await page.addStyleTag({path:'style.css'});
+    await page.addStyleTag({path:'quiz-personal.css'});
+    const luminance=rgb=>rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+    const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+    for(const mode of ['personal','group']){
+      await page.evaluate(mode=>{
+        const classes=['q-sure','q-unsure','q-disputed','q-picked','','q-sure q-cur','q-unsure q-import-flagged'];
+        document.querySelector('main').innerHTML='<div class="quiz-layout '+(mode==='personal'?'pq-layout':'')+'"><aside class="quiz-nav-card"><div id="quizPanelGrid">'+classes.map((c,i)=>'<button class="q-pill '+c+'">'+(i+1)+' · '+(i===4?'–':'A')+(i===6?' ⚠':'')+'</button>').join('')+'</div><button class="q-pill q-sure" id="outside">Ngoài bảng</button></aside></div>';
+      },mode);
+      for(const dark of [false,true]){
+        await page.evaluate(dark=>document.body.classList.toggle('dark',dark),dark);
+        for(const width of [320,375,1280]){
+          await page.setViewportSize({width,height:812});
+          const cells=await page.locator('#quizPanelGrid .q-pill').evaluateAll(nodes=>nodes.map(n=>{
+            const s=getComputedStyle(n),rgb=v=>v.match(/\d+/g).slice(0,3).map(Number);
+            return {bg:rgb(s.backgroundColor),edge:rgb(s.borderTopColor),fg:rgb(s.color),ring:s.boxShadow,outline:s.outlineStyle,h:n.getBoundingClientRect().height,text:n.textContent};
+          }));
+          const [sure,unsure,disputed,picked,blank,current,flag]=cells;
+          assert.ok(cells.every(c=>contrast(c.fg,c.bg)>=4.5&&c.h>=42),'readable text and touch target');
+          for(const s of [sure,unsure,disputed,picked]){
+            assert.ok(contrast(s.edge,s.bg)>=3,'status edge contrast');
+            assert.ok(dark?Math.max(...s.bg)<100:Math.min(...s.bg)>220,'soft surface, not solid status fill');
+          }
+          assert.equal(new Set([sure,unsure,disputed,picked,blank].map(c=>c.edge.join(','))).size,5);
+          assert.deepEqual(current.edge,sure.edge,'current ring must preserve status');
+          assert.deepEqual(current.bg,sure.bg);
+          assert.notEqual(current.ring,'none');
+          assert.equal(flag.outline,'dashed');
+          assert.match(flag.text,/⚠/);
+          assert.deepEqual(flag.edge,unsure.edge);
+          assert.equal(await page.locator('#outside').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(18, 154, 107)','unrelated pills unchanged');
+          assert.ok(await page.locator('#quizPanelGrid').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        }
+        await page.locator('#quizPanelGrid button').first().focus();
+        await page.keyboard.press('Tab');
+        assert.ok(await page.locator('#quizPanelGrid button').nth(1).evaluate(n=>n===document.activeElement&&getComputedStyle(n).outlineStyle!=='none'));
+      }
+    }
+    console.log('PASS',engine,'soft outline: light/dark, personal/group, contrast, focus, active ring, warning, 3 widths');
+  }finally{await page.close()}
+}
+
 async function test(engine){
   const browser=await pw[engine].launch(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH}:{});
   try{
+    await testQuestionPalette(browser,engine);
     await testGroup(browser,engine);
     await testImportSelection(browser,engine);
     const page=await browser.newPage();
