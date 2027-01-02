@@ -189,6 +189,74 @@ async function run() {
   await ctx.syncUserEvents();
   assert.equal(S.events.length,0);assert.equal(pushes,0);
   console.log('PASS production merge applies tombstone without re-uploading deleted event');
+  // Replay the actual study-history sync on a large synthetic account row.
+  project='study'; user='u1'; ctx=context();
+  const study = {sessions:[],reviews:[],notes:[{id:'lesson'}],intervals:[1,3]};
+  const studyRows = new Map([['u1',{updated_at:'2026-12-22T00:00:01Z',sessions:[{id:'session',detail:'S'.repeat(100000)}],reviews:[{id:'review',detail:'R'.repeat(100000)}],lesson_progress:{lesson:{learned:true,mastery:2,updatedAtMs:1}},intervals:[1,3,7]}]]);
+  const studyReads=[]; let studyFail=false, afterStudyRead=null, writes=0;
+  const studyClient={from(table){assert.equal(table,'user_study_state');return {
+    select(cols){return {eq(column,id){assert.equal(column,'user_id');return {async maybeSingle(){
+      if(studyFail){studyFail=false;return {error:Error('offline')};}
+      const row=studyRows.get(id);
+      const data=row?Object.fromEntries(cols.split(',').map(k=>[k,structuredClone(row[k])])):null;
+      studyReads.push({cols,id,bytes:bytes(data)});
+      if(afterStudyRead){const f=afterStudyRead;afterStudyRead=null;await f();}
+      return {data,error:null};
+    }}}};},
+    upsert(){writes++;return {select:async()=>({data:[{updated_at:'2026-12-22T00:00:01Z'}]})};}
+  };}};
+  const scheduled=[];
+  Object.assign(ctx,{S:study,getSbClient:()=>studyClient,dlg:{open:false},persist:async()=>{},render(){},toast(){},
+    setTimeout:fn=>{scheduled.push(fn);return scheduled.length},clearTimeout(){}});
+  vm.runInContext(eventCode,ctx);
+  assert.equal(await ctx.syncUserStudyState(),true);
+  assert.equal(study.sessions[0].id,'session');assert.equal(study.notes[0].learned,true);
+  const coldStudy=studyReads[0].bytes;studyReads.length=0;
+  for(let i=0;i<5;i++)assert.equal(await ctx.syncUserStudyState(),true);
+  console.log('study unchanged 5 refreshes bytes='+studyReads.reduce((a,r)=>a+r.bytes,0)+' cold='+coldStudy);
+  assert.equal(studyReads.length,5);assert.ok(studyReads.every(r=>r.cols==='updated_at'));
+  // An unchanged read must replay the merge, not simply return success.
+  study.sessions.push({id:'local'});
+  assert.equal(await ctx.syncUserStudyState(),true);
+  assert.ok(scheduled.length>0);assert.equal(study.sessions.length,2);
+  study.notes.push({id:'second'});
+  studyRows.get('u1').lesson_progress.second={learned:true,mastery:4,updatedAtMs:2};
+  studyRows.get('u1').updated_at='2026-12-22T00:00:02Z';
+  studyReads.length=0;assert.equal(await ctx.syncUserStudyState(),true);
+  assert.equal(studyReads.length,2);assert.equal(study.notes[1].mastery,4);
+  assert.ok(study.sessions.some(s=>s.id==='local'));assert.ok(scheduled.length>0);
+  // Realtime is authoritative even if the revision timestamp is unchanged.
+  studyRows.get('u1').sessions.push({id:'same-stamp'});
+  await ctx.syncUserStudyState(true,true);
+  assert.ok(study.sessions.some(s=>s.id==='same-stamp'));
+  // A realtime invalidation during a metadata request cannot repopulate a stale snapshot.
+  let trailingJob;
+  afterStudyRead=()=>{studyRows.get('u1').sessions.push({id:'during-probe'});trailingJob=ctx.syncUserStudyState(true,true);};
+  await ctx.syncUserStudyState();await trailingJob;
+  assert.ok(study.sessions.some(s=>s.id==='during-probe'));
+  // A manual read and the 24-hour reconciliation still fetch full state.
+  studyReads.length=0;await ctx.syncUserStudyState(false);
+  assert.equal(studyReads[0].cols,'sessions,reviews,lesson_progress,intervals,updated_at');
+  clock+=24*60*60*1000;
+  studyReads.length=0;await ctx.syncUserStudyState();
+  assert.equal(studyReads[0].cols,'sessions,reviews,lesson_progress,intervals,updated_at');
+  studyReads.length=0;studyFail=true;assert.equal(await ctx.syncUserStudyState(),false);
+  assert.equal(study.sessions.length,4);assert.equal(await ctx.syncUserStudyState(),true);
+  // A different account must never reuse the previous account's snapshot.
+  user='u2';study.sessions=[];study.reviews=[];study.notes=[];
+  studyRows.set('u2',{updated_at:'2026-12-22T00:00:02Z',sessions:[{id:'other'}],reviews:[],lesson_progress:{},intervals:[1,3]});
+  studyReads.length=0;assert.equal(await ctx.syncUserStudyState(),true);
+  assert.equal(studyReads.length,1);assert.equal(study.sessions[0].id,'other');
+  // Deletion must not be mistaken for unchanged; never use cached previous state.
+  studyRows.delete('u2');study.sessions=[];study.reviews=[];studyReads.length=0;
+  assert.equal(await ctx.syncUserStudyState(),true);assert.equal(study.sessions.length,0);
+  assert.equal(writes,0);
+  studyRows.set('u2',{updated_at:'2026-12-22T00:00:03Z',sessions:[{id:'other'}],reviews:[],lesson_progress:{},intervals:[1,3]});
+  await ctx.syncUserStudyState();
+  // Late reply from a prior scope is ignored.
+  afterStudyRead=()=>{user='u3';};assert.equal(await ctx.syncUserStudyState(),false);
+  assert.equal(study.sessions[0].id,'other');
+  console.log('PASS study state revision probe, changed rows, local pending, realtime and account isolation');
   project='p1'; user='u1';
   // Exercise the real app coordinator with spy functions and a deterministic clock.
   let groups=0, noteFinished=false, releases=[];
