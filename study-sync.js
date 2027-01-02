@@ -7,6 +7,13 @@ let studySyncOnline = false;
 let studyStatePushTimer = null;
 let studyStateDirty = false;
 let lastStudyStateUpdatedAtMs = 0;
+// Only a successfully read server snapshot may skip a full download.
+let studyStateReadSnapshot = null;
+let studyStateReadEpoch = 0;
+function invalidateStudyStateRead() {
+  studyStateReadSnapshot = null;
+  studyStateReadEpoch++;
+}
 
 function isMissingTableErr(err) {
   const code = String(err?.code || '');
@@ -205,6 +212,7 @@ async function pushUserStudyState() {
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return false;
   studyStateDirty = false;
+  invalidateStudyStateRead();
   try {
     const payload = {
       user_id: currentUser.id,
@@ -236,6 +244,7 @@ async function pushUserStudyState() {
 }
 
 function syncUserStudyState(silent = true, trailing = false) {
+  if (trailing || !silent) invalidateStudyStateRead();
   return runCloudSync('user_study_state', () => syncUserStudyStateImpl(silent), trailing);
 }
 async function syncUserStudyStateImpl(silent = true) {
@@ -243,12 +252,29 @@ async function syncUserStudyStateImpl(silent = true) {
   if (!client || !currentUser || studySyncMissingTables) return false;
   const scope = cloudSyncScope();
   try {
-    const { data, error } = await client
-      .from('user_study_state')
-      .select('sessions,reviews,lesson_progress,intervals,updated_at')
-      .eq('user_id', currentUser.id)
-      .maybeSingle();
-    if (cloudSyncScope() !== scope) return false;
+    const epoch = studyStateReadEpoch;
+    const userId = currentUser.id;
+    const cached = studyStateReadSnapshot;
+    let result;
+    if (cached?.scope === scope && Date.now() - cached.fullAt < 24 * 60 * 60 * 1000) {
+      const probe = await client.from('user_study_state').select('updated_at').eq('user_id', userId).maybeSingle();
+      if (cloudSyncScope() !== scope) return false;
+      if (probe.error || !probe.data) result = probe;
+      else if (epoch === studyStateReadEpoch && probe.data.updated_at === cached.data.updated_at) {
+        result = { data: structuredClone(cached.data), error: null };
+      }
+    }
+    if (!result) {
+      result = await client.from('user_study_state')
+        .select('sessions,reviews,lesson_progress,intervals,updated_at')
+        .eq('user_id', userId).maybeSingle();
+      if (cloudSyncScope() !== scope) return false;
+      if (!result.error && epoch === studyStateReadEpoch && typeof result.data?.updated_at === 'string' &&
+          Number.isFinite(Date.parse(result.data.updated_at))) {
+        studyStateReadSnapshot = { scope, data: structuredClone(result.data), fullAt: Date.now() };
+      }
+    }
+    const { data, error } = result;
     if (error) {
       if (isMissingTableErr(error)) {
         studySyncMissingTables = true;
@@ -257,6 +283,7 @@ async function syncUserStudyStateImpl(silent = true) {
       }
       throw error;
     }
+    if (!data && epoch === studyStateReadEpoch) studyStateReadSnapshot = null;
     studySyncMissingTables = false;
     studySyncOnline = true;
     if (!data) {
