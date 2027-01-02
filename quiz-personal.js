@@ -799,16 +799,45 @@ function pqEditorBusy(row){
     (typeof pqUploading!=='undefined'&&[...pqUploading].some(t=>t.row===row))||
     !!window.getSelection?.()?.toString();
 }
-function pqFollow(){
+// Throttle only background reads. Explicit refresh, submission, recovery and writes
+// still use pqFetch/pqDrain directly, including pending-draft conflict handling.
+let pqAutoPollState=null;
+function pqAutoPoll(qz,foreground=false){
+  pqEnsureSessionScope();
+  if(!currentUser?.id||!qz?.id)return;
+  const scope=JSON.stringify([pqSessionProject,pqSessionUser,pqGeneration,qz.id,quizState.mode]);
+  if(pqAutoPollState?.scope!==scope)pqAutoPollState={scope,next:0,last:-Infinity,failures:0,job:null};
+  const state=pqAutoPollState,now=Date.now();
+  if(state.job)return state.job;
+  // Focus/visibility can refresh early after 12s, but cannot bypass error cooldown.
+  if(now<state.next&&(!foreground||state.failures||now-state.last<12000))return;
+  const previous=pqServerRows.get(qz.id),progress=pqProgressRows.get(qz.id);
+  state.last=now;
+  state.job=pqFetch(qz,true,true).then(ok=>{
+    if(pqAutoPollState!==state)return ok;
+    const changed=previous!==pqServerRows.get(qz.id)||progress!==pqProgressRows.get(qz.id);
+    state.failures=ok?0:Math.min(state.failures+1,3);
+    // No change: 60s. Fresh data: 12s. Failure: 60/120/240s, bounded.
+    state.next=Date.now()+(ok?(changed?12000:60000):60000*2**(state.failures-1));
+    return ok;
+  }).finally(()=>{state.job=null;});
+  return state.job;
+}
+function pqFollow(foreground=false){
   if(page!=='review'||quizState.mode!=='personal'||pqBusy||document.hidden||navigator.onLine===false)return;
   const qz=quizById(quizState.activeId),row=qz?.shared&&pqOwn(qz);
   if(!row||row._pending||pqEditorBusy(row))return;
-  return pqFetch(qz,true,true);
+  return pqAutoPoll(qz,foreground);
 }
+function pqFollowGroup(foreground=false){
+  const qz=quizById(quizState.activeId);
+  if(page==='review'&&qz?.personalFirst&&qz.shared&&navigator.onLine!==false&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))return pqAutoPoll(qz,foreground);
+}
+function pqForeground(){return quizState.mode==='personal'?pqFollow(true):pqFollowGroup(true);}
 setInterval(pqFollow,6000);
-window.addEventListener('focus',pqFollow);
-document.addEventListener('visibilitychange',pqFollow);
-document.addEventListener('focusout',ev=>{if(ev.target.id==='pqReason')setTimeout(pqFollow,250);});
+window.addEventListener('focus',pqForeground);
+document.addEventListener('visibilitychange',pqForeground);
+document.addEventListener('focusout',ev=>{if(ev.target.id==='pqReason')setTimeout(()=>pqFollow(true),250);});
 // Refresh member progress without disrupting an in-progress answer editor.
-setInterval(()=>{const qz=quizById(quizState.activeId);if(page==='review'&&qz?.personalFirst&&qz.shared&&navigator.onLine!==false&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))return pqFetch(qz,true,true);},12000);
+setInterval(pqFollowGroup,12000);
 
