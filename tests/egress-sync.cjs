@@ -193,7 +193,7 @@ async function run() {
   project='study'; user='u1'; ctx=context();
   const study = {sessions:[],reviews:[],notes:[{id:'lesson'}],intervals:[1,3]};
   const studyRows = new Map([['u1',{updated_at:'2026-12-22T00:00:01Z',sessions:[{id:'session',detail:'S'.repeat(100000)}],reviews:[{id:'review',detail:'R'.repeat(100000)}],lesson_progress:{lesson:{learned:true,mastery:2,updatedAtMs:1}},intervals:[1,3,7]}]]);
-  const studyReads=[]; let studyFail=false, afterStudyRead=null, writes=0;
+  const studyReads=[]; let studyFail=false, afterStudyRead=null, writes=0, lastWrite=null;
   const studyClient={from(table){assert.equal(table,'user_study_state');return {
     select(cols){return {eq(column,id){assert.equal(column,'user_id');return {async maybeSingle(){
       if(studyFail){studyFail=false;return {error:Error('offline')};}
@@ -203,9 +203,10 @@ async function run() {
       if(afterStudyRead){const f=afterStudyRead;afterStudyRead=null;await f();}
       return {data,error:null};
     }}}};},
-    upsert(){writes++;return {select:async()=>({data:[{updated_at:'2026-12-22T00:00:01Z'}]})};}
+    upsert(payload){writes++;lastWrite=structuredClone(payload);return {select:async()=>({data:[{updated_at:'2026-12-22T00:00:01Z'}]})};}
   };}};
-  const scheduled=[];
+  const scheduled=[], studyEvents={};
+  ctx.window.addEventListener=(name,fn)=>{studyEvents[name]=fn};
   Object.assign(ctx,{S:study,getSbClient:()=>studyClient,dlg:{open:false},persist:async()=>{},render(){},toast(){},
     setTimeout:fn=>{scheduled.push(fn);return scheduled.length},clearTimeout(){}});
   vm.runInContext(eventCode,ctx);
@@ -223,7 +224,7 @@ async function run() {
   studyRows.get('u1').lesson_progress.second={learned:true,mastery:4,updatedAtMs:2};
   studyRows.get('u1').updated_at='2026-12-22T00:00:02Z';
   studyReads.length=0;assert.equal(await ctx.syncUserStudyState(),true);
-  assert.equal(studyReads.length,2);assert.equal(study.notes[1].mastery,4);
+  assert.ok(studyReads.length>=1 && studyReads.length<=2);assert.equal(study.notes[1].mastery,4);
   assert.ok(study.sessions.some(s=>s.id==='local'));assert.ok(scheduled.length>0);
   // Realtime is authoritative even if the revision timestamp is unchanged.
   studyRows.get('u1').sessions.push({id:'same-stamp'});
@@ -234,10 +235,10 @@ async function run() {
   afterStudyRead=()=>{studyRows.get('u1').sessions.push({id:'during-probe'});trailingJob=ctx.syncUserStudyState(true,true);};
   await ctx.syncUserStudyState();await trailingJob;
   assert.ok(study.sessions.some(s=>s.id==='during-probe'));
-  // A manual read and the 24-hour reconciliation still fetch full state.
+  // A manual read and the bounded five-minute reconciliation still fetch full state.
   studyReads.length=0;await ctx.syncUserStudyState(false);
   assert.equal(studyReads[0].cols,'sessions,reviews,lesson_progress,intervals,updated_at');
-  clock+=24*60*60*1000;
+  clock+=5*60*1000;
   studyReads.length=0;await ctx.syncUserStudyState();
   assert.equal(studyReads[0].cols,'sessions,reviews,lesson_progress,intervals,updated_at');
   studyReads.length=0;studyFail=true;assert.equal(await ctx.syncUserStudyState(),false);
@@ -257,6 +258,69 @@ async function run() {
   afterStudyRead=()=>{user='u3';};assert.equal(await ctx.syncUserStudyState(),false);
   assert.equal(study.sessions[0].id,'other');
   console.log('PASS study state revision probe, changed rows, local pending, realtime and account isolation');
+  // A missed realtime event and identical timestamp must never let a stale cache
+  // prepare an outbound whole-row write that removes a remote session.
+  user='u4';study.sessions=[];study.reviews=[];study.notes=[];study.intervals=[1,3];
+  studyRows.set('u4',{updated_at:'2026-12-22T00:00:04Z',sessions:[{id:'A'}],reviews:[],lesson_progress:{},intervals:[1,3]});
+  await ctx.syncUserStudyState();await ctx.syncUserStudyState();
+  studyRows.get('u4').sessions.push({id:'B'});
+  study.sessions.push({id:'C'});
+  assert.equal(await ctx.syncUserStudyState(),true);
+  assert.equal(await ctx.pushUserStudyState(),true);
+  assert.ok(lastWrite.sessions.some(x=>x.id==='B'),'remote B must be in actual outbound write');
+  assert.ok(lastWrite.sessions.some(x=>x.id==='C'),'local C must be in actual outbound write');
+  console.log('PASS lost realtime, same revision, actual outbound payload preserves B and C');
+  // Direct save after warm read must reconcile, even without an intervening sync.
+  user='u5';study.sessions=[];study.reviews=[];study.notes=[];study.intervals=[1,3];
+  studyRows.set('u5',{updated_at:'2026-12-22T00:00:05Z',sessions:[{id:'A'},{id:'remove'}],reviews:[{id:'old-review'}],lesson_progress:{},intervals:[1,3]});
+  await ctx.syncUserStudyState();await ctx.syncUserStudyState();
+  studyRows.get('u5').sessions.push({id:'remote-new'});
+  studyRows.get('u5').reviews.push({id:'remote-review'});
+  study.sessions=study.sessions.filter(x=>x.id!=='remove');study.sessions.push({id:'direct-local'});
+  study.intervals=[1,4,9];
+  const writesBefore=writes;studyFail=true;
+  assert.equal(await ctx.pushUserStudyState(),false);assert.equal(writes,writesBefore);
+  // Failed preflight must not lose the reference used to protect a retry.
+  assert.equal(await ctx.pushUserStudyState(),true);
+  assert.deepEqual(Array.from(lastWrite.sessions,x=>x.id).sort(),['A','direct-local','remote-new']);
+  assert.ok(lastWrite.reviews.some(x=>x.id==='remote-review'));
+  assert.deepEqual(Array.from(lastWrite.intervals),[1,4,9]);
+  console.log('PASS direct save, failed preflight retry, intentional deletion and intervals');
+  // A successful preflight response that belongs to an old account authorizes no write.
+  user='u7';study.sessions=[];study.reviews=[];study.notes=[];study.intervals=[1,3];
+  studyRows.set('u7',{updated_at:'2026-12-22T00:00:07Z',sessions:[{id:'owner'}],reviews:[],lesson_progress:{},intervals:[1,3]});
+  await ctx.syncUserStudyState();
+  const beforeScopeWrite=writes;afterStudyRead=()=>{user='u8';};
+  assert.equal(await ctx.pushUserStudyState(),false);assert.equal(writes,beforeScopeWrite);
+  // Reconnecting forces full reconciliation even if the server revision did not move.
+  user='u9';study.sessions=[];study.reviews=[];study.notes=[];study.intervals=[1,3];
+  studyRows.set('u9',{updated_at:'2026-12-22T00:00:09Z',sessions:[{id:'before'}],reviews:[],lesson_progress:{},intervals:[1,3]});
+  await ctx.syncUserStudyState();await ctx.syncUserStudyState();
+  studyRows.get('u9').sessions.push({id:'reconnected'});
+  studyEvents.online();await ctx.syncUserStudyState();
+  assert.ok(study.sessions.some(x=>x.id==='reconnected'));
+  // Data changing during preflight cannot authorize an obsolete write.
+  const beforeRace=writes;
+  afterStudyRead=()=>{studyEvents.online();};
+  assert.equal(await ctx.pushUserStudyState(),false);assert.equal(writes,beforeRace);
+  assert.equal(await ctx.pushUserStudyState(),true);
+  console.log('PASS scoped preflight, online full reconciliation and invalidation race');
+
+  // A changing account should not pay a second metadata request every time.
+  user='u6';study.sessions=[];study.reviews=[];study.notes=[];study.intervals=[1,3];
+  studyRows.set('u6',{updated_at:'2026-12-22T00:00:10Z',sessions:[{id:'seed'}],reviews:[],lesson_progress:{},intervals:[1,3]});
+  await ctx.syncUserStudyState();studyReads.length=0;
+  for(let i=0;i<5;i++){
+    const row=studyRows.get('u6');row.updated_at='2026-12-22T00:00:'+String(11+i)+'Z';row.sessions.push({id:'new'+i});
+    assert.equal(await ctx.syncUserStudyState(),true);
+    assert.ok(study.sessions.some(x=>x.id==='new'+i));
+  }
+  console.log('study changing 5 refreshes requests='+studyReads.length+' bytes='+studyReads.reduce((n,r)=>n+r.bytes,0));
+  assert.ok(studyReads.length<=6);
+  await ctx.syncUserStudyState();studyReads.length=0;await ctx.syncUserStudyState();
+  assert.equal(studyReads.length,1);assert.equal(studyReads[0].cols,'updated_at');
+
+
   project='p1'; user='u1';
   // Exercise the real app coordinator with spy functions and a deterministic clock.
   let groups=0, noteFinished=false, releases=[];
