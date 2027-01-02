@@ -7,6 +7,16 @@ let studySyncOnline = false;
 let studyStatePushTimer = null;
 let studyStateDirty = false;
 let lastStudyStateUpdatedAtMs = 0;
+// Only a successfully read server snapshot may skip a full download.
+let studyStateReadSnapshot = null;
+// Retain the last complete read for write reconciliation even after invalidation.
+let studyStateWriteBase = null;
+let studyStateReadEpoch = 0;
+const STUDY_STATE_FULL_REFRESH_MS = 5 * 60 * 1000;
+function invalidateStudyStateRead() {
+  studyStateReadSnapshot = null;
+  studyStateReadEpoch++;
+}
 
 function isMissingTableErr(err) {
   const code = String(err?.code || '');
@@ -204,50 +214,31 @@ async function pushUserStudyState() {
   }
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return false;
+  const scope = cloudSyncScope();
+  const cached = studyStateWriteBase?.scope === scope ? studyStateWriteBase : null;
   studyStateDirty = false;
+  invalidateStudyStateRead();
   try {
-    const payload = {
+    // A cached read is not sufficient authority for a whole-row upsert.
+    if (cached && !await syncUserStudyStateImpl(true, cached.data)) {
+      if (cloudSyncScope() === scope) studyStateDirty = true;
+      return false;
+    }
+    if (cloudSyncScope() !== scope) return false;
+    invalidateStudyStateRead();
+    const writeBase = studyStateWriteBase;
+    const writeEpoch = studyStateReadEpoch;
+    const payload = structuredClone({
       user_id: currentUser.id,
       sessions: (S.sessions || []).filter(x => x && !x.demo),
       reviews: (S.reviews || []).filter(x => x && !x.demo),
       lesson_progress: buildLessonProgressSnapshot(),
       intervals: Array.isArray(S.intervals) && S.intervals.length ? S.intervals : [1, 3, 7, 14, 30]
-    };
+    });
     const { data, error } = await client
       .from('user_study_state')
       .upsert(payload, { onConflict: 'user_id' })
       .select('updated_at');
-    if (error) {
-      if (isMissingTableErr(error)) {
-        studySyncMissingTables = true;
-        studySyncOnline = false;
-        return false;
-      }
-      throw error;
-    }
-    const row = Array.isArray(data) ? data[0] : null;
-    if (row?.updated_at) lastStudyStateUpdatedAtMs = Date.parse(row.updated_at) || Date.now();
-    studySyncOnline = true;
-    return true;
-  } catch {
-    studyStateDirty = true;
-    return false;
-  }
-}
-
-function syncUserStudyState(silent = true, trailing = false) {
-  return runCloudSync('user_study_state', () => syncUserStudyStateImpl(silent), trailing);
-}
-async function syncUserStudyStateImpl(silent = true) {
-  const client = getSbClient();
-  if (!client || !currentUser || studySyncMissingTables) return false;
-  const scope = cloudSyncScope();
-  try {
-    const { data, error } = await client
-      .from('user_study_state')
-      .select('sessions,reviews,lesson_progress,intervals,updated_at')
-      .eq('user_id', currentUser.id)
-      .maybeSingle();
     if (cloudSyncScope() !== scope) return false;
     if (error) {
       if (isMissingTableErr(error)) {
@@ -257,13 +248,92 @@ async function syncUserStudyStateImpl(silent = true) {
       }
       throw error;
     }
+    const row = Array.isArray(data) ? data[0] : null;
+    if (row?.updated_at) {
+      lastStudyStateUpdatedAtMs = Date.parse(row.updated_at) || Date.now();
+      // The acknowledged payload is known for deletion reconciliation, but
+      // must never serve as a cached server read.
+      if (studyStateWriteBase === writeBase && studyStateReadEpoch === writeEpoch) {
+        studyStateWriteBase = { scope, data: { ...payload, updated_at: row.updated_at } };
+      }
+    }
+    studySyncOnline = true;
+    return true;
+  } catch {
+    if (cloudSyncScope() === scope) studyStateDirty = true;
+    return false;
+  }
+}
+
+function syncUserStudyState(silent = true, trailing = false) {
+  if (trailing || !silent) invalidateStudyStateRead();
+  return runCloudSync('user_study_state', () => syncUserStudyStateImpl(silent), trailing);
+}
+function studyStateHasLocalChanges(data) {
+  if (studyStateDirty) return true;
+  for (const field of ['sessions', 'reviews']) {
+    const known = new Set((Array.isArray(data[field]) ? data[field] : []).filter(Boolean).map(item => item.id));
+    if ((S[field] || []).some(item => item && !item.demo && !known.has(item.id))) return true;
+  }
+  return Object.entries(buildLessonProgressSnapshot()).some(([id, progress]) =>
+    progress.updatedAtMs > Number(data.lesson_progress?.[id]?.updatedAtMs || 0));
+}
+
+async function syncUserStudyStateImpl(silent = true, beforeWrite = null) {
+  const client = getSbClient();
+  if (!client || !currentUser || studySyncMissingTables) return false;
+  const scope = cloudSyncScope();
+  try {
+    const epoch = studyStateReadEpoch;
+    const userId = currentUser.id;
+    const cached = studyStateReadSnapshot;
+    let result;
+    if (!beforeWrite && cached?.scope === scope && !cached.changing &&
+        !studyStateHasLocalChanges(cached.data) &&
+        Date.now() - cached.fullAt < STUDY_STATE_FULL_REFRESH_MS) {
+      const probe = await client.from('user_study_state').select('updated_at').eq('user_id', userId).maybeSingle();
+      if (cloudSyncScope() !== scope) return false;
+      if (probe.error || !probe.data) result = probe;
+      else if (epoch === studyStateReadEpoch && probe.data.updated_at === cached.data.updated_at &&
+          !studyStateHasLocalChanges(cached.data)) {
+        result = { data: structuredClone(cached.data), error: null };
+      }
+    }
+    if (!result) {
+      result = await client.from('user_study_state')
+        .select('sessions,reviews,lesson_progress,intervals,updated_at')
+        .eq('user_id', userId).maybeSingle();
+      if (cloudSyncScope() !== scope) return false;
+      if (!result.error && epoch === studyStateReadEpoch && typeof result.data?.updated_at === 'string' &&
+          Number.isFinite(Date.parse(result.data.updated_at))) {
+        // After a changed revision, use one direct read next time. Resume probes
+        // once a full read observes a stable revision again.
+        const changing = cached?.scope === scope && cached.data.updated_at !== result.data.updated_at;
+        studyStateReadSnapshot = { scope, data: structuredClone(result.data), fullAt: Date.now(), changing };
+        studyStateWriteBase = studyStateReadSnapshot;
+      }
+    }
+    if (beforeWrite && epoch !== studyStateReadEpoch) return false;
+    const { data, error } = result;
+    if (error) {
+      if (isMissingTableErr(error)) {
+        studySyncMissingTables = true;
+        studySyncOnline = false;
+        return false;
+      }
+      throw error;
+    }
+    if (!data && epoch === studyStateReadEpoch) {
+      studyStateReadSnapshot = null;
+      studyStateWriteBase = null;
+    }
     studySyncMissingTables = false;
     studySyncOnline = true;
     if (!data) {
       const hasLocal = (S.sessions || []).some(x => x && !x.demo) ||
         (S.reviews || []).some(x => x && !x.demo) ||
         Object.keys(buildLessonProgressSnapshot()).length > 0;
-      if (hasLocal) pushUserStudyState().catch(() => {});
+      if (hasLocal && !beforeWrite) pushUserStudyState().catch(() => {});
       return true;
     }
 
@@ -271,14 +341,23 @@ async function syncUserStudyStateImpl(silent = true) {
     let changed = false;
     let needsPush = false;
 
-    const sMerge = mergeById((S.sessions || []).filter(x => x && !x.demo), Array.isArray(data.sessions) ? data.sessions : []);
+    // An edit can deliberately remove an already known record. Before a write,
+    // preserve that removal, but still reconcile records added by another device.
+    const incoming = field => {
+      const rows = Array.isArray(data[field]) ? data[field] : [];
+      if (!beforeWrite) return rows;
+      const known = new Set((Array.isArray(beforeWrite[field]) ? beforeWrite[field] : []).filter(Boolean).map(x => x.id));
+      const local = new Set((S[field] || []).filter(x => x && !x.demo).map(x => x.id));
+      return rows.filter(x => x && (!known.has(x.id) || local.has(x.id)));
+    };
+    const sMerge = mergeById((S.sessions || []).filter(x => x && !x.demo), incoming('sessions'));
     if (sMerge.merged.length !== (S.sessions || []).filter(x => x && !x.demo).length) {
       S.sessions = [...(S.sessions || []).filter(x => x && x.demo), ...sMerge.merged];
       changed = true;
     }
     if (sMerge.localAdded) needsPush = true;
 
-    const rMerge = mergeById((S.reviews || []).filter(x => x && !x.demo), Array.isArray(data.reviews) ? data.reviews : []);
+    const rMerge = mergeById((S.reviews || []).filter(x => x && !x.demo), incoming('reviews'));
     if (rMerge.merged.length !== (S.reviews || []).filter(x => x && !x.demo).length) {
       S.reviews = [...(S.reviews || []).filter(x => x && x.demo), ...rMerge.merged];
       changed = true;
@@ -310,7 +389,8 @@ async function syncUserStudyStateImpl(silent = true) {
       }
     }
 
-    if (Array.isArray(data.intervals) && data.intervals.length && cloudTs > lastStudyStateUpdatedAtMs) {
+    if (Array.isArray(data.intervals) && data.intervals.length && cloudTs > lastStudyStateUpdatedAtMs &&
+        (!beforeWrite || JSON.stringify(S.intervals) === JSON.stringify(beforeWrite.intervals))) {
       if (JSON.stringify(data.intervals) !== JSON.stringify(S.intervals)) {
         S.intervals = data.intervals;
         changed = true;
@@ -322,7 +402,8 @@ async function syncUserStudyStateImpl(silent = true) {
       await persist();
       if (!dlg.open && !['pqReason','quizExplEditor'].includes(document.activeElement?.id)) render();
     }
-    if (needsPush) scheduleStudyStateSync(300);
+    if (cloudSyncScope() !== scope || (beforeWrite && epoch !== studyStateReadEpoch)) return false;
+    if (needsPush && !beforeWrite) scheduleStudyStateSync(300);
     if (!silent) toast('Đã đồng bộ tiến độ & lịch sử ôn tập!');
     return true;
   } catch (err) {
@@ -335,11 +416,14 @@ function connectStudySyncStreams(force = false) {
   const client = getSbClient();
   if (!client || !currentUser || studySyncMissingTables) return;
   if (!force && studySyncChannel && ['joined', 'joining'].includes(studySyncChannel.state)) return;
+  const reconnect = Boolean(studySyncChannel);
   if (studySyncChannel) {
     try { client.removeChannel(studySyncChannel); } catch {}
     studySyncChannel = null;
   }
   try {
+    const scope = cloudSyncScope();
+    let subscribed = false;
     studySyncChannel = client
       .channel('cobala-user-study-sync')
       .on(
@@ -353,13 +437,18 @@ function connectStudySyncStreams(force = false) {
         () => { syncUserStudyState(true, true); }
       )
       .subscribe(status => {
-        if (status === 'SUBSCRIBED') studySyncOnline = true;
+        if (status === 'SUBSCRIBED' && cloudSyncScope() === scope) {
+          studySyncOnline = true;
+          if (reconnect || subscribed) syncUserStudyState(true, true);
+          subscribed = true;
+        }
       });
   } catch {}
 }
 
 if (typeof window !== 'undefined' && !window._cblStudySyncUnloadBound) {
   window._cblStudySyncUnloadBound = true;
+  window.addEventListener('online', invalidateStudyStateRead);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && studyStateDirty) {
       pushUserStudyState().catch(() => {});
