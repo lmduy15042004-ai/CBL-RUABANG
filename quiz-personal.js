@@ -425,6 +425,20 @@ async function pqSend(snapshot){
   if(!data?.[0]?.updated_at)throw {code:'40001'};
   return data[0].updated_at;
 }
+// A lost response can leave a committed operation followed by a CAS conflict.
+// Confirm only the exact operation; never fetch another member's payload.
+async function pqCommittedStamp(snapshot){
+  try{
+    const {quiz_id,icon_id,user_id,_pending}=snapshot;
+    const result=await quizCloudRequest(getSbClient().from('quiz_personal_attempts')
+      .select('updated_at,sync_id:payload->>_syncId')
+      .eq('quiz_id',quiz_id).eq('icon_id',icon_id).eq('user_id',user_id));
+    const row=result.data?.[0];
+    if(result.error||result.data?.length!==1||row?.sync_id!==_pending.id||
+       typeof row.updated_at!=='string'||!Number.isFinite(Date.parse(row.updated_at)))return null;
+    return row.updated_at;
+  }catch{return null;}
+}
 function pqDrain(row){
   const key=pqKey(row.quiz_id,row.icon_id), generation=pqGeneration;
   pqCancel(key);
@@ -442,7 +456,17 @@ function pqDrain(row){
       const snapshot=structuredClone(row);
       snapshot.payload._syncId=snapshot._pending.id;
       try{
-        const stamp=await pqSend(snapshot);
+        let stamp;
+        try{stamp=await pqSend(snapshot);}
+        catch(e){
+          if(!active()||!['40001','23505'].includes(e.code)||pqFailures.get(key)?.id!==snapshot._pending.id)throw e;
+          const before=pqServer(snapshot);
+          stamp=await pqCommittedStamp(snapshot);
+          if(!active())return false;
+          const current=pqServer(snapshot);
+          // A newer concurrent read must not be replaced by an older acknowledgement.
+          if(!stamp||(current!==before&&current?.updated_at!==stamp))throw e;
+        }
         if(!active())return false;
         delete snapshot._pending;
         snapshot.updated_at=stamp;
@@ -461,7 +485,7 @@ function pqDrain(row){
         else{
           const count=(pqFailures.get(key)?.count||0)+1;
           const delay=[3000,10000,30000,60000][Math.min(count-1,3)];
-          pqFailures.set(key,{count,delay,message:quizCloudError(e)});
+          pqFailures.set(key,{count,delay,id:snapshot._pending.id,message:quizCloudError(e)});
           pqSchedule(row,delay);
         }
         return false;
