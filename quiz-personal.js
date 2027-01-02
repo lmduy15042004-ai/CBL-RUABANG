@@ -113,6 +113,7 @@ function pqSyncStatus(qz,quiet=false){
   if(quiet&&(!row._pending||!pqFailures.has(key)))return storage;
   if(!row._pending)return storage+(pqServer(row)?'Đã đồng bộ.':'Chưa xác nhận với máy chủ.');
   const error=pqFailures.get(key);
+  if(error?.checking)return storage+'Đang xác minh lần lưu trước…';
   if(error)return storage+error.message+' Sẽ tự thử lại sau '+error.delay/1000+' giây.';
   return storage+(pqQueues.has(key)?'Đang đồng bộ…':storage?'Chờ đồng bộ.':'Đã lưu trên máy, chờ đồng bộ.');
 }
@@ -329,12 +330,20 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
       if(local._pending){
         pqSetRow(local);
         if(!pqQueues.has(key)){
+          const failed=pqFailures.get(key)?.snapshot;
           if(server?.payload?._syncId===local._pending.id){
             pqCancel(key);pqConflicts.delete(key);pqFailures.delete(key);
             delete local._pending;
             local.updated_at=server.updated_at;
             local.payload._syncId=server.payload._syncId;
             pqWriteLocal(local);
+          }else if(failed&&failed._pending.base===local._pending.base&&
+                   server?.payload?._syncId===failed._pending.id&&
+                   typeof server.updated_at==='string'&&Number.isFinite(Date.parse(server.updated_at))){
+            // A full read confirmed the prior operation, not the newer local edits.
+            pqConflicts.delete(key);pqFailures.delete(key);
+            local._pending.base=server.updated_at;
+            pqWriteLocal(local);pqSchedule(local,1500);
           }else if(local._pending.base!==(server?.updated_at||null)){
             pqCancel(key);pqConflicts.add(key);
           }else if(!pqTimers.has(key))pqSchedule(local,1500);
@@ -432,9 +441,9 @@ async function pqCommittedStamp(snapshot){
     const {quiz_id,icon_id,user_id,_pending}=snapshot;
     const result=await quizCloudRequest(getSbClient().from('quiz_personal_attempts')
       .select('updated_at,sync_id:payload->>_syncId')
-      .eq('quiz_id',quiz_id).eq('icon_id',icon_id).eq('user_id',user_id));
+      .eq('quiz_id',quiz_id).eq('icon_id',icon_id).eq('user_id',user_id),5000);
     const row=result.data?.[0];
-    if(result.error||result.data?.length!==1||row?.sync_id!==_pending.id||
+    if(result.error||!Array.isArray(result.data)||result.data.length!==1||row?.sync_id!==_pending.id||
        typeof row.updated_at!=='string'||!Number.isFinite(Date.parse(row.updated_at)))return null;
     return row.updated_at;
   }catch{return null;}
@@ -453,21 +462,29 @@ function pqDrain(row){
   const job=Promise.resolve().then(async()=>{
     while(active() && row._pending && !pqConflicts.has(key)){
       if(pqNoteTimers.has(row))pqWriteLocal(row);
-      const snapshot=structuredClone(row);
+      // Finish the uncertain operation before sending edits made after its lost reply.
+      // The failed snapshot is isolated from the mutable local draft.
+      const failed=pqFailures.get(key)?.snapshot;
+      const snapshot=failed&&failed._pending.base===row._pending.base?failed:structuredClone(row);
       snapshot.payload._syncId=snapshot._pending.id;
       try{
         let stamp;
         try{stamp=await pqSend(snapshot);}
         catch(e){
           if(!active()||!['40001','23505'].includes(e.code)||pqFailures.get(key)?.id!==snapshot._pending.id)throw e;
-          const before=pqServer(snapshot);
-          stamp=await pqCommittedStamp(snapshot);
+          const before=pqServer(snapshot),failure=pqFailures.get(key);
+          failure.checking=true;pqNotify(row);
+          try{stamp=await pqCommittedStamp(snapshot);}
+          finally{failure.checking=false;}
           if(!active())return false;
           const current=pqServer(snapshot);
           // A newer concurrent read must not be replaced by an older acknowledgement.
           if(!stamp||(current!==before&&current?.updated_at!==stamp))throw e;
         }
         if(!active())return false;
+        // A successful RPC can also acknowledge an older revision after a concurrent read.
+        const observed=pqServer(snapshot)?.updated_at||null;
+        if(observed!==snapshot._pending.base&&observed!==stamp)throw {code:'40001'};
         delete snapshot._pending;
         snapshot.updated_at=stamp;
         const rows=pqServerRows.get(row.quiz_id)||[];
@@ -485,7 +502,9 @@ function pqDrain(row){
         else{
           const count=(pqFailures.get(key)?.count||0)+1;
           const delay=[3000,10000,30000,60000][Math.min(count-1,3)];
-          pqFailures.set(key,{count,delay,id:snapshot._pending.id,message:quizCloudError(e)});
+          // A transport failure is ambiguous; a definite SQL error is not.
+          const uncertain=failed===snapshot||!e?.code||/^(08|57P0[123]|PGRST00)/.test(e.code);
+          pqFailures.set(key,{count,delay,id:snapshot._pending.id,snapshot:uncertain?snapshot:null,message:quizCloudError(e)});
           pqSchedule(row,delay);
         }
         return false;
