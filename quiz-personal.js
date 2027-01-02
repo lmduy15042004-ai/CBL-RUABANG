@@ -243,20 +243,33 @@ function pqSchedule(row,ms){
   const timer=setTimeout(()=>{pqTimers.delete(key);return pqDrain(row);},ms);
   pqTimers.set(key,{timer,row});
 }
-function pqFetch(qz, renderAfter=false, poll=false) {
+function pqFetchOutcome(qz, renderAfter=false, poll=false) {
   pqEnsureSessionScope();
   const key = (currentUser?.id || '') + ':' + qz.id;
-  if (pqFetchJobs.has(key)) return pqFetchJobs.get(key);
-  const job = pqFetchImpl(qz, renderAfter,poll).finally(()=>{if(pqFetchJobs.get(key)===job)pqFetchJobs.delete(key);});
-  pqFetchJobs.set(key,job);
+  let job=pqFetchJobs.get(key);
+  if(!job){
+    job=pqFetchImpl(qz,renderAfter,poll).finally(()=>{if(pqFetchJobs.get(key)===job)pqFetchJobs.delete(key);});
+    pqFetchJobs.set(key,job);
+  }
   return job;
+}
+function pqFetch(qz,renderAfter=false,poll=false){
+  const job=pqFetchOutcome(qz,renderAfter,poll);
+  const recovery=!poll&&pqAutoPollState?.scope===pqPollScope(qz)?pqAutoPollState:null;
+  return job.then(outcome=>{
+    const ok=outcome==='ok';
+    if(ok&&recovery?.failures&&pqAutoPollState===recovery&&recovery.scope===pqPollScope(qz)){
+      recovery.failures=0;recovery.last=Date.now();recovery.next=recovery.last+60000;
+    }
+    return ok;
+  });
 }
 async function pqFetchImpl(qz, renderAfter=false,poll=false) {
   const owner=currentUser?.id,generation=pqGeneration;
   const active=()=>currentUser?.id===owner&&generation===pqGeneration&&pqProject()===pqSessionProject;
   if(!pqOwnAny(qz)&&!pqServerRows.has(qz.id)){
     const copies=await Promise.all(PQ_MEMBERS.map(m=>pqRestore(qz.id,m.id)));
-    if(!active())return false;
+    if(!active())return 'scope-changed';
     if(!copies.some(Boolean)){
       for(const member of PQ_MEMBERS){
         const legacy=pqReadLocal(qz.id,member.id,true);
@@ -271,7 +284,7 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
   }
   if(!qz.shared && qz.userId===owner) {
     pqError='Bộ đề chưa xác nhận đồng bộ nhóm. Bấm Đồng bộ để tải lại bộ đề trước khi đồng bộ bài làm.';
-    return false;
+    return 'deferred';
   }
 
   const previous=pqServerRows.get(qz.id);
@@ -283,21 +296,22 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
       quizCloudRequest(getSbClient().from('quiz_personal_attempts').select(light?'icon_id,user_id,updated_at':'*').eq('quiz_id',qz.id)),
       personalPoll?{data:pqProgressRows.get(qz.id)||[]}:quizCloudRequest(getSbClient().rpc('quiz_personal_progress',{p_quiz_id:qz.id}))
     ]);
-    if(!active())return false;
+    if(!active())return 'scope-changed';
     if(attempts.error)throw attempts.error;
     if(progressResult.error)throw progressResult.error;
     // An acknowledgement during the read supersedes this possibly older response.
-    if(previous!==pqServerRows.get(qz.id))return false;
+    if(previous!==pqServerRows.get(qz.id))return 'superseded';
     let rows=attempts.data||[];
     if(light){
       const unchanged=m=>previous.find(r=>r.icon_id===m.icon_id&&r.user_id===m.user_id&&r.updated_at===m.updated_at);
       const changed=rows.filter(m=>!unchanged(m)).map(m=>m.icon_id);
       if(!changed.length&&rows.length===previous.length&&!pqError&&
-         JSON.stringify(progressResult.data)===JSON.stringify(pqProgressRows.get(qz.id)))return true;
+         JSON.stringify(progressResult.data)===JSON.stringify(pqProgressRows.get(qz.id)))return 'ok';
       rows=rows.map(unchanged).filter(Boolean);
       if(changed.length){
         const more=await quizCloudRequest(getSbClient().from('quiz_personal_attempts').select('*').eq('quiz_id',qz.id).in('icon_id',changed));
-        if(!active()||previous!==pqServerRows.get(qz.id))return false;
+        if(!active())return 'scope-changed';
+        if(previous!==pqServerRows.get(qz.id))return 'superseded';
         if(more.error)throw more.error;
         rows.push(...more.data);
       }
@@ -305,7 +319,7 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
     const local=pqOwnAny(qz);
     const editing=quizState.activeId===qz.id&&quizState.mode==='personal'&&page==='review';
     // Do not move the editor's version underneath unsaved IME text or a note upload.
-    if(editing&&local&&!local._pending&&pqEditorBusy(local))return false;
+    if(editing&&local&&!local._pending&&pqEditorBusy(local))return 'deferred';
     pqProgressRows.set(qz.id,progressResult.data||[]);
     pqServerRows.set(qz.id,structuredClone(rows));
     pqRows.set(qz.id,rows);
@@ -339,9 +353,9 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
       else if(next!==local&&next.updated_at!==local.updated_at)render();
       else pqNotify(local);
     }else if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal' && document.activeElement?.id!=='quizExplEditor')render();
-    return true;
+    return 'ok';
   }catch(e){
-    if(!active())return false;
+    if(!active())return 'scope-changed';
     pqError='Chưa tải được tiến độ cá nhân. '+quizCloudError(e);
     const local=pqOwnAny(qz);
     if(local?._pending && !previous){
@@ -352,7 +366,7 @@ async function pqFetchImpl(qz, renderAfter=false,poll=false) {
       }
     }
     if(renderAfter && quizState.activeId===qz.id && page==='review' && quizState.mode!=='personal' && document.activeElement?.id!=='quizExplEditor')render();
-    return false;
+    return 'error';
   }
 }
 // Append only new revisions. Reuse the draft question in SQL instead of
@@ -799,16 +813,47 @@ function pqEditorBusy(row){
     (typeof pqUploading!=='undefined'&&[...pqUploading].some(t=>t.row===row))||
     !!window.getSelection?.()?.toString();
 }
-function pqFollow(){
+// Throttle only background reads. Explicit refresh, submission, recovery and writes
+// still use pqFetch/pqDrain directly, including pending-draft conflict handling.
+let pqAutoPollState=null;
+function pqPollScope(qz){return JSON.stringify([pqSessionProject,pqSessionUser,pqGeneration,qz.id,quizState.mode]);}
+function pqAutoPoll(qz,foreground=false){
+  pqEnsureSessionScope();
+  if(!currentUser?.id||!qz?.id)return;
+  const scope=pqPollScope(qz);
+  if(pqAutoPollState?.scope!==scope)pqAutoPollState={scope,next:0,last:-Infinity,failures:0,job:null};
+  const state=pqAutoPollState,now=Date.now();
+  if(state.job)return state.job;
+  // Focus/visibility can refresh early after 12s, but cannot bypass error cooldown.
+  if(now<state.next&&(!foreground||state.failures||now-state.last<12000))return;
+  const previous=pqServerRows.get(qz.id),progress=pqProgressRows.get(qz.id);
+  state.last=now;
+  state.job=pqFetchOutcome(qz,true,true).then(outcome=>{
+    const ok=outcome==='ok';
+    if(pqAutoPollState!==state||outcome==='scope-changed')return ok;
+    const changed=previous!==pqServerRows.get(qz.id)||progress!==pqProgressRows.get(qz.id);
+    state.failures=outcome==='error'?Math.min(state.failures+1,3):0;
+    // Unchanged: 60s. Changed/deferred/superseded: 12s. Actual errors: 60/120/240s.
+    state.next=Date.now()+(state.failures?60000*2**(state.failures-1):ok&&!changed?60000:12000);
+    return ok;
+  }).finally(()=>{state.job=null;});
+  return state.job;
+}
+function pqFollow(foreground=false){
   if(page!=='review'||quizState.mode!=='personal'||pqBusy||document.hidden||navigator.onLine===false)return;
   const qz=quizById(quizState.activeId),row=qz?.shared&&pqOwn(qz);
   if(!row||row._pending||pqEditorBusy(row))return;
-  return pqFetch(qz,true,true);
+  return pqAutoPoll(qz,foreground);
 }
+function pqFollowGroup(foreground=false){
+  const qz=quizById(quizState.activeId);
+  if(page==='review'&&qz?.personalFirst&&qz.shared&&navigator.onLine!==false&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))return pqAutoPoll(qz,foreground);
+}
+function pqForeground(){return quizState.mode==='personal'?pqFollow(true):pqFollowGroup(true);}
 setInterval(pqFollow,6000);
-window.addEventListener('focus',pqFollow);
-document.addEventListener('visibilitychange',pqFollow);
-document.addEventListener('focusout',ev=>{if(ev.target.id==='pqReason')setTimeout(pqFollow,250);});
+window.addEventListener('focus',pqForeground);
+document.addEventListener('visibilitychange',pqForeground);
+document.addEventListener('focusout',ev=>{if(ev.target.id==='pqReason')setTimeout(()=>pqFollow(true),250);});
 // Refresh member progress without disrupting an in-progress answer editor.
-setInterval(()=>{const qz=quizById(quizState.activeId);if(page==='review'&&qz?.personalFirst&&qz.shared&&navigator.onLine!==false&&['personalHub','personalReview','take','result'].includes(quizState.mode)&&!pqBusy&&!document.hidden&&!['quizExplEditor','pqReason'].includes(document.activeElement?.id)&&!document.querySelector('dialog[open]'))return pqFetch(qz,true,true);},12000);
+setInterval(pqFollowGroup,12000);
 
