@@ -540,3 +540,91 @@ test('F01 reconnect after timeout restores automatic group synchronization',asyn
  fail(false);a.events.online();await new Promise(setImmediate);assert.equal(a.run('pqError'),'');
  finishPeer();a.advance(60000);await a.intervals.get(12000)();assert.equal(a.run('pqGroupReady(qz)'),true);
 });
+
+// Models a timed-out reply after a committed patch; the next CAS receives 40001.
+// Read only the operation id and revision for this exact owner/quiz/member.
+function lostAckFixture(a){
+ const probes=[], original=a.sb.from;
+ a.sb.from=table=>({select:cols=>{
+   if(cols!=='updated_at,sync_id:payload->>_syncId')return original(table).select(cols);
+   const filters={};
+   return {eq(k,v){filters[k]=v;return this;},then(resolve){
+     const data=a.cloud.rows.filter(r=>Object.entries(filters).every(([k,v])=>r[k]===v)).map(r=>({updated_at:r.updated_at,sync_id:r.payload._syncId}));
+     probes.push({cols,filters,bytes:Buffer.byteLength(JSON.stringify(data))});
+     return resolve({data});
+   }};
+ }});
+ return probes;
+}
+test('timeout then serialization conflict recovers the exact committed operation without user refresh',async()=>{
+ const a=app();a.cloud.rows[0].payload.importImages={fixture:'x'.repeat(100000)};await a.run('pqFetch(qz)');const probes=lostAckFixture(a);
+ a.cloud.send=async args=>{
+   if(a.writes.length===1){
+     a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';
+     a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;
+     a.cloud.rows[0].payload.drafts.q.reason='saved once';
+     return {error:Error('timeout')};
+   }
+   return {error:{code:'40001'}};
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='saved once';pqTouch(pqOwnAny(qz))");
+ await a.tick(1500);await a.tick(3000);
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),false);
+ assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'saved once');
+ assert.equal(a.run('pqOwnAny(qz).updated_at'),'2026-01-02T00:00:00Z');
+ assert.equal(a.writes.length,2);
+ assert.equal(probes.length,1);
+ assert.deepEqual(probes[0].filters,{quiz_id:'quiz',icon_id:'koi',user_id:'u'});
+ assert.equal(a.timers.size,0);
+ const fullBytes=Buffer.byteLength(JSON.stringify(a.cloud.rows));
+ console.log('lost ACK recovery full row versus projected response bytes:',fullBytes,probes[0].bytes);
+ assert.ok(probes[0].bytes<200&&fullBytes>100000);
+});
+test('timeout then unrelated serialization conflict preserves the pending local draft',async()=>{
+ const a=app();await a.run('pqFetch(qz)');const probes=lostAckFixture(a);
+ a.cloud.send=async()=>{
+   if(a.writes.length===1){
+     a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';
+     a.cloud.rows[0].payload._syncId='other-device';
+     a.cloud.rows[0].payload.drafts.q.reason='other device';
+     return {error:Error('timeout')};
+   }
+   return {error:{code:'40001'}};
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='keep mine';pqTouch(pqOwnAny(qz))");
+ await a.tick(1500);await a.tick(3000);
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),true);
+ assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'keep mine');
+ assert.equal(a.cloud.rows[0].payload.drafts.q.reason,'other device');
+ assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+ assert.equal(probes.length,1);assert.equal(a.writes.length,2);
+});
+test('a late lost-ACK probe cannot confirm an attempt in a different account',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ a.cloud.send=async()=>a.writes.length===1?{error:Error('timeout')}:{error:{code:'40001'}};
+ const hold=Promise.withResolvers(),entered=Promise.withResolvers(),original=a.sb.from;
+ a.sb.from=table=>({select:cols=>{
+   if(cols!=='updated_at,sync_id:payload->>_syncId')return original(table).select(cols);
+   return {eq(){return this;},then(resolve){entered.resolve();return hold.promise.then(resolve);}};
+ }});
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='local';pqTouch(pqOwnAny(qz))");
+ await a.tick(1500);const retry=a.tick(3000);await entered.promise;
+ const sync_id=a.writes[0].p_patch.meta._syncId;
+ a.run("currentUser={id:'new'};pqEnsureSessionScope()");
+ hold.resolve({data:[{updated_at:'2026-01-02T00:00:00Z',sync_id}]});await retry;
+ assert.equal(a.run('pqOwnAny(qz)'),undefined);
+ assert.equal(a.writes.length,2);
+});
+test('unavailable lost-ACK probe remains a conflict and never retries a stale write',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ a.cloud.send=async()=>a.writes.length===1?{error:Error('timeout')}:{error:{code:'40001'}};
+ const original=a.sb.from;a.sb.from=table=>({select:cols=>{
+   if(cols!=='updated_at,sync_id:payload->>_syncId')return original(table).select(cols);
+   return {eq(){return this;},then(resolve){return resolve({error:Error('timeout')});}};
+ }});
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='local';pqTouch(pqOwnAny(qz))");
+ await a.tick(1500);await a.tick(3000);
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),true);
+ assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+ assert.equal(a.writes.length,2);assert.equal(a.timers.size,0);
+});
