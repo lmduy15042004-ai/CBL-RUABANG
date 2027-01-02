@@ -285,6 +285,12 @@ async function run() {
   assert.deepEqual(Array.from(lastWrite.sessions,x=>x.id).sort(),['A','direct-local','remote-new']);
   assert.ok(lastWrite.reviews.some(x=>x.id==='remote-review'));
   assert.deepEqual(Array.from(lastWrite.intervals),[1,4,9]);
+  // A row created by this device and subsequently removed before realtime arrives
+  // is already known (not an unseen remote addition).
+  studyRows.set('u5',{...structuredClone(lastWrite),updated_at:'2026-12-22T00:00:06Z'});
+  study.sessions=study.sessions.filter(x=>x.id!=='direct-local');
+  assert.equal(await ctx.pushUserStudyState(),true);
+  assert.ok(!lastWrite.sessions.some(x=>x.id==='direct-local'),'do not resurrect an acknowledged local record');
   console.log('PASS direct save, failed preflight retry, intentional deletion and intervals');
   // A successful preflight response that belongs to an old account authorizes no write.
   user='u7';study.sessions=[];study.reviews=[];study.notes=[];study.intervals=[1,3];
