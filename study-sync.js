@@ -226,13 +226,15 @@ async function pushUserStudyState() {
     }
     if (cloudSyncScope() !== scope) return false;
     invalidateStudyStateRead();
-    const payload = {
+    const writeBase = studyStateWriteBase;
+    const writeEpoch = studyStateReadEpoch;
+    const payload = structuredClone({
       user_id: currentUser.id,
       sessions: (S.sessions || []).filter(x => x && !x.demo),
       reviews: (S.reviews || []).filter(x => x && !x.demo),
       lesson_progress: buildLessonProgressSnapshot(),
       intervals: Array.isArray(S.intervals) && S.intervals.length ? S.intervals : [1, 3, 7, 14, 30]
-    };
+    });
     const { data, error } = await client
       .from('user_study_state')
       .upsert(payload, { onConflict: 'user_id' })
@@ -247,7 +249,14 @@ async function pushUserStudyState() {
       throw error;
     }
     const row = Array.isArray(data) ? data[0] : null;
-    if (row?.updated_at) lastStudyStateUpdatedAtMs = Date.parse(row.updated_at) || Date.now();
+    if (row?.updated_at) {
+      lastStudyStateUpdatedAtMs = Date.parse(row.updated_at) || Date.now();
+      // The acknowledged payload is known for deletion reconciliation, but
+      // must never serve as a cached server read.
+      if (studyStateWriteBase === writeBase && studyStateReadEpoch === writeEpoch) {
+        studyStateWriteBase = { scope, data: { ...payload, updated_at: row.updated_at } };
+      }
+    }
     studySyncOnline = true;
     return true;
   } catch {
