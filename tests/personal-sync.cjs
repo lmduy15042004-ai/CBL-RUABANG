@@ -628,3 +628,137 @@ test('unavailable lost-ACK probe remains a conflict and never retries a stale wr
  assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
  assert.equal(a.writes.length,2);assert.equal(a.timers.size,0);
 });
+
+test('new local edit after commit-with-lost-ACK must recover previous operation baseline',async()=>{
+ const a=app();await a.run('pqFetch(qz)');const probes=lostAckFixture(a);
+ a.cloud.send=async args=>{
+  if(a.writes.length===1){
+   a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';
+   a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;
+   a.cloud.rows[0].payload.drafts.q.reason='saved first';
+   return {error:Error('timeout')};
+  }
+  if(args.p_base!==a.cloud.rows[0].updated_at)return {error:{code:'40001'}};
+  a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';
+  a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;
+  a.cloud.rows[0].payload.drafts.q.reason=args.p_patch.drafts.q.reason;
+  return {data:'2026-01-03T00:00:00Z'};
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='saved first';pqTouch(pqOwnAny(qz))");
+ await a.tick(1500);
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='newer local';pqTouch(pqOwnAny(qz))");
+ await a.tick(1500);
+ assert.equal(a.cloud.rows[0].payload.drafts.q.reason,'newer local');
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),false);
+});
+
+test('manual refresh after lost ACK and newer edit preserves newest draft and resumes CAS',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ a.cloud.send=async args=>{
+  if(a.writes.length===1){
+   a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';
+   a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;
+   a.cloud.rows[0].payload.drafts.q.reason='first saved';
+   return {error:Error('timeout')};
+  }
+  if(args.p_base!==a.cloud.rows[0].updated_at)return {error:{code:'40001'}};
+  a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';
+  a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;
+  a.cloud.rows[0].payload.drafts.q.reason=args.p_patch.drafts.q.reason;
+  return {data:a.cloud.rows[0].updated_at};
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='first saved';pqTouch(pqOwnAny(qz))");await a.tick(1500);
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='edited again';pqTouch(pqOwnAny(qz))");
+ await a.run('pqFetch(qz)');await a.run('pqFlushAll()');
+ assert.equal(a.cloud.rows[0].payload.drafts.q.reason,'edited again');
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),false);
+ assert.equal(a.writes.length,2);
+});
+
+test('slow ACK probe ends within five seconds and keeps the local draft',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ const entered=Promise.withResolvers(),original=a.sb.from;
+ a.ctx.AbortController=AbortController;
+ // Exercise the shipped timeout implementation, not a fake immediate rejection.
+ const source=fs.readFileSync('quiz-module.js','utf8').split('async function quizCloudRequest(')[1].split('// Wire-only')[0].trim();
+ const request=a.run('(async function quizCloudRequest('+source+')');
+ a.ctx.quizCloudRequest=(query,ms)=>query?.ackProbe?request(query,ms):query;
+ let aborted=false;
+ a.sb.from=table=>({select:cols=>{
+   if(cols!=='updated_at,sync_id:payload->>_syncId')return original(table).select(cols);
+   return {ackProbe:true,eq(){return this;},abortSignal(signal){
+    entered.resolve();
+    return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{aborted=true;reject(Error('aborted'));},{once:true}));
+   }};
+ }});
+ a.cloud.send=async()=>a.writes.length===1?{error:Error('timeout')}:{error:{code:'40001'}};
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='keep draft';pqTouch(pqOwnAny(qz))");await a.tick(1500);
+ const retry=a.tick(3000);await entered.promise;
+ assert.deepEqual([...a.timers.values()],[5000]);
+ assert.match(a.run('pqSyncStatus(qz)'),/xác minh/i);
+ await a.tick(5000);await retry;
+ assert.equal(aborted,true);
+ assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'keep draft');
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),true);
+ assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+ assert.equal(a.writes.length,2);assert.equal(a.timers.size,0);
+});
+
+test('newer concurrent full read during old ACK probe remains conflict',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ const hold=Promise.withResolvers(),entered=Promise.withResolvers(),original=a.sb.from;
+ a.sb.from=table=>({select:cols=>{
+  if(cols!=='updated_at,sync_id:payload->>_syncId')return original(table).select(cols);
+  return {eq(){return this;},then(resolve){entered.resolve();return hold.promise.then(resolve);}};
+ }});
+ a.cloud.send=async args=>{
+  if(a.writes.length===1){a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';return {error:Error('timeout')};}
+  return {error:{code:'40001'}};
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='first local';pqTouch(pqOwnAny(qz))");await a.tick(1500);
+ const retry=a.tick(3000);await entered.promise;
+ const sync_id=a.writes[0].p_patch.meta._syncId;
+ a.cloud.rows[0].payload._syncId='other-device';a.cloud.rows[0].payload.drafts.q.reason='remote newer';a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';
+ await a.run('pqFetch(qz)');
+ hold.resolve({data:[{updated_at:'2026-01-02T00:00:00Z',sync_id}]});await retry;
+ assert.equal(a.run('pqServer(pqOwnAny(qz)).payload.drafts.q.reason'),'remote newer');
+ assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+});
+test('new edit during probe survives and sends correct next CAS',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ const hold=Promise.withResolvers(),entered=Promise.withResolvers(),original=a.sb.from;
+ a.sb.from=table=>({select:cols=>{
+  if(cols!=='updated_at,sync_id:payload->>_syncId')return original(table).select(cols);
+  return {eq(){return this;},then(resolve){entered.resolve();return hold.promise.then(resolve);}};
+ }});
+ a.cloud.send=async args=>{
+  if(a.writes.length===1){a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';return {error:Error('timeout')};}
+  if(a.writes.length===2)return {error:{code:'40001'}};
+  assert.equal(args.p_base,'2026-01-02T00:00:00Z');assert.equal(args.p_patch.drafts.q.reason,'latest');
+  return {data:'2026-01-03T00:00:00Z'};
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='first local';pqTouch(pqOwnAny(qz))");await a.tick(1500);
+ const retry=a.tick(3000);await entered.promise;
+ const sync_id=a.writes[0].p_patch.meta._syncId;
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='latest';pqTouch(pqOwnAny(qz))");
+ hold.resolve({data:[{updated_at:'2026-01-02T00:00:00Z',sync_id}]});await retry;
+ assert.equal(a.writes.length,3);assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'latest');
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),false);
+});
+
+test('newer full read while RPC retry returns its old successful ACK is not overwritten',async()=>{
+ const a=app();await a.run('pqFetch(qz)');
+ const hold=Promise.withResolvers(),entered=Promise.withResolvers();
+ a.cloud.send=async args=>{
+  if(a.writes.length===1){a.cloud.rows[0].payload._syncId=args.p_patch.meta._syncId;a.cloud.rows[0].updated_at='2026-01-02T00:00:00Z';return {error:Error('timeout')};}
+  entered.resolve();return hold.promise;
+ };
+ a.run("pqOwnAny(qz).payload.drafts.q.reason='local edit';pqTouch(pqOwnAny(qz))");await a.tick(1500);
+ const retry=a.tick(3000);await entered.promise;
+ a.cloud.rows[0].payload._syncId='other-device';a.cloud.rows[0].payload.drafts.q.reason='remote newer';a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';
+ await a.run('pqFetch(qz)');
+ hold.resolve({data:'2026-01-02T00:00:00Z'});await retry;
+ assert.equal(a.run('pqServer(pqOwnAny(qz)).payload.drafts.q.reason'),'remote newer');
+ assert.match(a.run('pqSyncStatus(qz)'),/chưa ghi đè/);
+ assert.equal(a.run('!!pqOwnAny(qz)._pending'),true);
+});
