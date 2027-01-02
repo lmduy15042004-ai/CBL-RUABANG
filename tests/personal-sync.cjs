@@ -3,7 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 const code=fs.readFileSync('quiz-choices.js','utf8')+'\n'+fs.readFileSync('quiz-personal.js','utf8');
 function app(storage=new Map()){
-  const timers=new Map(), events={}, writes=[], messages=[], reads=[];
+  const timers=new Map(), intervals=new Map(), documentEvents=new Map(), events={}, writes=[], messages=[], reads=[];
+  const emitDocument=(name,event={})=>Promise.all((documentEvents.get(name)||[]).map(fn=>fn(event)));
   let now=Date.now();const advance=ms=>{now+=ms;};
   const qz={id:'quiz',shared:true,personalFirst:true,questions:[{id:'q',num:1,options:{A:'alpha'}}]};
   const row={quiz_id:'quiz',icon_id:'koi',user_id:'u',updated_at:'2026-01-01T00:00:00Z',payload:{drafts:{q:{selected:'A',reason:'first',confidence:'sure'}},histories:{},submittedIds:[],cursor:0}};
@@ -18,13 +19,13 @@ function app(storage=new Map()){
   const ctx=vm.createContext({qz,row,crypto,IDBKeyRange:{bound(){}},structuredClone,console,currentUser:{id:'u'},getSbClient:()=>sb,
     quizCloudRequest:async r=>r,quizCloudError:e=>e.message,quizById:()=>qz,quizOptionKeys:q=>Object.keys(q.options),
     Date:class extends Date{static now(){return now;}},quizState:{activeId:'quiz',mode:'personal',qIdx:0},page:'review',render(){},toast:s=>messages.push(s),
-    window:{addEventListener:(name,f)=>events[name]=f},document:{addEventListener(){},getElementById(){},querySelector(){}},
-    setTimeout:(f,d)=>{timers.set(f,d);return f;},clearTimeout:f=>timers.delete(f),setInterval:f=>events.poll=f,navigator:{onLine:true},
+    window:{addEventListener:(name,f)=>events[name]=f},document:{addEventListener(name,fn){const list=documentEvents.get(name)||[];list.push(fn);documentEvents.set(name,list);},getElementById(){},querySelector(){}},
+    setTimeout:(f,d)=>{timers.set(f,d);return f;},clearTimeout:f=>timers.delete(f),setInterval:(f,delay)=>intervals.set(delay,f),navigator:{onLine:true},
     localStorage:{get length(){return storage.size;},key:i=>[...storage.keys()][i],removeItem:k=>storage.delete(k),getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}});
   const run=src=>vm.runInContext(src,ctx);
   run(code);
   const tick=async delay=>{const [[f,d]]=timers;assert.equal(d,delay);timers.delete(f);await f();await new Promise(setImmediate);};
-  return {run,row,cloud,writes,reads,messages,timers,storage,tick,events,ctx,sb,advance};
+  return {run,row,cloud,writes,reads,messages,timers,storage,tick,events,ctx,sb,advance,intervals,emitDocument};
 }
 test('draft is durable immediately, retried after reload, never opens review without server confirmation',async()=>{
   const a=app();await a.run('pqFetch(qz)');
@@ -94,13 +95,13 @@ test('20 simultaneous warm polls share one manifest, new peer version fetches on
   a.cloud.rows[0].payload.importImages={pic:'x'.repeat(10000)};
   a.cloud.rows.push({...a.row,user_id:'v',icon_id:'seiryu'});
   await a.run('pqFetch(qz)');
-  await Promise.all(Array.from({length:20},()=>a.events.poll()));
+  await Promise.all(Array.from({length:20},()=>a.intervals.get(12000)()));
   assert.equal(calls.length,2);
   assert.ok(calls[1][1]<300);
-  a.cloud.rows[1].updated_at='2026-01-03T00:00:00Z';a.advance(60000);await a.events.poll();
+  a.cloud.rows[1].updated_at='2026-01-03T00:00:00Z';a.advance(60000);await a.intervals.get(12000)();
   assert.equal(calls.length,4);
   assert.ok(calls[3][1]<500);
-  a.cloud.rows.pop();a.advance(12000);await a.events.poll();
+  a.cloud.rows.pop();a.advance(12000);await a.intervals.get(12000)();
   assert.equal(a.run('pqRows.get(qz.id).length'),1);
   console.log('mock cold, 20 warm, changed metadata + row, delete bytes',calls);
 });
@@ -470,23 +471,72 @@ function pollFixture(){
 }
 test('unchanged visible hub uses at most four API requests per 120 seconds, no writes',async()=>{
   const {a,calls}=pollFixture();await a.run('pqFetch(qz)');calls.length=0;
-  for(let i=0;i<10;i++){a.advance(12000);await a.events.poll();}
+  for(let i=0;i<10;i++){a.advance(12000);await a.intervals.get(12000)();}
   console.log('120s idle hub requests / synthetic response bytes:',calls.length,calls.reduce((s,x)=>s+x[2],0));
   assert.ok(calls.length<=4,`expected <=4, received ${calls.length}`);assert.ok(calls.length>=2);assert.equal(a.writes.length,0);assert.ok(calls.every(x=>x[1]!=='*'));
 });
 test('automatic timeout reads back off but manual refresh bypasses cooldown',async()=>{
   const {a,calls,fail}=pollFixture();await a.run('pqFetch(qz)');calls.length=0;fail(true);
-  for(let i=0;i<10;i++){a.advance(12000);await a.events.poll();}
+  for(let i=0;i<10;i++){a.advance(12000);await a.intervals.get(12000)();}
   assert.equal(calls.length,4);fail(false);await a.run('pqFetch(qz)');assert.equal(calls.length,6);assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'first');
 });
 test('focus bursts coalesce, hidden/offline tabs stay quiet and account switch does not inherit cooldown',async()=>{
   const {a,calls}=pollFixture();await a.run('pqFetch(qz)');calls.length=0;
-  await a.events.poll();assert.equal(calls.length,2);
+  await a.intervals.get(12000)();assert.equal(calls.length,2);
   await Promise.all(Array.from({length:20},()=>a.events.focus()));assert.equal(calls.length,2);
   a.advance(12000);await a.events.focus();assert.equal(calls.length,4);
-  a.ctx.document.hidden=true;a.advance(120000);await a.events.poll();await a.events.focus();assert.equal(calls.length,4);
-  a.ctx.document.hidden=false;a.ctx.navigator.onLine=false;await a.events.poll();await a.events.focus();assert.equal(calls.length,4);
+  a.ctx.document.hidden=true;a.advance(120000);await a.intervals.get(12000)();await a.events.focus();assert.equal(calls.length,4);
+  a.ctx.document.hidden=false;a.ctx.navigator.onLine=false;await a.intervals.get(12000)();await a.events.focus();assert.equal(calls.length,4);
   a.ctx.navigator.onLine=true;await a.events.focus();assert.equal(calls.length,6);
   a.ctx.currentUser={id:'v'};a.cloud.rows=[{...structuredClone(a.row),user_id:'v',payload:{drafts:{q:{reason:'different account'}},histories:{},submittedIds:[]}}];
-  await a.events.poll();assert.equal(calls.length,8);assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'different account');
+  await a.intervals.get(12000)();assert.equal(calls.length,8);assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'different account');
+});
+
+function scenario(mode='personalHub'){
+ const a=app();a.ctx.quizState.mode=mode;a.ctx.quizPendingLocal=()=>false;let fail=false,hold=null;
+ const calls=[];let progress=[{icon_id:'seiryu',completed_count:1,total_count:1},{icon_id:'doraemon',completed_count:0,total_count:1}];
+ a.cloud.rows[0].payload.submittedIds=['q'];
+ a.sb.from=()=>({select:cols=>({eq:()=>{ const answer=ids=>{const rows=a.cloud.rows.filter(r=>!ids||ids.includes(r.icon_id)).map(({payload,...row})=>cols==='*'?{...row,payload}:row);calls.push(cols);return fail?{error:Error('timeout')}:{data:structuredClone(rows)};};return {in:(_,ids)=>Promise.resolve(answer(ids)),then:async resolve=>{if(hold){const h=hold;hold=null;await h;}return resolve(answer());}};}})});
+ a.sb.rpc=()=>({data:structuredClone(progress)});
+ return {a,calls,fail:v=>fail=v,finishPeer:()=>{progress[1].completed_count=1;},hold:p=>hold=p};
+}
+test('F01 recovered explicit refresh restores normal polling and group readiness within 60 seconds',async()=>{
+ const {a,calls,fail,finishPeer}=scenario();await a.run('pqFetch(qz)');
+ fail(true);await a.intervals.get(12000)();a.advance(60000);await a.intervals.get(12000)();a.advance(120000);await a.intervals.get(12000)();
+ fail(false);await a.run("pqHandle('pqRefresh')");assert.equal(a.run('pqError'),'');assert.equal(a.run('pqGroupReady(qz)'),false);
+ finishPeer();let before=calls.length;a.advance(60000);await a.intervals.get(12000)();
+ console.log('F01 post-recovery requests:',calls.length-before,'group ready:',a.run('pqGroupReady(qz)'));
+ assert.equal(a.run('pqGroupReady(qz)'),true,'peer completed after successful manual recovery; status must not remain stale beyond idle interval');
+});
+
+test('F02 no network error: an interrupted poll while typing does not impose error cooldown',async()=>{
+ const {a,calls,hold}=scenario('personal');await a.run('pqFetch(qz)');a.run("pqIcon='koi'");
+ a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';a.cloud.rows[0].payload.drafts.q.reason='remote edit';
+ let release;hold(new Promise(ok=>release=ok));const poll=a.intervals.get(6000)();await Promise.resolve();a.ctx.document.activeElement={id:'pqReason'};release();await poll;
+ assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'first');assert.equal(a.run('pqError'),'');
+ a.ctx.document.activeElement=null;a.advance(12000);const before=calls.length;await a.events.focus();
+ console.log('F02 after editing focus requests:',calls.length-before,'visible reason:',a.run('pqOwnAny(qz).payload.drafts.q.reason'));
+ assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'remote edit','focus after safe deferral must reconcile without failure cooldown');
+});
+
+test('F03 both real interval callbacks preserve the personal read budget and skip group RPCs',async()=>{
+ const {a,calls}=pollFixture();a.ctx.quizState.mode='personal';await a.run('pqFetch(qz)');a.run("pqIcon='koi'");calls.length=0;
+ for(let i=1;i<=20;i++){a.advance(6000);await a.intervals.get(6000)();if(i%2===0)await a.intervals.get(12000)();}
+ assert.equal(calls.length,2);assert.ok(calls.every(x=>x[0]==='attempts'&&x[1]!=='*'));assert.equal(a.writes.length,0);
+});
+test('F03 visibilitychange and editor focusout trigger safe personal reconciliation',async()=>{
+ const {a,calls}=scenario('personal');await a.run('pqFetch(qz)');a.run("pqIcon='koi'");
+ await a.intervals.get(6000)();const before=calls.length;
+ a.ctx.document.hidden=true;a.advance(12000);await a.emitDocument('visibilitychange');assert.equal(calls.length,before);
+ a.cloud.rows[0].updated_at='2026-01-03T00:00:00Z';a.cloud.rows[0].payload.drafts.q.reason='visible edit';
+ a.ctx.document.hidden=false;await a.emitDocument('visibilitychange');assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'visible edit');
+ a.advance(12000);a.cloud.rows[0].updated_at='2026-01-04T00:00:00Z';a.cloud.rows[0].payload.drafts.q.reason='blur edit';
+ await a.emitDocument('focusout',{target:{id:'pqReason'}});await a.tick(250);
+ assert.equal(a.run('pqOwnAny(qz).payload.drafts.q.reason'),'blur edit');assert.equal(a.writes.length,0);
+});
+test('F01 reconnect after timeout restores automatic group synchronization',async()=>{
+ const {a,fail,finishPeer}=scenario();await a.run('pqFetch(qz)');
+ fail(true);await a.intervals.get(12000)();a.advance(60000);await a.intervals.get(12000)();a.advance(120000);await a.intervals.get(12000)();
+ fail(false);a.events.online();await new Promise(setImmediate);assert.equal(a.run('pqError'),'');
+ finishPeer();a.advance(60000);await a.intervals.get(12000)();assert.equal(a.run('pqGroupReady(qz)'),true);
 });
